@@ -1,0 +1,2150 @@
+🚀 NSGD v2.3 (Syntax Fix + Assign Pruning)
+
+♻️ [Reset] 重置环境...
+🧠 [Generator] 正在读取业务代码: /home/jiangt/Agent-Slicer/NSGD_Debloater/business_code/main_handler.py...
+🧠 [Generator] 正在请求 LLM 生成测试用例...
+⚠️ LLM 调用失败: Invalid control character at: line 28 column 22449 (char 23812)
+    📝 [Agent] 生成并写入用例: Fallback Basic
+    📝 [Agent] 生成并写入用例: Fallback None
+
+🔄 [Iteration 1] --- 启动分析 ---
+🕸️ [Static] 正在分析静态符号使用情况 (Imports & Assigns)...
+🕵️ [Trace] 启动动态追踪...
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+🕵️ [Trace] 追踪完成，激活文件数: 444
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__config__.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matlib.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_distributor_init.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/conftest.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/dual.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/version.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_globals.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ctypeslib.py
+    └── 裁剪了 73 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_pytesttester.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/print_coercion_tables.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/__init__.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/utils.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/parameterized.py
+    └── 裁剪了 68 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/nosetester.py
+    └── 裁剪了 55 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/decorators.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/noseclasses.py
+    └── 裁剪了 69 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/extbuild.py
+    └── 裁剪了 29 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/utils.py
+    └── 裁剪了 330 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/tests/test_utils.py
+    └── 裁剪了 208 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_statistical_functions.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_creation_functions.py
+    └── 裁剪了 59 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/linalg.py
+    └── 裁剪了 92 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_utility_functions.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_dtypes.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_searching_functions.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_data_type_functions.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_elementwise_functions.py
+    └── 裁剪了 172 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_array_object.py
+    └── 裁剪了 254 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_typing.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_manipulation_functions.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/__init__.py
+    └── 裁剪了 127 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_set_functions.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_sorting_functions.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_array_object.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_validation.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_elementwise_functions.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_sorting_functions.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_set_functions.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/legendre.py
+    └── 裁剪了 86 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite.py
+    └── 裁剪了 88 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/laguerre.py
+    └── 裁剪了 83 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/polyutils.py
+    └── 裁剪了 96 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite_e.py
+    └── 裁剪了 88 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/polynomial.py
+    └── 裁剪了 86 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/__init__.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/_polybase.py
+    └── 裁剪了 166 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/chebyshev.py
+    └── 裁剪了 120 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polynomial.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_classes.py
+    └── 裁剪了 51 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite_e.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polyutils.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_legendre.py
+    └── 裁剪了 54 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_laguerre.py
+    └── 裁剪了 49 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_symbol.py
+    └── 裁剪了 43 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_chebyshev.py
+    └── 裁剪了 61 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_printing.py
+    └── 裁剪了 60 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_pep440.py
+    └── 裁剪了 85 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_inspect.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/__init__.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/py3k.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/tests/test_compat.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cb_rules.py
+    └── 裁剪了 57 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/__version__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/crackfortran.py
+    └── 裁剪了 770 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/func2subr.py
+    └── 裁剪了 67 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/setup.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/capi_maps.py
+    └── 裁剪了 175 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/use_rules.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/auxfuncs.py
+    └── 裁剪了 239 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/rules.py
+    └── 裁剪了 122 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/common_rules.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/__init__.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/symbolic.py
+    └── 裁剪了 376 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cfuncs.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f90mod_rules.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f2py2e.py
+    └── 裁剪了 125 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_crackfortran.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_array_from_pyobj.py
+    └── 裁剪了 110 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_symbolic.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_parameter.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_logical.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_callback.py
+    └── 裁剪了 33 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_f2py2e.py
+    └── 裁剪了 103 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_f2cmap.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_kind.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_quoted_character.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_mixed.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_complex.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_character.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_module_doc.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_size.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_abstract_interface.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_semicolon_split.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_common.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_compile_function.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_value_attrspec.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_regression.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_string.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_integer.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_docs.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_character.py
+    └── 裁剪了 41 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_assumed_shape.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_block_docstring.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/util.py
+    └── 裁剪了 60 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_real.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_pyinstaller/test_pyinstaller.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_pyinstaller/hook-numpy.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/multiarray.py
+    └── 裁剪了 60 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numeric.py
+    └── 裁剪了 202 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup_common.py
+    └── 裁剪了 39 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/arrayprint.py
+    └── 裁剪了 208 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_dtype_ctypes.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_internal.py
+    └── 裁剪了 139 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_asarray.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup.py
+    └── 裁剪了 133 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_dtype.py
+    └── 裁剪了 64 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_machar.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/shape_base.py
+    └── 裁剪了 72 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_ufunc_config.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/overrides.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_add_newdocs.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/memmap.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/records.py
+    └── 裁剪了 131 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/getlimits.py
+    └── 裁剪了 54 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/umath_tests.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_methods.py
+    └── 裁剪了 59 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_add_newdocs_scalars.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_exceptions.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/fromnumeric.py
+    └── 裁剪了 173 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/__init__.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/umath.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/defchararray.py
+    └── 裁剪了 276 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numerictypes.py
+    └── 裁剪了 69 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/einsumfunc.py
+    └── 裁剪了 110 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_type_aliases.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_string_helpers.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/cversions.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/function_base.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/generate_numpy_api.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_arraymethod.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalar_ctors.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_floatingpoint_errors.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_overrides.py
+    └── 裁剪了 114 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarprint.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_item_selection.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_nep50_promotions.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_custom_dtypes.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numeric.py
+    └── 裁剪了 390 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_defchararray.py
+    └── 裁剪了 106 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_multiarray.py
+    └── 裁剪了 1024 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_deprecations.py
+    └── 裁剪了 196 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_hashtable.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cython.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath.py
+    └── 裁剪了 490 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_einsum.py
+    └── 裁剪了 57 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_indexing.py
+    └── 裁剪了 168 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_getlimits.py
+    └── 裁剪了 34 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_protocols.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_function_base.py
+    └── 裁剪了 51 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_dispatcher.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_records.py
+    └── 裁剪了 49 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test__exceptions.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_limited_api.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numerictypes.py
+    └── 裁剪了 114 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_unicode.py
+    └── 裁剪了 76 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_nditer.py
+    └── 裁剪了 161 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_print.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_accuracy.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_dlpack.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_longdouble.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_conversion_utils.py
+    └── 裁剪了 48 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarbuffer.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_features.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_mem_overlap.py
+    └── 裁剪了 116 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_array_coercion.py
+    └── 裁剪了 113 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_ufunc.py
+    └── 裁剪了 225 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_api.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_datetime.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_shape_base.py
+    └── 裁剪了 86 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_extint128.py
+    └── 裁剪了 37 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_errstate.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_regression.py
+    └── 裁剪了 340 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_memmap.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_unittests.py
+    └── 裁剪了 84 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_dtype.py
+    └── 裁剪了 213 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_arrayprint.py
+    └── 裁剪了 79 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarmath.py
+    └── 裁剪了 124 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_complex.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_half.py
+    └── 裁剪了 42 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_simd_module.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_array_interface.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_strings.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_simd.py
+    └── 裁剪了 160 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/_locales.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/examples/cython/setup.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/examples/limited_api/setup.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_version.py
+    └── 裁剪了 34 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/stride_tricks.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/user_array.py
+    └── 裁剪了 81 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/arrayterator.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/arraysetops.py
+    └── 裁剪了 76 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/recfunctions.py
+    └── 裁剪了 185 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/format.py
+    └── 裁剪了 94 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/index_tricks.py
+    └── 裁剪了 91 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/histograms.py
+    └── 裁剪了 91 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/shape_base.py
+    └── 裁剪了 96 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/polynomial.py
+    └── 裁剪了 168 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/arraypad.py
+    └── 裁剪了 64 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_datasource.py
+    └── 裁剪了 83 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/mixins.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/twodim_base.py
+    └── 裁剪了 80 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/scimath.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/type_check.py
+    └── 裁剪了 57 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_iotools.py
+    └── 裁剪了 132 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/__init__.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/ufunclike.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/npyio.py
+    └── 裁剪了 289 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/nanfunctions.py
+    └── 裁剪了 129 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/utils.py
+    └── 裁剪了 135 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/function_base.py
+    └── 裁剪了 422 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_nanfunctions.py
+    └── 裁剪了 121 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_format.py
+    └── 裁剪了 48 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_polynomial.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_type_check.py
+    └── 裁剪了 84 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arraypad.py
+    └── 裁剪了 113 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_utils.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_stride_tricks.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arraysetops.py
+    └── 裁剪了 64 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_function_base.py
+    └── 裁剪了 428 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_index_tricks.py
+    └── 裁剪了 56 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_histograms.py
+    └── 裁剪了 77 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_recfunctions.py
+    └── 裁剪了 78 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_mixins.py
+    └── 裁剪了 31 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__iotools.py
+    └── 裁剪了 58 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_packbits.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_io.py
+    └── 裁剪了 260 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arrayterator.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_twodim_base.py
+    └── 裁剪了 59 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__datasource.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_shape_base.py
+    └── 裁剪了 123 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_ufunclike.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_regression.py
+    └── 裁剪了 39 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_loadtxt.py
+    └── 裁剪了 118 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/defmatrix.py
+    └── 裁剪了 105 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/__init__.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_defmatrix.py
+    └── 裁剪了 60 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_interaction.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_matrix_linalg.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_masked_matrix.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/_pocketfft.py
+    └── 裁剪了 69 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/__init__.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/helper.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/tests/test_pocketfft.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/tests/test_helper.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/linalg.py
+    └── 裁剪了 217 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/setup.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/__init__.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/tests/test_regression.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/tests/test_linalg.py
+    └── 裁剪了 246 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/testutils.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/mrecords.py
+    └── 裁剪了 133 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/timer_comparison.py
+    └── 裁剪了 40 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/extras.py
+    └── 裁剪了 202 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/bench.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/core.py
+    └── 裁剪了 907 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_deprecations.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_core.py
+    └── 裁剪了 394 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_subclassing.py
+    └── 裁剪了 71 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_mrecords.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_regression.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_extras.py
+    └── 裁剪了 143 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_old_ma.py
+    └── 裁剪了 62 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/mypy_plugin.py
+    └── 裁剪了 33 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/__init__.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_runtime.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_isfile.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_generic_alias.py
+    └── 裁剪了 29 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_typing.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/numeric.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/arrayterator.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/comparisons.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/index_tricks.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/ndarray_misc.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/lib_utils.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/dtype.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/simple.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/lib_version.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/literal.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/array_like.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/einsumfunc.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/arithmetic.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/ufunclike.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/random.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_scripts.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_ctypeslib.py
+    └── 裁剪了 49 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_numpy_version.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_matlib.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_public_api.py
+    └── 裁剪了 46 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_warnings.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_reloading.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_lazyloading.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_dtype_like.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_scalars.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_array_like.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_shape.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_nested_sequence.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_extended_precision.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_char_codes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/__init__.py
+    └── 裁剪了 122 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_add_docstring.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_nbit.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_generic_alias.py
+    └── 裁剪了 53 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/npy_pkg_config.py
+    └── 裁剪了 73 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/msvccompiler.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__config__.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/mingw32ccompiler.py
+    └── 裁剪了 87 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/unixccompiler.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/ccompiler_opt.py
+    └── 裁剪了 318 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/msvc9compiler.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/from_template.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/log.py
+    └── 裁剪了 31 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/system_info.py
+    └── 裁剪了 542 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/misc_util.py
+    └── 裁剪了 404 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/cpuinfo.py
+    └── 裁剪了 220 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/exec_command.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/lib2def.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/armccompiler.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/ccompiler.py
+    └── 裁剪了 119 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/intelccompiler.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__init__.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/_shell_utils.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/conv_template.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/pathccompiler.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/core.py
+    └── 裁剪了 62 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_py.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/config.py
+    └── 裁剪了 81 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_src.py
+    └── 裁剪了 137 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/develop.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_ext.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/config_compiler.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_clib.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/install_clib.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/install.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/autodist.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/install_headers.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_exec_command.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_intel.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_misc_util.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_npy_pkg_config.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_system_info.py
+    └── 裁剪了 45 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_log.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt_conf.py
+    └── 裁剪了 41 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_nagfor.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_mingw32ccompiler.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_gnu.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt.py
+    └── 裁剪了 85 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_from_template.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/lahey.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/fujitsu.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/vast.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/hpux.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/sun.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pg.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/environment.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/gnu.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/absoft.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pathf95.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/ibm.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/arm.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/intel.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nag.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/g95.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/none.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/__init__.py
+    └── 裁剪了 190 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/mips.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nv.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/compaq.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/setup.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_pickle.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/__init__.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/cffi/extending.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/cython/setup.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending_distributions.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_direct.py
+    └── 裁剪了 72 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_extending.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_generator_mt19937.py
+    └── 裁剪了 248 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_randomstate_regression.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_random.py
+    └── 裁剪了 166 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_seed_sequence.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_smoke.py
+    └── 裁剪了 108 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_randomstate.py
+    └── 裁剪了 199 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_regression.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_generator_mt19937_regressions.py
+    └── 裁剪了 18 处
+📉 Round 1: 413 files changed.
+
+🔄 [Iteration 2] --- 启动分析 ---
+🕸️ [Static] 正在分析静态符号使用情况 (Imports & Assigns)...
+🕵️ [Trace] 启动动态追踪...
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+🕵️ [Trace] 追踪完成，激活文件数: 444
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__config__.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matlib.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/conftest.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/dual.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_globals.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ctypeslib.py
+    └── 裁剪了 28 处
+⚠️ __init__.py 解析失败: Syntax Error @ 112:1.
+parser error: error at 111:4: expected NAME
+
+    core.getlimits._register_known_types()
+                                         ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/parameterized.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/nosetester.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/noseclasses.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/utils.py
+    └── 裁剪了 52 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/tests/test_utils.py
+    └── 裁剪了 46 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_creation_functions.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/linalg.py
+    └── 裁剪了 31 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_dtypes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_searching_functions.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_elementwise_functions.py
+    └── 裁剪了 62 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_array_object.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_typing.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_manipulation_functions.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_array_object.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/tests/test_sorting_functions.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/legendre.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/laguerre.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite_e.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/polynomial.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/_polybase.py
+    └── 裁剪了 74 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/chebyshev.py
+    └── 裁剪了 37 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polynomial.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_classes.py
+    └── 裁剪了 40 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite_e.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polyutils.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_legendre.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_laguerre.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_symbol.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_chebyshev.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_printing.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_pep440.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_inspect.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/py3k.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/tests/test_compat.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cb_rules.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/crackfortran.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/func2subr.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/setup.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/capi_maps.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/use_rules.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/auxfuncs.py
+    └── 裁剪了 112 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/rules.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/common_rules.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/__init__.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/symbolic.py
+    └── 裁剪了 42 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cfuncs.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f90mod_rules.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f2py2e.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_crackfortran.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_array_from_pyobj.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_symbolic.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_logical.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_callback.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_f2py2e.py
+    └── 裁剪了 54 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_kind.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_mixed.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_complex.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_character.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_module_doc.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_compile_function.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_integer.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_docs.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_character.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_block_docstring.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/util.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_real.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_pyinstaller/hook-numpy.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/multiarray.py
+    └── 裁剪了 25 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numeric.py
+    └── 裁剪了 68 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup_common.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/arrayprint.py
+    └── 裁剪了 84 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_asarray.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_machar.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_ufunc_config.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/overrides.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/records.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_add_newdocs_scalars.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_exceptions.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/__init__.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/umath.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/defchararray.py
+    └── 裁剪了 140 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numerictypes.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_type_aliases.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_string_helpers.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/cversions.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/function_base.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/generate_numpy_api.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_arraymethod.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalar_ctors.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_floatingpoint_errors.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_overrides.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarprint.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_item_selection.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_custom_dtypes.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numeric.py
+    └── 裁剪了 57 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_defchararray.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_multiarray.py
+    └── 裁剪了 118 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_deprecations.py
+    └── 裁剪了 54 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_hashtable.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cython.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath.py
+    └── 裁剪了 107 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_einsum.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_indexing.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_getlimits.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_function_base.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_dispatcher.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_records.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test__exceptions.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numerictypes.py
+    └── 裁剪了 29 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_unicode.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_nditer.py
+    └── 裁剪了 108 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_print.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_accuracy.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_dlpack.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_longdouble.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_conversion_utils.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarbuffer.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_features.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_mem_overlap.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_array_coercion.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_ufunc.py
+    └── 裁剪了 29 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_api.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_datetime.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_shape_base.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_extint128.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_errstate.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_regression.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_unittests.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_dtype.py
+    └── 裁剪了 39 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_arrayprint.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarmath.py
+    └── 裁剪了 42 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_complex.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_simd_module.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_array_interface.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_strings.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/_locales.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/user_array.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/format.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/index_tricks.py
+    └── 裁剪了 39 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/histograms.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/shape_base.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_datasource.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/mixins.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/twodim_base.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/scimath.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_iotools.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/__init__.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/npyio.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/nanfunctions.py
+    └── 裁剪了 40 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/function_base.py
+    └── 裁剪了 115 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_nanfunctions.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_format.py
+    └── 裁剪了 41 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_polynomial.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_type_check.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arraypad.py
+    └── 裁剪了 25 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_utils.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_stride_tricks.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arraysetops.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_function_base.py
+    └── 裁剪了 92 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_index_tricks.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_recfunctions.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_mixins.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__iotools.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_packbits.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_io.py
+    └── 裁剪了 40 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_arrayterator.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_twodim_base.py
+    └── 裁剪了 34 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__datasource.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_shape_base.py
+    └── 裁剪了 36 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_ufunclike.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_regression.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/defmatrix.py
+    └── 裁剪了 40 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_defmatrix.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_interaction.py
+    └── 裁剪了 29 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_matrix_linalg.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_masked_matrix.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/_pocketfft.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/helper.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/tests/test_pocketfft.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/tests/test_helper.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/linalg.py
+    └── 裁剪了 78 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/tests/test_linalg.py
+    └── 裁剪了 94 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/mrecords.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/timer_comparison.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/extras.py
+    └── 裁剪了 68 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/bench.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/core.py
+    └── 裁剪了 327 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_deprecations.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_core.py
+    └── 裁剪了 132 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_subclassing.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_mrecords.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_regression.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_extras.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_old_ma.py
+    └── 裁剪了 78 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_isfile.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_typing.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/simple.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_scripts.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_ctypeslib.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_numpy_version.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_matlib.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_public_api.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_reloading.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_dtype_like.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_array_like.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_nested_sequence.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_extended_precision.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/__init__.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_add_docstring.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_generic_alias.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/npy_pkg_config.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/msvccompiler.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__config__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/mingw32ccompiler.py
+    └── 裁剪了 21 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/unixccompiler.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/ccompiler_opt.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/msvc9compiler.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/from_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/log.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/system_info.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/misc_util.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/cpuinfo.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/lib2def.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/intelccompiler.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/conv_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/config.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_src.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_ext.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/config_compiler.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_clib.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/install.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_exec_command.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_intel.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_npy_pkg_config.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_log.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt_conf.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_nagfor.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_mingw32ccompiler.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_gnu.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_from_template.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/lahey.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/fujitsu.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/vast.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/hpux.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/sun.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pg.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/environment.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/gnu.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pathf95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/ibm.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nag.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/g95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/none.py
+    └── 裁剪了 2 处
+⚠️ __init__.py 解析失败: Syntax Error @ 12:1.
+parser error: error at 11:0: expected NAME
+
+from distutils.util import split_quoted, strtobool
+                                                 ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/mips.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nv.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/compaq.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/setup.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_pickle.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending_distributions.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_direct.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_extending.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_randomstate_regression.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_random.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_seed_sequence.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_smoke.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_randomstate.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_regression.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_generator_mt19937_regressions.py
+    └── 裁剪了 3 处
+📉 Round 2: 248 files changed.
+
+🔄 [Iteration 3] --- 启动分析 ---
+🕸️ [Static] 正在分析静态符号使用情况 (Imports & Assigns)...
+🕵️ [Trace] 启动动态追踪...
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+🕵️ [Trace] 追踪完成，激活文件数: 444
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__config__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matlib.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/conftest.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/dual.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_globals.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ctypeslib.py
+    └── 裁剪了 6 处
+⚠️ __init__.py 解析失败: Syntax Error @ 112:1.
+parser error: error at 111:4: expected NAME
+
+    core.getlimits._register_known_types()
+                                         ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/parameterized.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/noseclasses.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/utils.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_dtypes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_typing.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/legendre.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/laguerre.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite_e.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/polynomial.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/chebyshev.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polynomial.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_classes.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite_e.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_legendre.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_laguerre.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_chebyshev.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_pep440.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/py3k.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cb_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/crackfortran.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/capi_maps.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/use_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/auxfuncs.py
+    └── 裁剪了 110 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/common_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/__init__.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/symbolic.py
+    └── 裁剪了 42 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cfuncs.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f90mod_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f2py2e.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_array_from_pyobj.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_f2py2e.py
+    └── 裁剪了 51 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_character.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_docs.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/util.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numeric.py
+    └── 裁剪了 56 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup_common.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/arrayprint.py
+    └── 裁剪了 41 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_asarray.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_ufunc_config.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/overrides.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/records.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_add_newdocs_scalars.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/__init__.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numerictypes.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_type_aliases.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_string_helpers.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/function_base.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/generate_numpy_api.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalar_ctors.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_custom_dtypes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_defchararray.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_multiarray.py
+    └── 裁剪了 93 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cython.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath.py
+    └── 裁剪了 91 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_einsum.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test__exceptions.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numerictypes.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_unicode.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_print.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_accuracy.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_longdouble.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarbuffer.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_features.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_mem_overlap.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_ufunc.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_extint128.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_errstate.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_unittests.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarmath.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_complex.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_simd_module.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/_locales.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/format.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/index_tricks.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/histograms.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/shape_base.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_datasource.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/twodim_base.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/scimath.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_iotools.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/npyio.py
+    └── 裁剪了 25 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/function_base.py
+    └── 裁剪了 90 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_nanfunctions.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_format.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_polynomial.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_utils.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_recfunctions.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_mixins.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__datasource.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_shape_base.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/defmatrix.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_matrix_linalg.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/_pocketfft.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/helper.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/linalg.py
+    └── 裁剪了 61 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/mrecords.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/timer_comparison.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/extras.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/bench.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/core.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_core.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_subclassing.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_old_ma.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_isfile.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/simple.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_public_api.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_dtype_like.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_array_like.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/__init__.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_add_docstring.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_generic_alias.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/npy_pkg_config.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__config__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/mingw32ccompiler.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/ccompiler_opt.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/from_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/log.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/system_info.py
+    └── 裁剪了 103 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/misc_util.py
+    └── 裁剪了 65 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/cpuinfo.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/lib2def.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/conv_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_src.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_intel.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_npy_pkg_config.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_log.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt_conf.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_nagfor.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_gnu.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_from_template.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/lahey.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/fujitsu.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/vast.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/hpux.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/sun.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pg.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/environment.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/gnu.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pathf95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/ibm.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nag.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/g95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/none.py
+    └── 裁剪了 1 处
+⚠️ __init__.py 解析失败: Syntax Error @ 12:1.
+parser error: error at 11:0: expected NAME
+
+from distutils.util import split_quoted, strtobool
+                                                 ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/mips.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nv.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/compaq.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_pickle.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending_distributions.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_direct.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_generator_mt19937_regressions.py
+    └── 裁剪了 1 处
+📉 Round 3: 9 files changed.
+
+🔄 [Iteration 4] --- 启动分析 ---
+🕸️ [Static] 正在分析静态符号使用情况 (Imports & Assigns)...
+🕵️ [Trace] 启动动态追踪...
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+[*] Numpy source: /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__init__.py
+Numpy version: {'numpy': '1.24.3'}
+🕵️ [Trace] 追踪完成，激活文件数: 444
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/__config__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matlib.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/conftest.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/dual.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_globals.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ctypeslib.py
+    └── 裁剪了 5 处
+⚠️ __init__.py 解析失败: Syntax Error @ 112:1.
+parser error: error at 111:4: expected NAME
+
+    core.getlimits._register_known_types()
+                                         ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/parameterized.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/noseclasses.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/testing/_private/utils.py
+    └── 裁剪了 50 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_dtypes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/array_api/_typing.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/legendre.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/laguerre.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/hermite_e.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/polynomial.py
+    └── 裁剪了 23 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/chebyshev.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_polynomial.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_classes.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite_e.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_legendre.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_laguerre.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_hermite.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/polynomial/tests/test_chebyshev.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/_pep440.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/compat/py3k.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cb_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/crackfortran.py
+    └── 裁剪了 66 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/capi_maps.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/use_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/auxfuncs.py
+    └── 裁剪了 110 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/common_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/__init__.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/symbolic.py
+    └── 裁剪了 42 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/cfuncs.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f90mod_rules.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/f2py2e.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_array_from_pyobj.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_f2py2e.py
+    └── 裁剪了 51 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_return_character.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/test_docs.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/f2py/tests/util.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numeric.py
+    └── 裁剪了 54 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup_common.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/arrayprint.py
+    └── 裁剪了 41 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_asarray.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/setup.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_ufunc_config.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/overrides.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/records.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_add_newdocs_scalars.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/__init__.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/numerictypes.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/_string_helpers.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/generate_numpy_api.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalar_ctors.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_custom_dtypes.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_defchararray.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_multiarray.py
+    └── 裁剪了 93 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cython.py
+    └── 裁剪了 7 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath.py
+    └── 裁剪了 91 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_einsum.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test__exceptions.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_numerictypes.py
+    └── 裁剪了 26 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_unicode.py
+    └── 裁剪了 27 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_print.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_accuracy.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_longdouble.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarbuffer.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_cpu_features.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_mem_overlap.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_ufunc.py
+    └── 裁剪了 17 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_extint128.py
+    └── 裁剪了 14 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_errstate.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_casting_unittests.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_scalarmath.py
+    └── 裁剪了 32 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_umath_complex.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/test_simd_module.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/core/tests/_locales.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/format.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/index_tricks.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/histograms.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/shape_base.py
+    └── 裁剪了 30 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_datasource.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/twodim_base.py
+    └── 裁剪了 24 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/scimath.py
+    └── 裁剪了 16 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/_iotools.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/npyio.py
+    └── 裁剪了 25 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/function_base.py
+    └── 裁剪了 90 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_nanfunctions.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_format.py
+    └── 裁剪了 35 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_polynomial.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_utils.py
+    └── 裁剪了 20 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_recfunctions.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_mixins.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test__datasource.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/lib/tests/test_shape_base.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/defmatrix.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/matrixlib/tests/test_matrix_linalg.py
+    └── 裁剪了 15 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/_pocketfft.py
+    └── 裁剪了 22 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/fft/helper.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/linalg/linalg.py
+    └── 裁剪了 60 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/mrecords.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/timer_comparison.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/extras.py
+    └── 裁剪了 44 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/bench.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/core.py
+    └── 裁剪了 109 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_core.py
+    └── 裁剪了 28 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_subclassing.py
+    └── 裁剪了 11 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/ma/tests/test_old_ma.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/test_isfile.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/typing/tests/data/pass/simple.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/tests/test_public_api.py
+    └── 裁剪了 12 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_dtype_like.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_array_like.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/__init__.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_add_docstring.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/_typing/_generic_alias.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/npy_pkg_config.py
+    └── 裁剪了 13 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__config__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/mingw32ccompiler.py
+    └── 裁剪了 18 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/ccompiler_opt.py
+    └── 裁剪了 8 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/from_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/log.py
+    └── 裁剪了 9 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/system_info.py
+    └── 裁剪了 103 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/misc_util.py
+    └── 裁剪了 65 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/cpuinfo.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/lib2def.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/__init__.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/conv_template.py
+    └── 裁剪了 10 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/build_src.py
+    └── 裁剪了 6 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/command/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_intel.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_npy_pkg_config.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_log.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt_conf.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_nagfor.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler_gnu.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_ccompiler_opt.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_from_template.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/tests/test_fcompiler.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/lahey.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/fujitsu.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/vast.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/hpux.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/sun.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pg.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/environment.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/gnu.py
+    └── 裁剪了 4 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/pathf95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/ibm.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nag.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/g95.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/none.py
+    └── 裁剪了 1 处
+⚠️ __init__.py 解析失败: Syntax Error @ 12:1.
+parser error: error at 11:0: expected NAME
+
+from distutils.util import split_quoted, strtobool
+                                                 ^
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/mips.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/nv.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/distutils/fcompiler/compaq.py
+    └── 裁剪了 2 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_pickle.py
+    └── 裁剪了 3 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/__init__.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending_distributions.py
+    └── 裁剪了 1 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/_examples/numba/extending.py
+    └── 裁剪了 5 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_direct.py
+    └── 裁剪了 19 处
+🔪 [Surgeon] /home/jiangt/Agent-Slicer/NSGD_Debloater/libs/numpy/random/tests/test_generator_mt19937_regressions.py
+    └── 裁剪了 1 处
+
+🧹 [Cleanup] ...
+   Deleted 5 files.
+
+✅ Done. Log: /home/jiangt/Agent-Slicer/NSGD_Debloater/nsgd_execution_log.txt

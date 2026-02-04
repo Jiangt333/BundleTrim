@@ -1,0 +1,40 @@
+{
+    "graph": {
+        "call_graph": {
+            "lambda": [
+                "lambda.handler",
+                "logging.getLogger"
+            ],
+            "logging.getLogger": [],
+            "lambda.handler": [
+                "<builtin>.print"
+            ],
+            "<builtin>.print": []
+        },
+        "symbol_deps": {
+            "handler": [
+                "np",
+                "lib_version",
+                "print",
+                "logger"
+            ]
+        },
+        "imports_info": {
+            "logging": {
+                "lineno": 1,
+                "type": "import"
+            },
+            "numpy": {
+                "lineno": 2,
+                "type": "import"
+            }
+        }
+    },
+    "branches": [
+        {
+            "lineno": 15,
+            "condition_text": "__name__ == \"__main__\"",
+            "raw_ast": "Compare(left=Name(id='__name__', ctx=Load()), ops=[Eq()], comparators=[Constant(value='__main__', kind=None)])"
+        }
+    ]
+}

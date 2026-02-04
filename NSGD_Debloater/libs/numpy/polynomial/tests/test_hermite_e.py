@@ -1,0 +1,63 @@
+pass  # [NSGD] 闲置引用被裁剪
+
+import numpy as np
+import numpy.polynomial.hermite_e as herme
+pass  # [NSGD] 闲置引用被裁剪
+pass  # [NSGD] 闲置引用被裁剪
+
+He0 = np.array([1])
+He1 = np.array([0, 1])
+He2 = np.array([-1, 0, 1])
+He3 = np.array([0, -3, 0, 1])
+He4 = np.array([3, 0, -6, 0, 1])
+He5 = np.array([0, 15, 0, -10, 0, 1])
+He6 = np.array([-15, 0, 45, 0, -15, 0, 1])
+He7 = np.array([0, -105, 0, 105, 0, -21, 0, 1])
+He8 = np.array([105, 0, -420, 0, 210, 0, -28, 0, 1])
+He9 = np.array([0, 945, 0, -1260, 0, 378, 0, -36, 0, 1])
+
+Helist = [He0, He1, He2, He3, He4, He5, He6, He7, He8, He9]
+
+
+def trim(x):
+    pass  # [NSGD] 函数体被裁剪
+
+
+class TestConstants:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestArithmetic:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestEvaluation:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestIntegral:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestDerivative:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestVander:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestFitting:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestCompanion:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestGauss:
+    pass  # [NSGD] 类体被裁剪
+
+
+class TestMisc:
+    pass  # [NSGD] 类体被裁剪
