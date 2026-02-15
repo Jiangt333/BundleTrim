@@ -1,0 +1,111 @@
+==================================================
+Iterations: 100, Successful: 100
+
+Cold Start (Avg): 597.82 ms
+Execution (Avg): 0.19 ms
+Total (Avg): 598.01 ms
+Success Rate: 100.00%
+==================================================
+
+Comprehensive report:
+--------------------------------------------------
+StartType:Cold Start,InitInterval:610.21ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:612.53ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:594.62ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:594.24ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:624.97ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:471.13ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:571.41ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:630.95ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:588.26ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:620.53ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:609.11ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:657.37ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:593.78ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:589.05ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:617.93ms,functionInterval:0.26ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:602.87ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:611.93ms,functionInterval:0.22ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:614.25ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:611.94ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:489.26ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:624.54ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:613.05ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:698.74ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:633.42ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:491.64ms,functionInterval:0.13ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:657.95ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:623.00ms,functionInterval:0.23ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:615.23ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:640.64ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:623.56ms,functionInterval:0.23ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:715.62ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:469.20ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:633.72ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:607.52ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:503.21ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:477.38ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:624.24ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:489.40ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:602.80ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:629.02ms,functionInterval:0.22ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:630.16ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:532.64ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:624.27ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:616.12ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:597.82ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:632.75ms,functionInterval:0.22ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:627.69ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:607.52ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:605.37ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:628.87ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:609.70ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:613.31ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:484.95ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:627.02ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:501.45ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:626.84ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:513.37ms,functionInterval:0.23ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:650.00ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:621.46ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:612.54ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:498.28ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:468.31ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:596.94ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:611.34ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:614.04ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:617.59ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:615.88ms,functionInterval:0.26ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:606.19ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:608.63ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:503.10ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:601.81ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:617.03ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:613.24ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:595.62ms,functionInterval:0.16ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:605.86ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:595.41ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:602.75ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:620.99ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:626.91ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:629.67ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:599.06ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:610.48ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:504.38ms,functionInterval:0.21ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:606.07ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:618.80ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:633.72ms,functionInterval:0.22ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:636.31ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:622.53ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:611.24ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:625.08ms,functionInterval:0.18ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:490.08ms,functionInterval:0.12ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:613.20ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:652.06ms,functionInterval:0.20ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:584.04ms,functionInterval:0.15ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:613.38ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:592.93ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:597.57ms,functionInterval:0.17ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:651.58ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:611.69ms,functionInterval:0.19ms,numpy_version:1.24.3
+StartType:Cold Start,InitInterval:604.20ms,functionInterval:0.19ms,numpy_version:1.24.3
