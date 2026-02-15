@@ -27,6 +27,16 @@ def main():
 
     logger.info(f"Coverage collected for {len(covered_lines_map)} files.")
 
+    # Augment coverage map to include ALL files in library (even if not covered)
+    # This ensures Rewriter checks every file. Uncovered files get empty coverage -> aggressive trimming.
+    import os
+    for root, dirs, files in os.walk(args.library_path):
+        for file in files:
+             if file.endswith(".py"):
+                 fullpath = os.path.join(root, file)
+                 if fullpath not in covered_lines_map:
+                     covered_lines_map[fullpath] = set()
+
     # 2. Coverage-based Rewriting (Phase 1 Slimming)
     from core.rewriter import ASTRewriter
     rewriter = ASTRewriter(args.library_path, covered_lines_map)
@@ -38,7 +48,8 @@ def main():
     # (e.g., successful imports that are never used).
     from core.hdd import HDDController
     hdd = HDDController(args.target_script, args.library_path)
-    hdd.prune()
+    # Process ALL files to ensure deep cleaning (including those emptied by rewriter)
+    hdd.prune(None)
     # verify final state
     if hdd._test():
         logger.info("HDD Pruning completed successfully.")

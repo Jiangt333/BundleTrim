@@ -33,9 +33,27 @@ class Tracer:
             self.cov.save()
 
         self._analyze_coverage()
+        
+        # Augment with sys.modules to catch files loaded but not traced by coverage
+        # (e.g. imported via C-extensions or before coverage start if any)
+        for name, module in sys.modules.items():
+            if hasattr(module, '__file__') and module.__file__:
+                filepath = os.path.abspath(module.__file__)
+                if filepath.startswith(self.library_path):
+                    if filepath not in self.covered_lines:
+                        # Mark as covered (but with empty lines set if coverage missed it)
+                        # Rewriter will treat empty set as "prune everything to pass"
+                        # which is better than "delete file" or "leave untouched".
+                        # But if it's imported, we usually want to keep definitions?
+                        # If coverage missed lines, we assume we can safe-prune body?
+                        # Or should we assume "keep structure"?
+                        # Let's start with empty set (aggressive pruning).
+                        self.covered_lines[filepath] = set()
+                        
         return self.covered_lines
 
     def _analyze_coverage(self):
+
         self.cov.load()
         for filename in self.cov.get_data().measured_files():
             if filename.startswith(self.library_path):
