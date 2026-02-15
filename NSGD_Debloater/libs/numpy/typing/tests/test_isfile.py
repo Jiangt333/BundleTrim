@@ -1,8 +1,8 @@
 import os
-pass  # [NSGD] 闲置引用被裁剪
+from pathlib import Path
 
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.testing import assert_
 
 ROOT = Path(np.__file__).parents[0]
 FILES = [
@@ -24,4 +24,7 @@ FILES = [
 
 
 class TestIsFile:
-    pass  # [NSGD] 类体被裁剪
+    def test_isfile(self):
+        """Test if all ``.pyi`` files are properly installed."""
+        for file in FILES:
+            assert_(os.path.isfile(file))

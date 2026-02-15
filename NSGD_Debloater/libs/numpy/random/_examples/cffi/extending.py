@@ -1,3 +1,6 @@
+"""
+Use cffi to access any of the underlying C functions from distributions.h
+"""
 import os
 import numpy as np
 import cffi

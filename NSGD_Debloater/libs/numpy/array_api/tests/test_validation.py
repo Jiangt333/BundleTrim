@@ -6,7 +6,11 @@ from numpy import array_api as xp
 
 
 def p(func: Callable, *args, **kwargs):
-    pass  # [NSGD] 函数体被裁剪
+    f_sig = ", ".join(
+        [str(a) for a in args] + [f"{k}={v}" for k, v in kwargs.items()]
+    )
+    id_ = f"{func.__name__}({f_sig})"
+    return pytest.param(func, args, kwargs, id=id_)
 
 
 @pytest.mark.parametrize(
@@ -18,4 +22,6 @@ def p(func: Callable, *args, **kwargs):
     ],
 )
 def test_raises_on_invalid_types(func, args, kwargs):
-    pass  # [NSGD] 函数体被裁剪
+    """Function raises TypeError when passed invalidly-typed inputs"""
+    with pytest.raises(TypeError):
+        func(*args, **kwargs)

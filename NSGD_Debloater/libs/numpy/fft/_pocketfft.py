@@ -1,122 +1,91 @@
-__all__ = ['fft', 'ifft', 'rfft', 'irfft', 'hfft', 'ihfft', 'rfftn',
-           'irfftn', 'rfft2', 'irfft2', 'fft2', 'ifft2', 'fftn', 'ifftn']
-
+__all__ = ['fft', 'ifft', 'rfft', 'irfft', 'hfft', 'ihfft', 'rfftn', 'irfftn', 'rfft2', 'irfft2', 'fft2', 'ifft2', 'fftn', 'ifftn']
 import functools
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.core import asarray, zeros, swapaxes, conjugate, take, sqrt
+from . import _pocketfft_internal as pfi
+from numpy.core.multiarray import normalize_axis_index
+from numpy.core import overrides
+array_function_dispatch = functools.partial(overrides.array_function_dispatch, module='numpy.fft')
 
-
-array_function_dispatch = functools.partial(
-    overrides.array_function_dispatch, module='numpy.fft')
-
-
-# `inv_norm` is a float by which the result of the transform needs to be
-# divided. This replaces the original, more intuitive 'fct` parameter to avoid
-# divisions by zero (or alternatively additional checks) in the case of
-# zero-length axes during its computation.
 def _raw_fft(a, n, axis, is_real, is_forward, inv_norm):
-    pass  # [NSGD] 函数体被裁剪
-
+    return r
 
 def _get_forward_norm(n, norm):
-    pass  # [NSGD] 函数体被裁剪
-
+    raise ValueError(f'Invalid norm value {norm}; should be "backward","ortho" or "forward".')
 
 def _get_backward_norm(n, norm):
-    pass  # [NSGD] 函数体被裁剪
-
-
-_SWAP_DIRECTION_MAP = {"backward": "forward", None: "forward",
-                       "ortho": "ortho", "forward": "backward"}
-
+    raise ValueError(f'Invalid norm value {norm}; should be "backward", "ortho" or "forward".')
+_SWAP_DIRECTION_MAP = {'backward': 'forward', None: 'forward', 'ortho': 'ortho', 'forward': 'backward'}
 
 def _swap_direction(norm):
-    pass  # [NSGD] 函数体被裁剪
-
 
 def _fft_dispatcher(a, n=None, axis=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_fft_dispatcher)
 def fft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 @array_function_dispatch(_fft_dispatcher)
 def ifft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 @array_function_dispatch(_fft_dispatcher)
 def rfft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 @array_function_dispatch(_fft_dispatcher)
 def irfft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 @array_function_dispatch(_fft_dispatcher)
 def hfft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 @array_function_dispatch(_fft_dispatcher)
 def ihfft(a, n=None, axis=-1, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return output
 
 def _cook_nd_args(a, s=None, axes=None, invreal=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (s, axes)
 
 def _raw_fftnd(a, s=None, axes=None, function=fft, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    itl.reverse()
+    for ii in itl:
+    return a
 
 def _fftn_dispatcher(a, s=None, axes=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_fftn_dispatcher)
 def fftn(a, s=None, axes=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _raw_fftnd(a, s, axes, fft, norm)
 
 @array_function_dispatch(_fftn_dispatcher)
 def ifftn(a, s=None, axes=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _raw_fftnd(a, s, axes, ifft, norm)
 
 @array_function_dispatch(_fftn_dispatcher)
 def fft2(a, s=None, axes=(-2, -1), norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _raw_fftnd(a, s, axes, fft, norm)
 
 @array_function_dispatch(_fftn_dispatcher)
 def ifft2(a, s=None, axes=(-2, -1), norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _raw_fftnd(a, s, axes, ifft, norm)
 
 @array_function_dispatch(_fftn_dispatcher)
 def rfftn(a, s=None, axes=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    for ii in range(len(axes) - 1):
+    return a
 
 @array_function_dispatch(_fftn_dispatcher)
 def rfft2(a, s=None, axes=(-2, -1), norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return rfftn(a, s, axes, norm)
 
 @array_function_dispatch(_fftn_dispatcher)
 def irfftn(a, s=None, axes=None, norm=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    for ii in range(len(axes) - 1):
+    return a
 
 @array_function_dispatch(_fftn_dispatcher)
 def irfft2(a, s=None, axes=(-2, -1), norm=None):
-    pass  # [NSGD] 函数体被裁剪
+    return irfftn(a, s, axes, norm)

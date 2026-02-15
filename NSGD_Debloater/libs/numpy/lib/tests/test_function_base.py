@@ -1,224 +1,153 @@
-import operator
-import warnings
-import sys
-import decimal
-pass  # [NSGD] 闲置引用被裁剪
-import math
-import pytest
-import hypothesis
-pass  # [NSGD] 闲置引用被裁剪
 import hypothesis.strategies as st
-
-
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
 import numpy.lib.function_base as nfb
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
 
 def get_mat(n):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _make_complex(real, imag):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestRot90:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFlip:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAny:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAll:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCopy:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAverage:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestSelect:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestInsert:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAmax:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAmin:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPtp:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCumsum:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestProd:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCumprod:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDiff:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDelete:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestGradient:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAngle:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTrimZeros:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestExtins:
-    pass  # [NSGD] 类体被裁剪
-
-
-# _foo1 and _foo2 are used in some tests in TestVectorize.
+    pass
 
 def _foo1(x, y=1.0):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _foo2(x, y=1.0, z=0.0):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestVectorize:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestLeaks:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDigitize:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestUnwrap:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-@pytest.mark.parametrize(
-    "dtype", "O" + np.typecodes["AllInteger"] + np.typecodes["Float"]
-)
-@pytest.mark.parametrize("M", [0, 1, 10])
 class TestFilterwindows:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTrapz:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSinc:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestUnique:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCheckFinite:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCorrCoef:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCov:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class Test_I0:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestKaiser:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMsort:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMeshgrid:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPiecewise:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBincount:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestInterp:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPercentile:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestQuantile:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestLerp:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMedian:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAdd_newdoc_ufunc:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAdd_newdoc:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-class TestAddDocstring():
-    pass  # [NSGD] 类体被裁剪
-
+class TestAddDocstring:
+    pass
 
 class TestSortComplex:
-    pass  # [NSGD] 类体被裁剪
+    pass

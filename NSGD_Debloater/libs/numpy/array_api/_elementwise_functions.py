@@ -1,240 +1,169 @@
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-from ._array_object import Array
-
 import numpy as np
 
-
 def abs(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def acos(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def acosh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def add(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def asin(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def asinh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def atan(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def atan2(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def atanh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def bitwise_and(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def bitwise_left_shift(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def bitwise_invert(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def bitwise_or(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def bitwise_right_shift(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def bitwise_xor(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def ceil(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def cos(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def cosh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def divide(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def equal(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def exp(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def expm1(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def floor(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def floor_divide(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def greater(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def greater_equal(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def isfinite(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def isinf(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def isnan(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def less(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def less_equal(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def log(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def log1p(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def log2(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def log10(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def logaddexp(x1: Array, x2: Array) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def logical_and(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def logical_not(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def logical_or(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def logical_xor(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def multiply(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def negative(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def not_equal(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def positive(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-# Note: the function name is different here
 def pow(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def remainder(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def round(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def sign(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def sin(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def sinh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def square(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def sqrt(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def subtract(x1: Array, x2: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def tan(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def tanh(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def trunc(x: Array, /) -> Array:
-    pass  # [NSGD] 函数体被裁剪
+    pass

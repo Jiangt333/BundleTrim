@@ -1,32 +1,3 @@
 def test_na_writable_attributes_deletion():
-    pass  # [NSGD] 函数体被裁剪
-
-
-__revision__ = "$Id: __init__.py,v 1.3 2005/05/16 11:08:49 pearu Exp $"
-
-distutils_all = [  #'build_py',
-                   'clean',
-                   'install_clib',
-                   'install_scripts',
-                   'bdist',
-                   'bdist_dumb',
-                   'bdist_wininst',
-                ]
-
+    pass
 __import__('distutils.command', globals(), locals(), distutils_all)
-
-__all__ = ['build',
-           'config_compiler',
-           'config',
-           'build_src',
-           'build_py',
-           'build_ext',
-           'build_clib',
-           'build_scripts',
-           'install',
-           'install_data',
-           'install_headers',
-           'install_lib',
-           'bdist_rpm',
-           'sdist',
-          ] + distutils_all

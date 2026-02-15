@@ -1,4 +1,4 @@
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.lib import NumpyVersion
 
 version = NumpyVersion("1.8.0")
 

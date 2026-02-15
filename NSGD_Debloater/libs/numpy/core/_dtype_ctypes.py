@@ -1,17 +1,10 @@
-
-# We delay-import ctypes for distributions that do not include it.
-# While this module is not used unless the user passes in ctypes
-# members, it is eagerly imported from numpy/core/__init__.py.
 import numpy as np
 
-
 def _from_ctypes_array(t):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.dtype((dtype_from_ctypes_type(t._type_), (t._length_,)))
 
 def _from_ctypes_structure(t):
-    pass  # [NSGD] 函数体被裁剪
-
+    for item in t._fields_:
 
 def _from_ctypes_scalar(t):
     if getattr(t, '__ctype_be__', None) is t:
@@ -21,17 +14,20 @@ def _from_ctypes_scalar(t):
     else:
         return np.dtype(t._type_)
 
-
 def _from_ctypes_union(t):
-    pass  # [NSGD] 函数体被裁剪
-
+    import ctypes
+    for (fname, ftyp) in t._fields_:
+        names.append(fname)
+        formats.append(dtype_from_ctypes_type(ftyp))
+        offsets.append(0)
+    return np.dtype(dict(formats=formats, offsets=offsets, names=names, itemsize=ctypes.sizeof(t)))
 
 def dtype_from_ctypes_type(t):
     import _ctypes
     if issubclass(t, _ctypes.Array):
         return _from_ctypes_array(t)
     elif issubclass(t, _ctypes._Pointer):
-        raise TypeError("ctypes pointers have no dtype equivalent")
+        raise TypeError('ctypes pointers have no dtype equivalent')
     elif issubclass(t, _ctypes.Structure):
         return _from_ctypes_structure(t)
     elif issubclass(t, _ctypes.Union):
@@ -39,5 +35,4 @@ def dtype_from_ctypes_type(t):
     elif isinstance(getattr(t, '_type_', None), str):
         return _from_ctypes_scalar(t)
     else:
-        raise NotImplementedError(
-            "Unknown ctypes type {}".format(t.__name__))
+        raise NotImplementedError('Unknown ctypes type {}'.format(t.__name__))

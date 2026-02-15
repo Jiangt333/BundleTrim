@@ -1,30 +1,33 @@
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
+from operator import mul
+from functools import reduce
 __all__ = ['Arrayterator']
-
 
 class Arrayterator:
 
     def __init__(self, var, buf_size=None):
-        pass  # [NSGD] 函数体被裁剪
 
     def __getattr__(self, attr):
-        pass  # [NSGD] 函数体被裁剪
+        return getattr(self.var, attr)
 
     def __getitem__(self, index):
-        pass  # [NSGD] 函数体被裁剪
+        for slice_ in index:
+        for (i, (start, stop, step, slice_)) in enumerate(zip(self.start, self.stop, self.step, index)):
+        return out
 
     def __array__(self):
-        pass  # [NSGD] 函数体被裁剪
+        return self.var[slice_]
 
     @property
     def flat(self):
-        pass  # [NSGD] 函数体被裁剪
+        for block in self:
+            yield from block.flat
 
     @property
     def shape(self):
-        pass  # [NSGD] 函数体被裁剪
+        return tuple(((stop - start - 1) // step + 1 for (start, stop, step) in zip(self.start, self.stop, self.step)))
 
     def __iter__(self):
-        pass  # [NSGD] 函数体被裁剪
+        while True:
+            for i in range(ndims - 1, -1, -1):
+            yield self.var[slice_]
+            for i in range(ndims - 1, 0, -1):

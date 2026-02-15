@@ -1,41 +1,28 @@
-import collections.abc
-
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
 
 class TestCtor:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestProperties:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestCasting:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAlgebra:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMatrixReturn:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNewScalarIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPower:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestShape:
-    pass  # [NSGD] 类体被裁剪
+    pass

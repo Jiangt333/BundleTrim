@@ -1,6 +1,6 @@
 
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.distutils.from_template import process_str
+from numpy.testing import assert_equal
 
 
 pyf_src = """
@@ -29,8 +29,16 @@ end python module foo
 
 
 def normalize_whitespace(s):
-    pass  # [NSGD] 函数体被裁剪
+    """
+    Remove leading and trailing whitespace, and convert internal
+    stretches of whitespace to a single space.
+    """
+    return ' '.join(s.split())
 
 
 def test_from_template():
-    pass  # [NSGD] 函数体被裁剪
+    """Regression test for gh-10712."""
+    pyf = process_str(pyf_src)
+    normalized_pyf = normalize_whitespace(pyf)
+    normalized_expected_pyf = normalize_whitespace(expected_pyf)
+    assert_equal(normalized_pyf, normalized_expected_pyf)

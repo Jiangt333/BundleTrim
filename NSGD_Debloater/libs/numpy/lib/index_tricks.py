@@ -2,132 +2,117 @@ import functools
 import sys
 import math
 import warnings
-
 import numpy.core.numeric as _nx
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
+from numpy.core.numeric import asarray, ScalarType, array, alltrue, cumprod, arange, ndim
+from numpy.core.numerictypes import find_common_type, issubdtype
 import numpy.matrixlib as matrixlib
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from .function_base import diff
 from numpy.core.overrides import set_module
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
-
-array_function_dispatch = functools.partial(
-    overrides.array_function_dispatch, module='numpy')
-
-
-__all__ = [
-    'ravel_multi_index', 'unravel_index', 'mgrid', 'ogrid', 'r_', 'c_',
-    's_', 'index_exp', 'ix_', 'ndenumerate', 'ndindex', 'fill_diagonal',
-    'diag_indices', 'diag_indices_from'
-]
-
+from numpy.core import overrides, linspace
+from numpy.lib.stride_tricks import as_strided
+array_function_dispatch = functools.partial(overrides.array_function_dispatch, module='numpy')
+__all__ = ['ravel_multi_index', 'unravel_index', 'mgrid', 'ogrid', 'r_', 'c_', 's_', 'index_exp', 'ix_', 'ndenumerate', 'ndindex', 'fill_diagonal', 'diag_indices', 'diag_indices_from']
 
 def _ix__dispatcher(*args):
-    pass  # [NSGD] 函数体被裁剪
-
+    return args
 
 @array_function_dispatch(_ix__dispatcher)
 def ix_(*args):
-    pass  # [NSGD] 函数体被裁剪
-
+    for (k, new) in enumerate(args):
+        out.append(new)
+    return tuple(out)
 
 class nd_grid:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, sparse=False):
+        self.sparse = sparse
+
+    def __getitem__(self, key):
 
 class MGridClass(nd_grid):
-    pass  # [NSGD] 类体被裁剪
 
-
-mgrid = MGridClass()
-
+    def __init__(self):
+        super().__init__(sparse=False)
 
 class OGridClass(nd_grid):
-    pass  # [NSGD] 类体被裁剪
 
-
-ogrid = OGridClass()
-
+    def __init__(self):
+        super().__init__(sparse=True)
 
 class AxisConcatenator:
-    pass  # [NSGD] 类体被裁剪
 
-# separate classes are used here instead of just making r_ = concatentor(0),
-# etc. because otherwise we couldn't get the doc string to come out right
-# in help(r_)
+    def __init__(self, axis=0, matrix=False, ndmin=1, trans1d=-1):
+        self.axis = axis
+        self.matrix = matrix
+        self.trans1d = trans1d
+        self.ndmin = ndmin
 
+    def __getitem__(self, key):
+        for (k, item) in enumerate(key):
+            objs.append(newobj)
+        return res
+
+    def __len__(self):
+        return 0
 
 class RClass(AxisConcatenator):
-    pass  # [NSGD] 类体被裁剪
 
-
-r_ = RClass()
-
+    def __init__(self):
+        AxisConcatenator.__init__(self, 0)
 
 class CClass(AxisConcatenator):
-    pass  # [NSGD] 类体被裁剪
 
-
-c_ = CClass()
-
+    def __init__(self):
+        AxisConcatenator.__init__(self, -1, ndmin=2, trans1d=0)
 
 @set_module('numpy')
 class ndenumerate:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, arr):
+
+    def __next__(self):
+        return (self.iter.coords, next(self.iter))
+
+    def __iter__(self):
+        return self
 
 @set_module('numpy')
 class ndindex:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, *shape):
 
-# You can do all this with slice() plus a few special objects,
-# but there's a lot to remember. This version is simpler because
-# it uses the standard array indexing syntax.
-#
-# Written by Konrad Hinsen <hinsen@cnrs-orleans.fr>
-# last revision: 1999-7-23
-#
-# Cosmetic changes by T. Oliphant 2001
-#
-#
+    def __iter__(self):
+        return self
+
+    def ndincr(self):
+        warnings.warn('`ndindex.ndincr()` is deprecated, use `next(ndindex)` instead', DeprecationWarning, stacklevel=2)
+        next(self)
+
+    def __next__(self):
+        next(self._it)
+        return self._it.multi_index
 
 class IndexExpression:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, maketuple):
+        self.maketuple = maketuple
 
-index_exp = IndexExpression(maketuple=True)
-s_ = IndexExpression(maketuple=False)
-
-# End contribution from Konrad.
-
-
-# The following functions complement those in twodim_base, but are
-# applicable to N-dimensions.
-
+    def __getitem__(self, item):
 
 def _fill_diagonal_dispatcher(a, val, wrap=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_fill_diagonal_dispatcher)
 def fill_diagonal(a, val, wrap=False):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 @set_module('numpy')
 def diag_indices(n, ndim=2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (idx,) * ndim
 
 def _diag_indices_from(arr):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (arr,)
 
 @array_function_dispatch(_diag_indices_from)
 def diag_indices_from(arr):
-    pass  # [NSGD] 函数体被裁剪
+    return diag_indices(arr.shape[0], arr.ndim)

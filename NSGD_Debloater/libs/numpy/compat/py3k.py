@@ -1,61 +1,51 @@
-__all__ = ['bytes', 'asbytes', 'isfileobj', 'getexception', 'strchar',
-           'unicode', 'asunicode', 'asbytes_nested', 'asunicode_nested',
-           'asstr', 'open_latin1', 'long', 'basestring', 'sixu',
-           'integer_types', 'is_pathlib_path', 'npy_load_module', 'Path',
-           'pickle', 'contextlib_nullcontext', 'os_fspath', 'os_PathLike']
-
+__all__ = ['bytes', 'asbytes', 'isfileobj', 'getexception', 'strchar', 'unicode', 'asunicode', 'asbytes_nested', 'asunicode_nested', 'asstr', 'open_latin1', 'long', 'basestring', 'sixu', 'integer_types', 'is_pathlib_path', 'npy_load_module', 'Path', 'pickle', 'contextlib_nullcontext', 'os_fspath', 'os_PathLike']
 import sys
 import os
-pass  # [NSGD] 闲置引用被裁剪
+from pathlib import Path
 import io
-pass  # [NSGD] 未执行Try块
-
-long = int
-integer_types = (int,)
-basestring = str
+try:
+    import pickle5 as pickle
+except ImportError:
 unicode = str
 bytes = bytes
 
 def asunicode(s):
-    pass  # [NSGD] 函数体被裁剪
+    return str(s)
 
 def asbytes(s):
-    pass  # [NSGD] 函数体被裁剪
+    return str(s).encode('latin1')
 
 def asstr(s):
-    pass  # [NSGD] 函数体被裁剪
+    return str(s)
 
 def isfileobj(f):
-    pass  # [NSGD] 函数体被裁剪
+    return isinstance(f, (io.FileIO, io.BufferedReader, io.BufferedWriter))
 
 def open_latin1(filename, mode='r'):
-    pass  # [NSGD] 函数体被裁剪
+    return open(filename, mode=mode, encoding='iso-8859-1')
 
 def sixu(s):
-    pass  # [NSGD] 函数体被裁剪
-
-strchar = 'U'
+    return s
 
 def getexception():
-    pass  # [NSGD] 函数体被裁剪
+    return sys.exc_info()[1]
 
 def asbytes_nested(x):
-    pass  # [NSGD] 函数体被裁剪
 
 def asunicode_nested(x):
-    pass  # [NSGD] 函数体被裁剪
 
 def is_pathlib_path(obj):
-    pass  # [NSGD] 函数体被裁剪
+    return isinstance(obj, Path)
 
-# from Python 3.7
 class contextlib_nullcontext:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, enter_result=None):
+
+    def __enter__(self):
+        return self.enter_result
+
+    def __exit__(self, *excinfo):
+        pass
 
 def npy_load_module(name, fn, info=None):
-    pass  # [NSGD] 函数体被裁剪
-
-
-os_fspath = os.fspath
-os_PathLike = os.PathLike
+    return SourceFileLoader(name, fn).load_module()

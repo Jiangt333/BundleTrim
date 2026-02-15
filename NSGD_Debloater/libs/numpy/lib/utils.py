@@ -5,127 +5,118 @@ import types
 import re
 import warnings
 import functools
-pass  # [NSGD] 闲置引用被裁剪
 from numpy.core.overrides import set_module
-from numpy.core import ndarray, ufunc, 
+from numpy.core import ndarray, ufunc, asarray
 import numpy as np
-
-__all__ = [
-    'issubclass_', 'issubsctype', 'issubdtype', 'deprecate',
-    'deprecate_with_doc', 'get_include', 'info', 'source', 'who',
-    'lookfor', 'byte_bounds', 'safe_eval', 'show_runtime'
-    ]
-
+__all__ = ['issubclass_', 'issubsctype', 'issubdtype', 'deprecate', 'deprecate_with_doc', 'get_include', 'info', 'source', 'who', 'lookfor', 'byte_bounds', 'safe_eval', 'show_runtime']
 
 def show_runtime():
-    pass  # [NSGD] 函数体被裁剪
-
+    for feature in __cpu_dispatch__:
+    config_found.append({'simd_extensions': {'baseline': __cpu_baseline__, 'found': features_found, 'not_found': features_not_found}})
+    pprint(config_found)
 
 def get_include():
-    pass  # [NSGD] 函数体被裁剪
-
+    import numpy
+    return d
 
 class _Deprecate:
 
     def __init__(self, old_name=None, new_name=None, message=None):
-        pass  # [NSGD] 函数体被裁剪
 
     def __call__(self, func, *args, **kwargs):
-        pass  # [NSGD] 函数体被裁剪
 
+        def newfunc(*args, **kwds):
+            pass
+        return newfunc
 
 def _get_indent(lines):
-    pass  # [NSGD] 函数体被裁剪
-
+    for line in lines:
+    return indent
 
 def deprecate(*args, **kwargs):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def deprecate_with_doc(msg):
-    pass  # [NSGD] 函数体被裁剪
-
-
-#--------------------------------------------
-# Determine if two arrays can share memory
-#--------------------------------------------
+    return _Deprecate(message=msg)
 
 def byte_bounds(a):
-    pass  # [NSGD] 函数体被裁剪
-
-
-#-----------------------------------------------------------------------------
-# Function for output and information on the variables used.
-#-----------------------------------------------------------------------------
-
+    return (a_low, a_high)
 
 def who(vardict=None):
-    pass  # [NSGD] 函数体被裁剪
+    for name in vardict.keys():
+    for val in sta:
+    for val in sta:
+        print('%s %s %s %s %s %s %s' % (val[0], ' ' * (sp1 - len(val[0]) + 4), val[1], ' ' * (sp2 - len(val[1]) + 5), val[2], ' ' * (sp3 - len(val[2]) + 5), val[3]))
+    print('\nUpper bound on total bytes  =       %d' % totalbytes)
+    return
 
-#-----------------------------------------------------------------------------
-
-
-# NOTE:  pydoc defines a help function which works similarly to this
-#  except it uses a pager to take over the screen.
-
-# combine name and arguments and split to multiple lines of width
-# characters.  End lines on a comma and begin argument list indented with
-# the rest of the arguments.
 def _split_line(name, arguments, width):
-    pass  # [NSGD] 函数体被裁剪
-
+    for argument in arglist:
+    return newstr
 _namedict = None
 _dictlist = None
 
-# Traverse all module directories underneath globals
-# to see if something is defined
 def _makenamedict(module='numpy'):
-    pass  # [NSGD] 函数体被裁剪
-
+    while True:
+        for x in thisdict.keys():
+    return (thedict, dictlist)
 
 def _info(obj, output=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    print('class: ', nm, file=output)
+    print('shape: ', obj.shape, file=output)
+    print('strides: ', strides, file=output)
+    print('itemsize: ', obj.itemsize, file=output)
+    print('aligned: ', bp(obj.flags.aligned), file=output)
+    print('contiguous: ', bp(obj.flags.contiguous), file=output)
+    print('fortran: ', obj.flags.fortran, file=output)
+    print('data pointer: %s%s' % (hex(obj.ctypes._as_parameter_.value), extra), file=output)
+    print('byteorder: ', end=' ', file=output)
+    print('byteswap: ', bp(byteswap), file=output)
+    print('type: %s' % obj.dtype, file=output)
 
 @set_module('numpy')
 def info(object=None, maxwidth=76, output=None, toplevel='numpy'):
-    pass  # [NSGD] 函数体被裁剪
-
+    global _namedict, _dictlist
+    import pydoc
+    import inspect
 
 @set_module('numpy')
 def source(object, output=sys.stdout):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Cache for lookfor: {id(module): {name: (docstring, kind, index), ...}...}
-# where kind: "func", "class", "module", "object"
-# and index: index in breadth-first namespace traversal
+    import inspect
 _lookfor_caches = {}
-
-# regexp whose match indicates that the string may contain a function
-# signature
-_function_signature_re = re.compile(r"[a-z0-9_]+\(.*[,=].*\)", re.I)
-
+_function_signature_re = re.compile('[a-z0-9_]+\\(.*[,=].*\\)', re.I)
 
 @set_module('numpy')
-def lookfor(what, module=None, import_modules=True, regenerate=False,
-            output=None):
-    pass  # [NSGD] 函数体被裁剪
+def lookfor(what, module=None, import_modules=True, regenerate=False, output=None):
+    import pydoc
+    for (name, (docstring, kind, index)) in cache.items():
+
+    def relevance(name, docstr, kind, index):
+        pass
+
+    def relevance_value(a):
+        pass
+    found.sort(key=relevance_value)
+    for name in found[::-1]:
+        help_text.append('%s\n    %s' % (name, first_doc))
 
 def _lookfor_generate_cache(module, import_modules, regenerate):
-    pass  # [NSGD] 函数体被裁剪
+    import inspect
+    while stack:
+        index += 1
+    return cache
 
 def _getmembers(item):
-    pass  # [NSGD] 函数体被裁剪
-
+    import inspect
+    return members
 
 def safe_eval(source):
-    pass  # [NSGD] 函数体被裁剪
-
+    import ast
+    return ast.literal_eval(source)
 
 def _median_nancheck(data, result, axis):
-    pass  # [NSGD] 函数体被裁剪
+    return result
 
 def _opt_info():
-    pass  # [NSGD] 函数体被裁剪
-#-----------------------------------------------------------------------------
+    for feature in __cpu_dispatch__:
+    return enabled_features

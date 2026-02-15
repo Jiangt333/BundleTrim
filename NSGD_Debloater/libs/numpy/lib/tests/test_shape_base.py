@@ -1,84 +1,55 @@
 import numpy as np
-import functools
-import sys
-import pytest
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
-
-IS_64BIT = sys.maxsize > 2**32
-
 
 def _add_keepdims(func):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestTakeAlongAxis:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPutAlongAxis:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestApplyAlongAxis:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestApplyOverAxes:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestExpandDims:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArraySplit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSplit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestColumnStack:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDstack:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-# array_split has more comprehensive test of splitting.
-# only do simple test on hsplit, vsplit, and dsplit
 class TestHsplit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestVsplit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDsplit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSqueeze:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestKron:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTile:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMayShareMemory:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-# Utility
 def compare_results(res, desired):
-    pass  # [NSGD] 函数体被裁剪
+    pass

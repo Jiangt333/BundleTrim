@@ -1,402 +1,281 @@
-import collections.abc
-import tempfile
-import sys
-import warnings
-import operator
-import io
-import itertools
-import functools
-import ctypes
-import os
-import gc
-import re
-import weakref
-import pytest
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
-import pathlib
-import builtins
-from decimal import Decimal
-import mmap
-
 import numpy as np
 import numpy.core._multiarray_tests as _multiarray_tests
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
 
-
-def _aligned_zeros(shape, dtype=float, order="C", align=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def _aligned_zeros(shape, dtype=float, order='C', align=None):
+    pass
 
 class TestFlags:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestHash:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAttributes:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayConstruction:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAssignment:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDtypedescr:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestZeroRank:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestScalarIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCreation:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestStructured:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestBool:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestZeroSizeFlexible:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMethods:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestCequenceMethods:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestBinop:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTemporaryElide:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCAPI:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSubscripting:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPickling:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFancyIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestStringCompare:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestArgmaxArgminCommon:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestArgmax:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestArgmin:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestMinMax:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNewaxis:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestClip:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCompress:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPutmask:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTake:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestLexsort:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestIO:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFromBuffer:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestFlat:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestResize:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestRecord:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestView:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 def _mean(a, **args):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _var(a, **args):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _std(a, **args):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestStats:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestVdot:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestDot:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class MatmulCommon:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMatmul(MatmulCommon):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMatmulOperator(MatmulCommon):
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 def test_matmul_inplace():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def test_matmul_axes():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestInner:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestChoose:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestRepeat:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-# TODO: test for multidimensional
-NEIGH_MODE = {'zero': 0, 'one': 1, 'constant': 2, 'circular': 3, 'mirror': 4}
-
-
-@pytest.mark.parametrize('dt', [float, Decimal], ids=['float', 'object'])
 class TestNeighborhoodIter:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-# Test stacking neighborhood iterators
 class TestStackedNeighborhoodIter:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestWarnings:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMinScalarType:
-    pass  # [NSGD] 类体被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
+    pass
 
 class TestPEP3118Dtype:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNewBufferProtocol:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayCreationCopyArgument(object):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayAttributeDeletion:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-class TestArrayInterface():
-    pass  # [NSGD] 类体被裁剪
+class TestArrayInterface:
+    pass
 
 def test_interface_no_shape():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_array_interface_itemsize():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_array_interface_empty_shape():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def test_array_interface_offset():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def test_array_interface_unicode_typestr():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def test_flat_element_deletion():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_scalar_element_deletion():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestMapIter:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAsCArray:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestConversion:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestWhere:
-    pass  # [NSGD] 类体被裁剪
-pass  # [NSGD] 未执行If逻辑
-
+    pass
 
 class TestHashing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayPriority:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBytestringArrayNonzero:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestUnicodeEncoding:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestUnicodeArrayNonzero:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFormat:
-    pass  # [NSGD] 类体被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+    pass
 
 class TestCTypes:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestWritebackIfCopy:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArange:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayFinalize:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 def test_orderconverter_with_nonASCII_unicode_ordering():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_equal_override():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
-
-@pytest.mark.parametrize(
-    ["fun", "npfun"],
-    [
-        (_multiarray_tests.npy_cabs, np.absolute),
-        (_multiarray_tests.npy_carg, np.angle)
-    ]
-)
-@pytest.mark.parametrize("x", [1, np.inf, -np.inf, np.nan])
-@pytest.mark.parametrize("y", [1, np.inf, -np.inf, np.nan])
-@pytest.mark.parametrize("test_dtype", np.complexfloating.__subclasses__())
 def test_npymath_complex(fun, npfun, x, y, test_dtype):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_npymath_real():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def test_uintalignment_and_alignment():
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 class TestAlignment:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 def test_getfield():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestViewDtype:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-# Test various array sizes that hit different code paths in quicksort-avx512
-@pytest.mark.parametrize("N", [8, 16, 24, 32, 48, 64, 96, 128, 151, 191,
-                               256, 383, 512, 1023, 2047])
 def test_sort_float(N):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_sort_int():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_sort_uint():
-    pass  # [NSGD] 函数体被裁剪
+    pass

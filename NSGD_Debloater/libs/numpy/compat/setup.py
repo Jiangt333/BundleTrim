@@ -1,3 +1,10 @@
 def configuration(parent_package='',top_path=None):
-    pass  # [NSGD] 函数体被裁剪
-pass  # [NSGD] 未执行If逻辑
+    from numpy.distutils.misc_util import Configuration
+
+    config = Configuration('compat', parent_package, top_path)
+    config.add_subpackage('tests')
+    return config
+
+if __name__ == '__main__':
+    from numpy.distutils.core import setup
+    setup(configuration=configuration)

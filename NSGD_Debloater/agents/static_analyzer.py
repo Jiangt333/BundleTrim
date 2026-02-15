@@ -1,29 +1,39 @@
 import ast
 import os
 
-class UsageAnalyzer(ast.NodeVisitor):
+class DefUseAnalyzer(ast.NodeVisitor):
     def __init__(self):
-        self.used_symbols = set()      # 被使用的符号 (Load)
-        self.defined_symbols = set()   # 被定义的符号 (Import/Assign)
-        self.symbol_type = {}          # 记录符号类型: 'import' 或 'assign'
+        # 记录被定义的符号 {name: Node}
+        self.definitions = {}
+        # 记录被使用的符号 {name}
+        self.usages = set()
+        # 记录 Import 的别名
+        self.imported_names = set()
+
+    def visit_Import(self, node):
+        for alias in node.names:
+            name = alias.asname if alias.asname else alias.name
+            self.definitions[name] = node
+            self.imported_names.add(name)
 
     def visit_ImportFrom(self, node):
         for alias in node.names:
+            if alias.name == '*': continue
             name = alias.asname if alias.asname else alias.name
-            self.defined_symbols.add(name)
-            self.symbol_type[name] = 'import'
+            self.definitions[name] = node
+            self.imported_names.add(name)
 
     def visit_Assign(self, node):
-        # 记录顶层赋值: x = ...
+        # 记录赋值: x = 1
         for target in node.targets:
             if isinstance(target, ast.Name):
-                self.defined_symbols.add(target.id)
-                self.symbol_type[target.id] = 'assign'
+                self.definitions[target.id] = node
+        self.generic_visit(node)
 
     def visit_Name(self, node):
-        # 如果符号被读取 (Load)，则视为“被使用”
+        # 如果是读取操作
         if isinstance(node.ctx, ast.Load):
-            self.used_symbols.add(node.id)
+            self.usages.add(node.id)
 
     def visit_Attribute(self, node):
         self.generic_visit(node)
@@ -31,37 +41,34 @@ class UsageAnalyzer(ast.NodeVisitor):
 class DependencyOracle:
     def __init__(self, lib_root):
         self.lib_root = os.path.abspath(lib_root)
-        self.dead_symbols = {} # {filepath: {symbol_names}}
 
-    def analyze_usage(self, file_path):
+    def analyze(self, file_path):
+        """
+        分析文件，返回:
+        1. dead_imports: 没用的引用
+        2. dead_assignments: 没用的变量赋值 (这是超越 L-TRIM 的关键)
+        """
         with open(file_path, "r", errors="ignore") as f:
             try:
                 tree = ast.parse(f.read())
             except:
-                return set()
+                return set(), set()
 
-        analyzer = UsageAnalyzer()
+        analyzer = DefUseAnalyzer()
         analyzer.visit(tree)
         
-        # 找出“定义了”但“没被使用”的符号
-        # 注意：排除 __all__，因为它通常是被外部使用的
-        dead = set()
-        for sym in analyzer.defined_symbols:
-            if sym not in analyzer.used_symbols:
-                # 保守策略：不删 __all__ 里的东西，防止破坏导出
-                if sym == "__all__": continue
-                dead.add(sym)
-        
-        return dead
+        dead_imports = set()
+        dead_assignments = set()
 
-    def build_kill_list(self):
-        print("🕸️ [Static] 正在分析静态符号使用情况 (Imports & Assigns)...")
-        for root, _, files in os.walk(self.lib_root):
-            for file in files:
-                if not file.endswith(".py"): continue
-                path = os.path.join(root, file)
+        for name, node in analyzer.definitions.items():
+            if name not in analyzer.usages:
+                # 排除 __all__ 等特殊变量
+                if name.startswith("__") and name.endswith("__"):
+                    continue
                 
-                unused = self.analyze_usage(path)
-                if unused:
-                    self.dead_symbols[path] = unused
-        return self.dead_symbols
+                if name in analyzer.imported_names:
+                    dead_imports.add(name)
+                else:
+                    dead_assignments.add(name) # 这是一个“虽然执行了但没用”的变量
+        
+        return dead_imports, dead_assignments

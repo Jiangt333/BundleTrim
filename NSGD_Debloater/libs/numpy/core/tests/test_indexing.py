@@ -1,61 +1,40 @@
-import sys
-import warnings
-import functools
-import operator
-
-import pytest
-
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
 
 class TestIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFieldIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBroadcastedAssignments:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSubclasses:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFancyIndexingCast:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestFancyIndexingEquivalence:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMultiIndexingAutomated:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestFloatNonIntegerArgument:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBooleanIndexing:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayToIndexDeprecation:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNonIntegerArrayLike:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMultipleEllipsisError:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCApiAccess:
-    pass  # [NSGD] 类体被裁剪
+    pass

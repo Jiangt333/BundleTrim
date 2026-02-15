@@ -1,53 +1,34 @@
-
-pass  # [NSGD] 闲置引用被裁剪
-
-import pytest
-pass  # [NSGD] 闲置引用被裁剪
-
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
 
 def arraylikes():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def scalar_instances(times=True, extended_precision=True, user_dtype=True):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def is_parametric_dtype(dtype):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 class TestStringDiscovery:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestScalarDiscovery:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestTimeScalars:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestNested:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBadSequences:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestArrayLikes:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestAsArray:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestSpecialAttributeLookupFailure:
-    pass  # [NSGD] 类体被裁剪
+    pass

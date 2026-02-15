@@ -1,186 +1,127 @@
 import numpy as np
 import numpy.linalg as la
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.core.multiarray import normalize_axis_index
+from . import polyutils as pu
 from ._polybase import ABCPolyBase
-
-__all__ = [
-    'chebzero', 'chebone', 'chebx', 'chebdomain', 'chebline', 'chebadd',
-    'chebsub', 'chebmulx', 'chebmul', 'chebdiv', 'chebpow', 'chebval',
-    'chebder', 'chebint', 'cheb2poly', 'poly2cheb', 'chebfromroots',
-    'chebvander', 'chebfit', 'chebtrim', 'chebroots', 'chebpts1',
-    'chebpts2', 'Chebyshev', 'chebval2d', 'chebval3d', 'chebgrid2d',
-    'chebgrid3d', 'chebvander2d', 'chebvander3d', 'chebcompanion',
-    'chebgauss', 'chebweight', 'chebinterpolate']
-
-chebtrim = pu.trimcoef
-
-#
-# A collection of functions for manipulating z-series. These are private
-# functions and do minimal error checking.
-#
+__all__ = ['chebzero', 'chebone', 'chebx', 'chebdomain', 'chebline', 'chebadd', 'chebsub', 'chebmulx', 'chebmul', 'chebdiv', 'chebpow', 'chebval', 'chebder', 'chebint', 'cheb2poly', 'poly2cheb', 'chebfromroots', 'chebvander', 'chebfit', 'chebtrim', 'chebroots', 'chebpts1', 'chebpts2', 'Chebyshev', 'chebval2d', 'chebval3d', 'chebgrid2d', 'chebgrid3d', 'chebvander2d', 'chebvander3d', 'chebcompanion', 'chebgauss', 'chebweight', 'chebinterpolate']
 
 def _cseries_to_zseries(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return zs + zs[::-1]
 
 def _zseries_to_cseries(zs):
-    pass  # [NSGD] 函数体被裁剪
-
+    c[1:n] *= 2
+    return c
 
 def _zseries_mul(z1, z2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.convolve(z1, z2)
 
 def _zseries_div(z1, z2):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _zseries_der(zs):
-    pass  # [NSGD] 函数体被裁剪
-
+    zs *= np.arange(-n, n + 1) * 2
+    return d
 
 def _zseries_int(zs):
-    pass  # [NSGD] 函数体被裁剪
-
-#
-# Chebyshev series functions
-#
-
+    zs[:n] /= div[:n]
+    zs[n + 1:] /= div[n + 1:]
+    return zs
 
 def poly2cheb(pol):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(deg, -1, -1):
+    return res
 
 def cheb2poly(c):
-    pass  # [NSGD] 函数体被裁剪
-
-
-#
-# These are constant arrays are of integer type so as to be compatible
-# with the widest range of other types, such as Decimal.
-#
-
-# Chebyshev default domain.
+    pass
 chebdomain = np.array([-1, 1])
 
-# Chebyshev coefficients representing zero.
-chebzero = np.array([0])
-
-# Chebyshev coefficients representing one.
-chebone = np.array([1])
-
-# Chebyshev coefficients representing the identity x.
-chebx = np.array([0, 1])
-
-
 def chebline(off, scl):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def chebfromroots(roots):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fromroots(chebline, chebmul, roots)
 
 def chebadd(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._add(c1, c2)
 
 def chebsub(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._sub(c1, c2)
 
 def chebmulx(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return prd
 
 def chebmul(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu.trimseq(ret)
 
 def chebdiv(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def chebpow(c, pow, maxpower=16):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def chebder(c, m=1, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    return c
 
 def chebint(c, m=1, k=[], lbnd=0, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(cnt):
+        c *= scl
+    return c
 
 def chebval(x, c, tensor=True):
-    pass  # [NSGD] 函数体被裁剪
-
+    return c0 + c1 * x
 
 def chebval2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(chebval, c, x, y)
 
 def chebgrid2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(chebval, c, x, y)
 
 def chebval3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(chebval, c, x, y, z)
 
 def chebgrid3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(chebval, c, x, y, z)
 
 def chebvander(x, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.moveaxis(v, 0, -1)
 
 def chebvander2d(x, y, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((chebvander, chebvander), (x, y), deg)
 
 def chebvander3d(x, y, z, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((chebvander, chebvander, chebvander), (x, y, z), deg)
 
 def chebfit(x, y, deg, rcond=None, full=False, w=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fit(chebvander, x, y, deg, rcond, full, w)
 
 def chebcompanion(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    mat[:, -1] -= c[:-1] / c[-1] * (scl / scl[-1]) * 0.5
+    return mat
 
 def chebroots(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    r.sort()
+    return r
 
 def chebinterpolate(func, deg, args=()):
-    pass  # [NSGD] 函数体被裁剪
-
+    c[0] /= order
+    c[1:] /= 0.5 * order
+    return c
 
 def chebgauss(deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (x, w)
 
 def chebweight(x):
-    pass  # [NSGD] 函数体被裁剪
-
+    return w
 
 def chebpts1(npts):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.sin(x)
 
 def chebpts2(npts):
-    pass  # [NSGD] 函数体被裁剪
-
-
-#
-# Chebyshev series class
-#
+    return np.cos(x)
 
 class Chebyshev(ABCPolyBase):
-    pass  # [NSGD] 类体被裁剪
+
+    @classmethod
+    def interpolate(cls, func, deg, domain=None, args=()):
+        return cls(coef, domain=domain)
+    domain = np.array(chebdomain)

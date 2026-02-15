@@ -1,101 +1,85 @@
 import numpy
 import warnings
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
-
+from numpy.lib.utils import safe_eval
+from numpy.compat import isfileobj, os_fspath, pickle
 __all__ = []
-
-
 EXPECTED_KEYS = {'descr', 'fortran_order', 'shape'}
 MAGIC_PREFIX = b'\x93NUMPY'
 MAGIC_LEN = len(MAGIC_PREFIX) + 2
-ARRAY_ALIGN = 64 # plausible values are powers of 2 between 16 and 4096
-BUFFER_SIZE = 2**18  # size of buffer for reading npz files in bytes
-# allow growth within the address space of a 64 bit machine along one axis
-GROWTH_AXIS_MAX_DIGITS = 21  # = len(str(8*2**64-1)) hypothetical int1 dtype
-
-# difference between version 1.0 and 2.0 is a 4 byte (I) header length
-# instead of 2 bytes (H) allowing storage of large structured arrays
-_header_size_info = {
-    (1, 0): ('<H', 'latin1'),
-    (2, 0): ('<I', 'latin1'),
-    (3, 0): ('<I', 'utf8'),
-}
-
-# Python's literal_eval is not actually safe for large inputs, since parsing
-# may become slow or even cause interpreter crashes.
-# This is an arbitrary, low limit which should make it safe in practice.
+ARRAY_ALIGN = 64
+BUFFER_SIZE = 2 ** 18
+GROWTH_AXIS_MAX_DIGITS = 21
+_header_size_info = {(1, 0): ('<H', 'latin1'), (2, 0): ('<I', 'latin1'), (3, 0): ('<I', 'utf8')}
 _MAX_HEADER_SIZE = 10000
 
 def _check_version(version):
-    pass  # [NSGD] 函数体被裁剪
 
 def magic(major, minor):
-    pass  # [NSGD] 函数体被裁剪
+    return MAGIC_PREFIX + bytes([major, minor])
 
 def read_magic(fp):
-    pass  # [NSGD] 函数体被裁剪
+    return (major, minor)
 
 def _has_metadata(dt):
-    pass  # [NSGD] 函数体被裁剪
 
 def dtype_to_descr(dtype):
-    pass  # [NSGD] 函数体被裁剪
+    pass
 
 def descr_to_dtype(descr):
-    pass  # [NSGD] 函数体被裁剪
+    for field in descr:
+        offset += dt.itemsize
+    return numpy.dtype({'names': names, 'formats': formats, 'titles': titles, 'offsets': offsets, 'itemsize': offset})
 
 def header_data_from_array_1_0(array):
-    pass  # [NSGD] 函数体被裁剪
-
+    return d
 
 def _wrap_header(header, version):
-    pass  # [NSGD] 函数体被裁剪
-
+    import struct
+    assert version is not None
+    return header_prefix + header + b' ' * padlen + b'\n'
 
 def _wrap_header_guess_version(header):
-    pass  # [NSGD] 函数体被裁剪
-
+    warnings.warn('Stored array in format 3.0. It can only be read by NumPy >= 1.17', UserWarning, stacklevel=2)
+    return header
 
 def _write_array_header(fp, d, version=None):
-    pass  # [NSGD] 函数体被裁剪
+    for (key, value) in sorted(d.items()):
+        header.append("'%s': %s, " % (key, repr(value)))
+    header.append('}')
+    header += ' ' * (GROWTH_AXIS_MAX_DIGITS - len(repr(shape[-1 if d['fortran_order'] else 0])) if len(shape) > 0 else 0)
+    fp.write(header)
 
 def write_array_header_1_0(fp, d):
-    pass  # [NSGD] 函数体被裁剪
-
+    _write_array_header(fp, d, (1, 0))
 
 def write_array_header_2_0(fp, d):
-    pass  # [NSGD] 函数体被裁剪
+    _write_array_header(fp, d, (2, 0))
 
 def read_array_header_1_0(fp, max_header_size=_MAX_HEADER_SIZE):
-    pass  # [NSGD] 函数体被裁剪
+    return _read_array_header(fp, version=(1, 0), max_header_size=max_header_size)
 
 def read_array_header_2_0(fp, max_header_size=_MAX_HEADER_SIZE):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _read_array_header(fp, version=(2, 0), max_header_size=max_header_size)
 
 def _filter_header(s):
-    pass  # [NSGD] 函数体被裁剪
-
+    import tokenize
+    for token in tokenize.generate_tokens(StringIO(s).readline):
+    return tokenize.untokenize(tokens)
 
 def _read_array_header(fp, version, max_header_size=_MAX_HEADER_SIZE):
-    pass  # [NSGD] 函数体被裁剪
+    import struct
+    return (d['shape'], d['fortran_order'], dtype)
 
 def write_array(fp, array, version=None, allow_pickle=True, pickle_kwargs=None):
-    pass  # [NSGD] 函数体被裁剪
+    _check_version(version)
+    _write_array_header(fp, header_data_from_array_1_0(array), version)
 
+def read_array(fp, allow_pickle=False, pickle_kwargs=None, *, max_header_size=_MAX_HEADER_SIZE):
+    _check_version(version)
+    return array
 
-def read_array(fp, allow_pickle=False, pickle_kwargs=None, *,
-               max_header_size=_MAX_HEADER_SIZE):
-    pass  # [NSGD] 函数体被裁剪
+def open_memmap(filename, mode='r+', dtype=None, shape=None, fortran_order=False, version=None, *, max_header_size=_MAX_HEADER_SIZE):
+    return marray
 
-
-def open_memmap(filename, mode='r+', dtype=None, shape=None,
-                fortran_order=False, version=None, *,
-                max_header_size=_MAX_HEADER_SIZE):
-    pass  # [NSGD] 函数体被裁剪
-
-
-def _read_bytes(fp, size, error_template="ran out of data"):
-    pass  # [NSGD] 函数体被裁剪
+def _read_bytes(fp, size, error_template='ran out of data'):
+    while True:

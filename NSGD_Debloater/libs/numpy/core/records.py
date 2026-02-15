@@ -1,100 +1,96 @@
 import warnings
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from collections import Counter
+from contextlib import nullcontext
+from . import numeric as sb
 from . import numerictypes as nt
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.compat import os_fspath
 from numpy.core.overrides import set_module
-pass  # [NSGD] 闲置引用被裁剪
-
-# All of the functions allow formats to be a dtype
-__all__ = [
-    'record', 'recarray', 'format_parser',
-    'fromarrays', 'fromrecords', 'fromstring', 'fromfile', 'array',
-]
-
-
+from .arrayprint import _get_legacy_print_mode
+__all__ = ['record', 'recarray', 'format_parser', 'fromarrays', 'fromrecords', 'fromstring', 'fromfile', 'array']
 ndarray = sb.ndarray
-
-_byteorderconv = {'b':'>',
-                  'l':'<',
-                  'n':'=',
-                  'B':'>',
-                  'L':'<',
-                  'N':'=',
-                  'S':'s',
-                  's':'s',
-                  '>':'>',
-                  '<':'<',
-                  '=':'=',
-                  '|':'|',
-                  'I':'|',
-                  'i':'|'}
-
-# formats regular expression
-# allows multidimensional spec with a tuple syntax in front
-# of the letter code '(2,3)f4' and ' (  2 ,  3  )  f4  '
-# are equally allowed
-
-numfmt = nt.sctypeDict
-
+_byteorderconv = {'b': '>', 'l': '<', 'n': '=', 'B': '>', 'L': '<', 'N': '=', 'S': 's', 's': 's', '>': '>', '<': '<', '=': '=', '|': '|', 'I': '|', 'i': '|'}
 
 def find_duplicate(list):
-    pass  # [NSGD] 函数体被裁剪
-
+    return [item for (item, counts) in Counter(list).items() if counts > 1]
 
 @set_module('numpy')
 class format_parser:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, formats, names, titles, aligned=False, byteorder=None):
+        self._parseFormats(formats, aligned)
+        self._setfieldnames(names, titles)
+        self._createdtype(byteorder)
+
+    def _parseFormats(self, formats, aligned=False):
+        pass
+
+    def _setfieldnames(self, names, titles):
+        self._names += ['f%d' % i for i in range(len(self._names), self._nfields)]
+
+    def _createdtype(self, byteorder):
 
 class record(nt.void):
-    pass  # [NSGD] 类体被裁剪
+    __name__ = 'record'
+    __module__ = 'numpy'
 
-# The recarray is almost identical to a standard array (which supports
-#   named fields already)  The biggest difference is that it can use
-#   attribute-lookup to find the fields and it is constructed using
-#   a record.
+    def __repr__(self):
+        return super().__repr__()
 
-# If byteorder is given it forces a particular byteorder on all
-#  the fields (and any subfields)
+    def __str__(self):
+        return super().__str__()
+
+    def __getattribute__(self, attr):
+
+    def __setattr__(self, attr, val):
+
+    def __getitem__(self, indx):
+
+    def pprint(self):
+        return '\n'.join(rows)
 
 class recarray(ndarray):
-    pass  # [NSGD] 类体被裁剪
+    __name__ = 'recarray'
+    __module__ = 'numpy'
 
+    def __new__(subtype, shape, dtype=None, buf=None, offset=0, strides=None, formats=None, names=None, titles=None, byteorder=None, aligned=False, order='C'):
+        return self
+
+    def __array_finalize__(self, obj):
+
+    def __getattribute__(self, attr):
+
+    def __setattr__(self, attr, val):
+        return self.setfield(val, *res)
+
+    def __getitem__(self, indx):
+
+    def __repr__(self):
+        return fmt % (lst, lf, repr_dtype)
+
+    def field(self, attr, val=None):
 
 def _deprecate_shape_0_as_None(shape):
-    pass  # [NSGD] 函数体被裁剪
 
+@set_module('numpy.rec')
+def fromarrays(arrayList, dtype=None, shape=None, formats=None, names=None, titles=None, aligned=False, byteorder=None):
+    for (k, obj) in enumerate(arrayList):
+    return _array
 
-@set_module("numpy.rec")
-def fromarrays(arrayList, dtype=None, shape=None, formats=None,
-               names=None, titles=None, aligned=False, byteorder=None):
-    pass  # [NSGD] 函数体被裁剪
+@set_module('numpy.rec')
+def fromrecords(recList, dtype=None, shape=None, formats=None, names=None, titles=None, aligned=False, byteorder=None):
+    return res
 
-
-@set_module("numpy.rec")
-def fromrecords(recList, dtype=None, shape=None, formats=None, names=None,
-                titles=None, aligned=False, byteorder=None):
-    pass  # [NSGD] 函数体被裁剪
-
-
-@set_module("numpy.rec")
-def fromstring(datastring, dtype=None, shape=None, offset=0, formats=None,
-               names=None, titles=None, aligned=False, byteorder=None):
-    pass  # [NSGD] 函数体被裁剪
+@set_module('numpy.rec')
+def fromstring(datastring, dtype=None, shape=None, offset=0, formats=None, names=None, titles=None, aligned=False, byteorder=None):
+    return _array
 
 def get_remaining_size(fd):
-    pass  # [NSGD] 函数体被裁剪
 
+@set_module('numpy.rec')
+def fromfile(fd, dtype=None, shape=None, offset=0, formats=None, names=None, titles=None, aligned=False, byteorder=None):
+    with ctx as fd:
+    return _array
 
-@set_module("numpy.rec")
-def fromfile(fd, dtype=None, shape=None, offset=0, formats=None,
-             names=None, titles=None, aligned=False, byteorder=None):
-    pass  # [NSGD] 函数体被裁剪
-
-
-@set_module("numpy.rec")
-def array(obj, dtype=None, shape=None, offset=0, strides=None, formats=None,
-          names=None, titles=None, aligned=False, byteorder=None, copy=True):
-    pass  # [NSGD] 函数体被裁剪
+@set_module('numpy.rec')
+def array(obj, dtype=None, shape=None, offset=0, strides=None, formats=None, names=None, titles=None, aligned=False, byteorder=None, copy=True):
+    pass

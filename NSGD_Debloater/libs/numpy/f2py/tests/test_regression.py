@@ -1,22 +1,13 @@
-import os
-import pytest
-
 import numpy as np
 
-from . import util
-
-
 class TestIntentInOut(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNegativeBounds(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestNumpyVersionAttribute(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 def test_include_path():
-    pass  # [NSGD] 函数体被裁剪
+    pass

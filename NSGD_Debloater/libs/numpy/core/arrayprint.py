@@ -1,255 +1,238 @@
-__all__ = ["array2string", "array_str", "array_repr", "set_string_function",
-           "set_printoptions", "get_printoptions", "printoptions",
-           "format_float_positional", "format_float_scientific"]
+__all__ = ['array2string', 'array_str', 'array_repr', 'set_string_function', 'set_printoptions', 'get_printoptions', 'printoptions', 'format_float_positional', 'format_float_scientific']
 __docformat__ = 'restructuredtext'
-
-#
-# Written by Konrad Hinsen <hinsenk@ere.umontreal.ca>
-# last revision: 1996-3-13
-# modified by Jim Hugunin 1997-3-3 for repr's and str's (and other details)
-# and by Perry Greenfield 2000-4-1 for numarray
-# and by Travis Oliphant  2005-8-22 for numpy
-
-
-# Note: Both scalartypes.c.src and arrayprint.py implement strs for numpy
-# scalars but for different purposes. scalartypes.c.src has str/reprs for when
-# the scalar is printed on its own, while arrayprint.py has strs for when
-# scalars are printed inside an ndarray. Only the latter strs are currently
-# user-customizable.
-
 import functools
 import numbers
 import sys
-pass  # [NSGD] 未执行Try块
-
+try:
+    from _thread import get_ident
+except ImportError:
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from . import numerictypes as _nt
+from .umath import absolute, isinf, isfinite, isnat
+from . import multiarray
+from .multiarray import array, dragon4_positional, dragon4_scientific, datetime_as_string, datetime_data, ndarray, set_legacy_print_mode
+from .fromnumeric import any
+from .numeric import concatenate, asarray, errstate
+from .numerictypes import int_, float_, complex_, bool_, flexible
 from .overrides import array_function_dispatch, set_module
 import operator
 import warnings
 import contextlib
+_format_options = {'edgeitems': 3, 'threshold': 1000, 'floatmode': 'maxprec', 'precision': 8, 'suppress': False, 'linewidth': 75, 'nanstr': 'nan', 'infstr': 'inf', 'sign': '-', 'formatter': None, 'legacy': sys.maxsize}
 
-_format_options = {
-    'edgeitems': 3,  # repr N leading and trailing items of each dimension
-    'threshold': 1000,  # total items > triggers array summarization
-    'floatmode': 'maxprec',
-    'precision': 8,  # precision of floating point representations
-    'suppress': False,  # suppress printing small floating values in exp format
-    'linewidth': 75,
-    'nanstr': 'nan',
-    'infstr': 'inf',
-    'sign': '-',
-    'formatter': None,
-    # Internally stored as an int to simplify comparisons; converted from/to
-    # str/False on the way in/out.
-    'legacy': sys.maxsize}
-
-def _make_options_dict(precision=None, threshold=None, edgeitems=None,
-                       linewidth=None, suppress=None, nanstr=None, infstr=None,
-                       sign=None, formatter=None, floatmode=None, legacy=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def _make_options_dict(precision=None, threshold=None, edgeitems=None, linewidth=None, suppress=None, nanstr=None, infstr=None, sign=None, formatter=None, floatmode=None, legacy=None):
+    return options
 
 @set_module('numpy')
-def set_printoptions(precision=None, threshold=None, edgeitems=None,
-                     linewidth=None, suppress=None, nanstr=None, infstr=None,
-                     formatter=None, sign=None, floatmode=None, *, legacy=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def set_printoptions(precision=None, threshold=None, edgeitems=None, linewidth=None, suppress=None, nanstr=None, infstr=None, formatter=None, sign=None, floatmode=None, *, legacy=None):
+    _format_options.update(opt)
 
 @set_module('numpy')
 def get_printoptions():
-    pass  # [NSGD] 函数体被裁剪
-
+    return opts
 
 def _get_legacy_print_mode():
-    pass  # [NSGD] 函数体被裁剪
-
+    return _format_options['legacy']
 
 @set_module('numpy')
 @contextlib.contextmanager
 def printoptions(*args, **kwargs):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _leading_trailing(a, edgeitems, index=()):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _object_format(o):
-    pass  # [NSGD] 函数体被裁剪
+    return fmt.format(o)
 
 def repr_format(x):
-    pass  # [NSGD] 函数体被裁剪
+    return repr(x)
 
 def str_format(x):
-    pass  # [NSGD] 函数体被裁剪
+    return str(x)
 
-def _get_formatdict(data, *, precision, floatmode, suppress, sign, legacy,
-                    formatter, **kwargs):
-    pass  # [NSGD] 函数体被裁剪
+def _get_formatdict(data, *, precision, floatmode, suppress, sign, legacy, formatter, **kwargs):
+
+    def indirect(x):
+        pass
+    return formatdict
 
 def _get_format_function(data, **options):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _recursive_guard(fillvalue='...'):
-    pass  # [NSGD] 函数体被裁剪
 
+    def decorating_function(f):
+        repr_running = set()
 
-# gracefully handle recursive calls, when object arrays contain themselves
+        @functools.wraps(f)
+        def wrapper(self, *args, **kwargs):
+            key = (id(self), get_ident())
+            if key in repr_running:
+                return fillvalue
+            repr_running.add(key)
+            try:
+                return f(self, *args, **kwargs)
+            finally:
+                repr_running.discard(key)
+        return wrapper
+    return decorating_function
+
 @_recursive_guard()
-def _array2string(a, options, separator=' ', prefix=""):
-    pass  # [NSGD] 函数体被裁剪
+def _array2string(a, options, separator=' ', prefix=''):
+    next_line_prefix += ' ' * len(prefix)
+    return lst
 
-
-def _array2string_dispatcher(
-        a, max_line_width=None, precision=None,
-        suppress_small=None, separator=None, prefix=None,
-        style=None, formatter=None, threshold=None,
-        edgeitems=None, sign=None, floatmode=None, suffix=None,
-        *, legacy=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def _array2string_dispatcher(a, max_line_width=None, precision=None, suppress_small=None, separator=None, prefix=None, style=None, formatter=None, threshold=None, edgeitems=None, sign=None, floatmode=None, suffix=None, *, legacy=None):
+    return (a,)
 
 @array_function_dispatch(_array2string_dispatcher, module='numpy')
-def array2string(a, max_line_width=None, precision=None,
-                 suppress_small=None, separator=' ', prefix="",
-                 style=np._NoValue, formatter=None, threshold=None,
-                 edgeitems=None, sign=None, floatmode=None, suffix="",
-                 *, legacy=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def array2string(a, max_line_width=None, precision=None, suppress_small=None, separator=' ', prefix='', style=np._NoValue, formatter=None, threshold=None, edgeitems=None, sign=None, floatmode=None, suffix='', *, legacy=None):
+    options.update(overrides)
+    return _array2string(a, options, separator, prefix)
 
 def _extendLine(s, line, word, line_width, next_line_prefix, legacy):
-    pass  # [NSGD] 函数体被裁剪
-
+    line += word
+    return (s, line)
 
 def _extendLine_pretty(s, line, word, line_width, next_line_prefix, legacy):
-    pass  # [NSGD] 函数体被裁剪
+    for word in words[1:]:
+        s += line.rstrip() + '\n'
+    line += suffix_length * ' '
+    return (s, line)
 
-def _formatArray(a, format_function, line_width, next_line_prefix,
-                 separator, edge_items, summary_insert, legacy):
-    pass  # [NSGD] 函数体被裁剪
+def _formatArray(a, format_function, line_width, next_line_prefix, separator, edge_items, summary_insert, legacy):
+
+    def recurser(index, hanging_indent, curr_width):
+        pass
 
 def _none_or_positive_arg(x, name):
-    pass  # [NSGD] 函数体被裁剪
+    return x
 
 class FloatingFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, data, precision, floatmode, suppress_small, sign=False, *, legacy=None):
+        self.fillFormat(data)
 
-@set_module('numpy')
-def format_float_scientific(x, precision=None, unique=True, trim='k',
-                            sign=False, pad_left=None, exp_digits=None,
-                            min_digits=None):
-    pass  # [NSGD] 函数体被裁剪
+    def fillFormat(self, data):
 
+    def __call__(self, x):
 
 @set_module('numpy')
-def format_float_positional(x, precision=None, unique=True,
-                            fractional=True, trim='k', sign=False,
-                            pad_left=None, pad_right=None, min_digits=None):
-    pass  # [NSGD] 函数体被裁剪
+def format_float_scientific(x, precision=None, unique=True, trim='k', sign=False, pad_left=None, exp_digits=None, min_digits=None):
+    return dragon4_scientific(x, precision=precision, unique=unique, trim=trim, sign=sign, pad_left=pad_left, exp_digits=exp_digits, min_digits=min_digits)
 
+@set_module('numpy')
+def format_float_positional(x, precision=None, unique=True, fractional=True, trim='k', sign=False, pad_left=None, pad_right=None, min_digits=None):
+    return dragon4_positional(x, precision=precision, unique=unique, fractional=fractional, trim=trim, sign=sign, pad_left=pad_left, pad_right=pad_right, min_digits=min_digits)
 
 class IntegerFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, data):
+
+    def __call__(self, x):
+        return self.format % x
 
 class BoolFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, data, **kwargs):
+
+    def __call__(self, x):
+        return self.truestr if x else 'False'
 
 class ComplexFloatingFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, x, precision, floatmode, suppress_small, sign=False, *, legacy=None):
+
+    def __call__(self, x):
+        return r + i
 
 class _TimelikeFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, data):
+
+    def _format_non_nat(self, x):
+        raise NotImplementedError
+
+    def __call__(self, x):
 
 class DatetimeFormat(_TimelikeFormat):
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, x, unit=None, timezone=None, casting='same_kind', legacy=False):
+        super().__init__(x)
+
+    def __call__(self, x):
+        return super().__call__(x)
+
+    def _format_non_nat(self, x):
+        return "'%s'" % datetime_as_string(x, unit=self.unit, timezone=self.timezone, casting=self.casting)
 
 class TimedeltaFormat(_TimelikeFormat):
-    pass  # [NSGD] 类体被裁剪
 
+    def _format_non_nat(self, x):
+        return str(x.astype('i8'))
 
 class SubArrayFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, format_function):
+
+    def __call__(self, arr):
+        return '[' + ', '.join((self.__call__(a) for a in arr)) + ']'
 
 class StructuredVoidFormat:
-    pass  # [NSGD] 类体被裁剪
 
+    def __init__(self, format_functions):
+
+    @classmethod
+    def from_data(cls, data, **options):
+        for field_name in data.dtype.names:
+            format_functions.append(format_function)
+        return cls(format_functions)
+
+    def __call__(self, x):
 
 def _void_scalar_repr(x):
-    pass  # [NSGD] 函数体被裁剪
-
-
+    return StructuredVoidFormat.from_data(array(x), **_format_options)(x)
 _typelessdata = [int_, float_, complex_, bool_]
 
-
 def dtype_is_implied(dtype):
-    pass  # [NSGD] 函数体被裁剪
-
+    return dtype.type in _typelessdata
 
 def dtype_short_repr(dtype):
-    pass  # [NSGD] 函数体被裁剪
+    return typename
 
+def _array_repr_implementation(arr, max_line_width=None, precision=None, suppress_small=None, array2string=array2string):
+    return arr_str + spacer + dtype_str
 
-def _array_repr_implementation(
-        arr, max_line_width=None, precision=None, suppress_small=None,
-        array2string=array2string):
-    pass  # [NSGD] 函数体被裁剪
-
-
-def _array_repr_dispatcher(
-        arr, max_line_width=None, precision=None, suppress_small=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def _array_repr_dispatcher(arr, max_line_width=None, precision=None, suppress_small=None):
+    return (arr,)
 
 @array_function_dispatch(_array_repr_dispatcher, module='numpy')
 def array_repr(arr, max_line_width=None, precision=None, suppress_small=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return _array_repr_implementation(arr, max_line_width, precision, suppress_small)
 
 @_recursive_guard()
 def _guarded_repr_or_str(v):
-    pass  # [NSGD] 函数体被裁剪
+    if isinstance(v, bytes):
+        return repr(v)
+    return str(v)
 
+def _array_str_implementation(a, max_line_width=None, precision=None, suppress_small=None, array2string=array2string):
+    if _format_options['legacy'] <= 113 and a.shape == () and (not a.dtype.names):
+        return str(a.item())
+    if a.shape == ():
+        return _guarded_repr_or_str(np.ndarray.__getitem__(a, ()))
+    return array2string(a, max_line_width, precision, suppress_small, ' ', '')
 
-def _array_str_implementation(
-        a, max_line_width=None, precision=None, suppress_small=None,
-        array2string=array2string):
-    pass  # [NSGD] 函数体被裁剪
-
-
-def _array_str_dispatcher(
-        a, max_line_width=None, precision=None, suppress_small=None):
-    pass  # [NSGD] 函数体被裁剪
-
+def _array_str_dispatcher(a, max_line_width=None, precision=None, suppress_small=None):
+    return (a,)
 
 @array_function_dispatch(_array_str_dispatcher, module='numpy')
 def array_str(a, max_line_width=None, precision=None, suppress_small=None):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# needed if __array_function__ is disabled
+    return _array_str_implementation(a, max_line_width, precision, suppress_small)
 _array2string_impl = getattr(array2string, '__wrapped__', array2string)
-_default_array_str = functools.partial(_array_str_implementation,
-                                       array2string=_array2string_impl)
-_default_array_repr = functools.partial(_array_repr_implementation,
-                                        array2string=_array2string_impl)
-
+_default_array_str = functools.partial(_array_str_implementation, array2string=_array2string_impl)
+_default_array_repr = functools.partial(_array_repr_implementation, array2string=_array2string_impl)
 
 def set_string_function(f, repr=True):
-    pass  # [NSGD] 函数体被裁剪
+    pass

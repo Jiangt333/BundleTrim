@@ -1,50 +1,34 @@
-import importlib
-import codecs
-import unicodedata
-import pytest
 import numpy as np
-pass  # [NSGD] 闲置引用被裁剪
-from . import util
-pass  # [NSGD] 闲置引用被裁剪
-import textwrap
-
 
 class TestNoSpace(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestPublicPrivate:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-class TestModuleProcedure():
-    pass  # [NSGD] 类体被裁剪
-
+class TestModuleProcedure:
+    pass
 
 class TestExternal(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestCrackFortran(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestMarkinnerspaces:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestDimSpec(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestModuleDeclaration:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestEval(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestFortranReader(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
+    pass
 
 class TestUnicodeComment(util.F2PyTest):
-    pass  # [NSGD] 类体被裁剪
+    pass

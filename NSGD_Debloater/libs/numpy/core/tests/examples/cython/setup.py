@@ -1,8 +1,12 @@
+"""
+Provide python-space access to the functions exposed in numpy/__init__.pxd
+for testing.
+"""
 
 import numpy as np
 from distutils.core import setup
 from Cython.Build import cythonize
-pass  # [NSGD] 闲置引用被裁剪
+from setuptools.extension import Extension
 import os
 
 macros = [("NPY_NO_DEPRECATED_API", 0)]

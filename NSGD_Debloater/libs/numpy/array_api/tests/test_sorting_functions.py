@@ -1,5 +1,6 @@
 import pytest
-pass  # [NSGD] 闲置引用被裁剪
+
+from numpy import array_api as xp
 
 
 @pytest.mark.parametrize(
@@ -12,4 +13,11 @@ pass  # [NSGD] 闲置引用被裁剪
     ],
 )
 def test_stable_desc_argsort(obj, axis, expected):
-    pass  # [NSGD] 函数体被裁剪
+    """
+    Indices respect relative order of a descending stable-sort
+
+    See https://github.com/numpy/numpy/issues/20778
+    """
+    x = xp.asarray(obj)
+    out = xp.argsort(x, axis=axis, stable=True, descending=True)
+    assert xp.all(out == xp.asarray(expected))

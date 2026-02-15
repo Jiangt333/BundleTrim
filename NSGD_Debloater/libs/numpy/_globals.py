@@ -1,36 +1,28 @@
 import enum
-
-__ALL__ = [
-    'ModuleDeprecationWarning', 'VisibleDeprecationWarning',
-    '_NoValue', '_CopyMode'
-    ]
-pass  # [NSGD] 未执行If逻辑
-_is_loaded = True
-
+__ALL__ = ['ModuleDeprecationWarning', 'VisibleDeprecationWarning', '_NoValue', '_CopyMode']
+if '_is_loaded' in globals():
+    raise RuntimeError('Reloading numpy._globals is not allowed')
 
 class ModuleDeprecationWarning(DeprecationWarning):
-    pass  # [NSGD] 类体被裁剪
-
-
+    pass
 ModuleDeprecationWarning.__module__ = 'numpy'
 
-
 class VisibleDeprecationWarning(UserWarning):
-    pass  # [NSGD] 类体被裁剪
-
-
+    pass
 VisibleDeprecationWarning.__module__ = 'numpy'
 
-
 class _NoValueType:
-    pass  # [NSGD] 类体被裁剪
 
+    def __new__(cls):
+        if not cls.__instance:
+            cls.__instance = super().__new__(cls)
+        return cls.__instance
 
-_NoValue = _NoValueType()
-
+    def __repr__(self):
+        return '<no value>'
 
 class _CopyMode(enum.Enum):
-    pass  # [NSGD] 类体被裁剪
 
-
+    def __bool__(self):
+        raise ValueError(f'{self} is neither True nor False.')
 _CopyMode.__module__ = 'numpy'

@@ -1,131 +1,89 @@
-__all__ = [
-    'polyzero', 'polyone', 'polyx', 'polydomain', 'polyline', 'polyadd',
-    'polysub', 'polymulx', 'polymul', 'polydiv', 'polypow', 'polyval',
-    'polyvalfromroots', 'polyder', 'polyint', 'polyfromroots', 'polyvander',
-    'polyfit', 'polytrim', 'polyroots', 'Polynomial', 'polyval2d', 'polyval3d',
-    'polygrid2d', 'polygrid3d', 'polyvander2d', 'polyvander3d']
-
+__all__ = ['polyzero', 'polyone', 'polyx', 'polydomain', 'polyline', 'polyadd', 'polysub', 'polymulx', 'polymul', 'polydiv', 'polypow', 'polyval', 'polyvalfromroots', 'polyder', 'polyint', 'polyfromroots', 'polyvander', 'polyfit', 'polytrim', 'polyroots', 'Polynomial', 'polyval2d', 'polyval3d', 'polygrid2d', 'polygrid3d', 'polyvander2d', 'polyvander3d']
 import numpy as np
 import numpy.linalg as la
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.core.multiarray import normalize_axis_index
+from . import polyutils as pu
 from ._polybase import ABCPolyBase
-
-polytrim = pu.trimcoef
-
-#
-# These are constant arrays are of integer type so as to be compatible
-# with the widest range of other types, such as Decimal.
-#
-
-# Polynomial default domain.
 polydomain = np.array([-1, 1])
 
-# Polynomial coefficients representing zero.
-polyzero = np.array([0])
-
-# Polynomial coefficients representing one.
-polyone = np.array([1])
-
-# Polynomial coefficients representing the identity x.
-polyx = np.array([0, 1])
-
-#
-# Polynomial series functions
-#
-
-
 def polyline(off, scl):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def polyfromroots(roots):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fromroots(polyline, polymul, roots)
 
 def polyadd(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._add(c1, c2)
 
 def polysub(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._sub(c1, c2)
 
 def polymulx(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return prd
 
 def polymul(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu.trimseq(ret)
 
 def polydiv(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def polypow(c, pow, maxpower=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._pow(np.convolve, c, pow, maxpower)
 
 def polyder(c, m=1, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    return c
 
 def polyint(c, m=1, k=[], lbnd=0, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(cnt):
+        c *= scl
+    return c
 
 def polyval(x, c, tensor=True):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(2, len(c) + 1):
+    return c0
 
 def polyvalfromroots(x, r, tensor=True):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.prod(x - r, axis=0)
 
 def polyval2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(polyval, c, x, y)
 
 def polygrid2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(polyval, c, x, y)
 
 def polyval3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(polyval, c, x, y, z)
 
 def polygrid3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(polyval, c, x, y, z)
 
 def polyvander(x, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.moveaxis(v, 0, -1)
 
 def polyvander2d(x, y, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((polyvander, polyvander), (x, y), deg)
 
 def polyvander3d(x, y, z, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((polyvander, polyvander, polyvander), (x, y, z), deg)
 
 def polyfit(x, y, deg, rcond=None, full=False, w=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fit(polyvander, x, y, deg, rcond, full, w)
 
 def polycompanion(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    mat[:, -1] -= c[:-1] / c[-1]
+    return mat
 
 def polyroots(c):
-    pass  # [NSGD] 函数体被裁剪
-
-
-#
-# polynomial class
-#
+    r.sort()
+    return r
 
 class Polynomial(ABCPolyBase):
-    pass  # [NSGD] 类体被裁剪
+
+    @classmethod
+    def _str_term_unicode(cls, i, arg_str):
+
+    @staticmethod
+    def _str_term_ascii(i, arg_str):
+
+    @staticmethod
+    def _repr_latex_term(i, arg_str, needs_parens):

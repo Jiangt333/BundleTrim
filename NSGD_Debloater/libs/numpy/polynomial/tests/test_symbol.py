@@ -1,61 +1,34 @@
-
-import pytest
 import numpy.polynomial as poly
-from numpy.core import array
-pass  # [NSGD] 闲置引用被裁剪
-
 
 class TestInit:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestUnaryOperators:
-    pass  # [NSGD] 类体被裁剪
+    pass
 
-
-@pytest.mark.parametrize(
-    'rhs',
-    (
-        poly.Polynomial([4, 5, 6], symbol='z'),
-        array([4, 5, 6]),
-    ),
-)
 class TestBinaryOperatorsSameSymbol:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestBinaryOperatorsDifferentSymbol:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestEquality:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 class TestExtraMethods:
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 def test_composition():
-    pass  # [NSGD] 函数体被裁剪
-
-
-#
-# Class methods that result in new polynomial class instances
-#
-
+    pass
 
 def test_fit():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_froomroots():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_identity():
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def test_basis():
-    pass  # [NSGD] 函数体被裁剪
+    pass

@@ -1,139 +1,97 @@
 import numpy as np
 import numpy.linalg as la
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.core.multiarray import normalize_axis_index
+from . import polyutils as pu
 from ._polybase import ABCPolyBase
-
-__all__ = [
-    'lagzero', 'lagone', 'lagx', 'lagdomain', 'lagline', 'lagadd',
-    'lagsub', 'lagmulx', 'lagmul', 'lagdiv', 'lagpow', 'lagval', 'lagder',
-    'lagint', 'lag2poly', 'poly2lag', 'lagfromroots', 'lagvander',
-    'lagfit', 'lagtrim', 'lagroots', 'Laguerre', 'lagval2d', 'lagval3d',
-    'laggrid2d', 'laggrid3d', 'lagvander2d', 'lagvander3d', 'lagcompanion',
-    'laggauss', 'lagweight']
-
-lagtrim = pu.trimcoef
-
+__all__ = ['lagzero', 'lagone', 'lagx', 'lagdomain', 'lagline', 'lagadd', 'lagsub', 'lagmulx', 'lagmul', 'lagdiv', 'lagpow', 'lagval', 'lagder', 'lagint', 'lag2poly', 'poly2lag', 'lagfromroots', 'lagvander', 'lagfit', 'lagtrim', 'lagroots', 'Laguerre', 'lagval2d', 'lagval3d', 'laggrid2d', 'laggrid3d', 'lagvander2d', 'lagvander3d', 'lagcompanion', 'laggauss', 'lagweight']
 
 def poly2lag(pol):
-    pass  # [NSGD] 函数体被裁剪
-
+    for p in pol[::-1]:
+    return res
 
 def lag2poly(c):
-    pass  # [NSGD] 函数体被裁剪
-
-#
-# These are constant arrays are of integer type so as to be compatible
-# with the widest range of other types, such as Decimal.
-#
-
-# Laguerre
+    pass
 lagdomain = np.array([0, 1])
 
-# Laguerre coefficients representing zero.
-lagzero = np.array([0])
-
-# Laguerre coefficients representing one.
-lagone = np.array([1])
-
-# Laguerre coefficients representing the identity x.
-lagx = np.array([1, -1])
-
-
 def lagline(off, scl):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def lagfromroots(roots):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fromroots(lagline, lagmul, roots)
 
 def lagadd(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._add(c1, c2)
 
 def lagsub(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._sub(c1, c2)
 
 def lagmulx(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(1, len(c)):
+        prd[i] += c[i] * (2 * i + 1)
+        prd[i - 1] -= c[i] * i
+    return prd
 
 def lagmul(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return lagadd(c0, lagsub(c1, lagmulx(c1)))
 
 def lagdiv(c1, c2):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._div(lagmul, c1, c2)
 
 def lagpow(c, pow, maxpower=16):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._pow(lagmul, c, pow, maxpower)
 
 def lagder(c, m=1, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    return c
 
 def lagint(c, m=1, k=[], lbnd=0, scl=1, axis=0):
-    pass  # [NSGD] 函数体被裁剪
-
+    for i in range(cnt):
+        c *= scl
+    return c
 
 def lagval(x, c, tensor=True):
-    pass  # [NSGD] 函数体被裁剪
-
+    return c0 + c1 * (1 - x)
 
 def lagval2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(lagval, c, x, y)
 
 def laggrid2d(x, y, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(lagval, c, x, y)
 
 def lagval3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._valnd(lagval, c, x, y, z)
 
 def laggrid3d(x, y, z, c):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._gridnd(lagval, c, x, y, z)
 
 def lagvander(x, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return np.moveaxis(v, 0, -1)
 
 def lagvander2d(x, y, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((lagvander, lagvander), (x, y), deg)
 
 def lagvander3d(x, y, z, deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._vander_nd_flat((lagvander, lagvander, lagvander), (x, y, z), deg)
 
 def lagfit(x, y, deg, rcond=None, full=False, w=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return pu._fit(lagvander, x, y, deg, rcond, full, w)
 
 def lagcompanion(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    mat[:, -1] += c[:-1] / c[-1] * n
+    return mat
 
 def lagroots(c):
-    pass  # [NSGD] 函数体被裁剪
-
+    r.sort()
+    return r
 
 def laggauss(deg):
-    pass  # [NSGD] 函数体被裁剪
-
+    x -= dy / df
+    fm /= np.abs(fm).max()
+    df /= np.abs(df).max()
+    w /= w.sum()
+    return (x, w)
 
 def lagweight(x):
-    pass  # [NSGD] 函数体被裁剪
-
-#
-# Laguerre series class
-#
+    return w
 
 class Laguerre(ABCPolyBase):
-    pass  # [NSGD] 类体被裁剪
+    pass

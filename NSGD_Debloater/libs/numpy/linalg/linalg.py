@@ -1,307 +1,253 @@
-
-__all__ = ['matrix_power', 'solve', 'tensorsolve', 'tensorinv', 'inv',
-           'cholesky', 'eigvals', 'eigvalsh', 'pinv', 'slogdet', 'det',
-           'svd', 'eig', 'eigh', 'lstsq', 'norm', 'qr', 'cond', 'matrix_rank',
-           'LinAlgError', 'multi_dot']
-
+__all__ = ['matrix_power', 'solve', 'tensorsolve', 'tensorinv', 'inv', 'cholesky', 'eigvals', 'eigvalsh', 'pinv', 'slogdet', 'det', 'svd', 'eig', 'eigh', 'lstsq', 'norm', 'qr', 'cond', 'matrix_rank', 'LinAlgError', 'multi_dot']
 import functools
 import operator
 import warnings
-
-from numpy.core import (
-    double,
-    cdouble, )
-pass  # [NSGD] 闲置引用被裁剪
+from numpy.core import array, asarray, zeros, empty, empty_like, intc, single, double, csingle, cdouble, inexact, complexfloating, newaxis, all, Inf, dot, add, multiply, sqrt, sum, isfinite, finfo, errstate, geterrobj, moveaxis, amin, amax, product, abs, atleast_2d, intp, asanyarray, object_, matmul, swapaxes, divide, count_nonzero, isnan, sign, argsort, sort, reciprocal
+from numpy.core.multiarray import normalize_axis_index
 from numpy.core.overrides import set_module
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-pass  # [NSGD] 闲置引用被裁剪
-
-
-array_function_dispatch = functools.partial(
-    overrides.array_function_dispatch, module='numpy.linalg')
-
-
-fortran_int = intc
-
+from numpy.core import overrides
+from numpy.lib.twodim_base import triu, eye
+from numpy.linalg import _umath_linalg
+array_function_dispatch = functools.partial(overrides.array_function_dispatch, module='numpy.linalg')
 
 @set_module('numpy.linalg')
 class LinAlgError(Exception):
-    pass  # [NSGD] 类体被裁剪
-
+    pass
 
 def _determine_error_states():
-    pass  # [NSGD] 函数体被裁剪
-
-# Dealing with errors in _umath_linalg
+    errobj = geterrobj()
+    bufsize = errobj[0]
+    with errstate(invalid='call', over='ignore', divide='ignore', under='ignore'):
+        invalid_call_errmask = geterrobj()[1]
+    return [bufsize, invalid_call_errmask, None]
 _linalg_error_extobj = _determine_error_states()
 del _determine_error_states
 
 def _raise_linalgerror_singular(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('Singular matrix')
 
 def _raise_linalgerror_nonposdef(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('Matrix is not positive definite')
 
 def _raise_linalgerror_eigenvalues_nonconvergence(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('Eigenvalues did not converge')
 
 def _raise_linalgerror_svd_nonconvergence(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('SVD did not converge')
 
 def _raise_linalgerror_lstsq(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('SVD did not converge in Linear Least Squares')
 
 def _raise_linalgerror_qr(err, flag):
-    pass  # [NSGD] 函数体被裁剪
+    raise LinAlgError('Incorrect argument found while performing QR factorization')
 
 def get_linalg_error_extobj(callback):
-    pass  # [NSGD] 函数体被裁剪
+    return extobj
 
 def _makearray(a):
-    pass  # [NSGD] 函数体被裁剪
+    return (new, wrap)
 
 def isComplexType(t):
-    pass  # [NSGD] 函数体被裁剪
-
-_real_types_map = {single : single,
-                   double : double,
-                   csingle : single,
-                   cdouble : double}
-
-_complex_types_map = {single : csingle,
-                      double : cdouble,
-                      csingle : csingle,
-                      cdouble : cdouble}
+    return issubclass(t, complexfloating)
+_real_types_map = {single: single, double: double, csingle: single, cdouble: double}
+_complex_types_map = {single: csingle, double: cdouble, csingle: csingle, cdouble: cdouble}
 
 def _realType(t, default=double):
-    pass  # [NSGD] 函数体被裁剪
+    return _real_types_map.get(t, default)
 
 def _complexType(t, default=cdouble):
-    pass  # [NSGD] 函数体被裁剪
+    return _complex_types_map.get(t, default)
 
 def _commonType(*arrays):
-    pass  # [NSGD] 函数体被裁剪
-
+    for a in arrays:
+    return (t, result_type)
 
 def _to_native_byte_order(*arrays):
-    pass  # [NSGD] 函数体被裁剪
-
+    for arr in arrays:
 
 def _assert_2d(*arrays):
-    pass  # [NSGD] 函数体被裁剪
+    for a in arrays:
 
 def _assert_stacked_2d(*arrays):
-    pass  # [NSGD] 函数体被裁剪
+    for a in arrays:
 
 def _assert_stacked_square(*arrays):
-    pass  # [NSGD] 函数体被裁剪
+    for a in arrays:
 
 def _assert_finite(*arrays):
-    pass  # [NSGD] 函数体被裁剪
+    for a in arrays:
 
 def _is_empty_2d(arr):
-    pass  # [NSGD] 函数体被裁剪
-
+    return arr.size == 0 and product(arr.shape[-2:]) == 0
 
 def transpose(a):
-    pass  # [NSGD] 函数体被裁剪
-
-# Linear equations
+    return swapaxes(a, -1, -2)
 
 def _tensorsolve_dispatcher(a, b, axes=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a, b)
 
 @array_function_dispatch(_tensorsolve_dispatcher)
 def tensorsolve(a, b, axes=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    for k in oldshape:
+        prod *= k
+    return res
 
 def _solve_dispatcher(a, b):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a, b)
 
 @array_function_dispatch(_solve_dispatcher)
 def solve(a, b):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return wrap(r.astype(result_t, copy=False))
 
 def _tensorinv_dispatcher(a, ind=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_tensorinv_dispatcher)
 def tensorinv(a, ind=2):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Matrix inversion
+    return ia.reshape(*invshape)
 
 def _unary_dispatcher(a):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_unary_dispatcher)
 def inv(a):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return wrap(ainv.astype(result_t, copy=False))
 
 def _matrix_power_dispatcher(a, n):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_matrix_power_dispatcher)
 def matrix_power(a, n):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Cholesky decomposition
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    while n > 0:
+    return result
 
 @array_function_dispatch(_unary_dispatcher)
 def cholesky(a):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# QR decomposition
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return wrap(r.astype(result_t, copy=False))
 
 def _qr_dispatcher(a, mode=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_qr_dispatcher)
 def qr(a, mode='reduced'):
-    pass  # [NSGD] 函数体被裁剪
-
-# Eigenvalues
-
+    _assert_stacked_2d(a)
+    return (wrap(q), wrap(r))
 
 @array_function_dispatch(_unary_dispatcher)
 def eigvals(a):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    _assert_finite(a)
+    return w.astype(result_t, copy=False)
 
 def _eigvalsh_dispatcher(a, UPLO=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_eigvalsh_dispatcher)
 def eigvalsh(a, UPLO='L'):
-    pass  # [NSGD] 函数体被裁剪
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return w.astype(_realType(result_t), copy=False)
 
 def _convertarray(a):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Eigenvectors
-
+    return (a, t, result_t)
 
 @array_function_dispatch(_unary_dispatcher)
 def eig(a):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    _assert_finite(a)
+    return (w.astype(result_t, copy=False), wrap(vt))
 
 @array_function_dispatch(_eigvalsh_dispatcher)
 def eigh(a, UPLO='L'):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Singular value decomposition
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return (w, wrap(vt))
 
 def _svd_dispatcher(a, full_matrices=None, compute_uv=None, hermitian=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_svd_dispatcher)
 def svd(a, full_matrices=True, compute_uv=True, hermitian=False):
-    pass  # [NSGD] 函数体被裁剪
-
+    import numpy as _nx
+    _assert_stacked_2d(a)
 
 def _cond_dispatcher(x, p=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (x,)
 
 @array_function_dispatch(_cond_dispatcher)
 def cond(x, p=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return r
 
 def _matrix_rank_dispatcher(A, tol=None, hermitian=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (A,)
 
 @array_function_dispatch(_matrix_rank_dispatcher)
 def matrix_rank(A, tol=None, hermitian=False):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Generalized inverse
+    return count_nonzero(S > tol, axis=-1)
 
 def _pinv_dispatcher(a, rcond=None, hermitian=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a,)
 
 @array_function_dispatch(_pinv_dispatcher)
 def pinv(a, rcond=1e-15, hermitian=False):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Determinant
-
+    return wrap(res)
 
 @array_function_dispatch(_unary_dispatcher)
 def slogdet(a):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return (sign, logdet)
 
 @array_function_dispatch(_unary_dispatcher)
 def det(a):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# Linear Least Squares
+    _assert_stacked_2d(a)
+    _assert_stacked_square(a)
+    return r
 
 def _lstsq_dispatcher(a, b, rcond=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (a, b)
 
 @array_function_dispatch(_lstsq_dispatcher)
-def lstsq(a, b, rcond="warn"):
-    pass  # [NSGD] 函数体被裁剪
-
+def lstsq(a, b, rcond='warn'):
+    _assert_2d(a, b)
+    return (wrap(x), wrap(resids), rank, s)
 
 def _multi_svd_norm(x, row_axis, col_axis, op):
-    pass  # [NSGD] 函数体被裁剪
-
+    return result
 
 def _norm_dispatcher(x, ord=None, axis=None, keepdims=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    return (x,)
 
 @array_function_dispatch(_norm_dispatcher)
 def norm(x, ord=None, axis=None, keepdims=False):
-    pass  # [NSGD] 函数体被裁剪
-
-
-# multi_dot
+    pass
 
 def _multidot_dispatcher(arrays, *, out=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    yield from arrays
+    yield out
 
 @array_function_dispatch(_multidot_dispatcher)
 def multi_dot(arrays, *, out=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    _assert_2d(*arrays)
 
 def _multi_dot_three(A, B, C, out=None):
-    pass  # [NSGD] 函数体被裁剪
-
+    pass
 
 def _multi_dot_matrix_chain_order(arrays, return_costs=False):
-    pass  # [NSGD] 函数体被裁剪
-
+    for l in range(1, n):
+        for i in range(n - l):
+            for k in range(i, j):
+    return (s, m) if return_costs else s
 
 def _multi_dot(arrays, order, i, j, out=None):
-    pass  # [NSGD] 函数体被裁剪
+    pass

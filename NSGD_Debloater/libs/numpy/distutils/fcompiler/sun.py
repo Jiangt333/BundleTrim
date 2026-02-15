@@ -1,8 +1,2 @@
-pass  # [NSGD] 闲置引用被裁剪
-from numpy.distutils.fcompiler import FCompiler
-
-compilers = ['SunFCompiler']
-
 class SunFCompiler(FCompiler):
-    pass  # [NSGD] 类体被裁剪
-pass  # [NSGD] 未执行If逻辑
+    pass
