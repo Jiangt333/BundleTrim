@@ -1,2 +1,0 @@
-class NoneFCompiler(FCompiler):
-    pass

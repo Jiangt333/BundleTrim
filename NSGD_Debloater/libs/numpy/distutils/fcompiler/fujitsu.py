@@ -1,2 +1,0 @@
-class FujitsuFCompiler(FCompiler):
-    pass

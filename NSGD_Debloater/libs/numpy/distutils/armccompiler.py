@@ -1,2 +1,0 @@
-class ArmCCompiler(UnixCCompiler):
-    pass

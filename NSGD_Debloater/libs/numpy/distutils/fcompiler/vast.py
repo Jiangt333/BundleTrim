@@ -1,2 +1,0 @@
-class VastFCompiler(GnuFCompiler):
-    pass

@@ -1,2 +1,0 @@
-class HPUXFCompiler(FCompiler):
-    pass

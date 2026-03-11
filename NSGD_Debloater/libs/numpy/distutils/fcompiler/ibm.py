@@ -1,2 +1,0 @@
-class IBMFCompiler(FCompiler):
-    pass

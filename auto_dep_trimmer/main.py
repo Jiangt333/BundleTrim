@@ -1,6 +1,7 @@
 import argparse
 import sys
 import os
+import shutil
 from utils.logger import setup_logger
 
 logger = setup_logger()
@@ -63,6 +64,43 @@ def _collect_library_paths(target_dir):
             uniq.append(ab)
     return uniq
 
+
+def _original_backup_path(library_path):
+    return library_path + ".origbak"
+
+
+def _backup_original_libraries(library_paths):
+    for path in library_paths:
+        backup_path = _original_backup_path(path)
+        if os.path.exists(backup_path):
+            continue
+        if os.path.isdir(path):
+            shutil.copytree(path, backup_path, dirs_exist_ok=True)
+        elif os.path.isfile(path):
+            shutil.copy2(path, backup_path)
+
+
+def _restore_original_libraries(library_paths):
+    for path in library_paths:
+        backup_path = _original_backup_path(path)
+        if not os.path.exists(backup_path):
+            continue
+        if os.path.isdir(backup_path):
+            if os.path.exists(path):
+                shutil.rmtree(path)
+            shutil.copytree(backup_path, path, dirs_exist_ok=True)
+        else:
+            shutil.copy2(backup_path, path)
+
+
+def _cleanup_original_backups(library_paths):
+    for path in library_paths:
+        backup_path = _original_backup_path(path)
+        if os.path.isdir(backup_path):
+            shutil.rmtree(backup_path)
+        elif os.path.exists(backup_path):
+            os.remove(backup_path)
+
 def main():
     parser = argparse.ArgumentParser(description="Hybrid HDD Auto-Trimmer")
     parser.add_argument("--target-dir", required=True, help="Directory containing lambda.py and installed dependencies")
@@ -82,6 +120,8 @@ def main():
         logger.error("No library paths identified. Aborting.")
         return
 
+    _backup_original_libraries(library_paths)
+
     prev_signature = None
 
     for pass_idx in range(1, MAX_TRIM_PASSES + 1):
@@ -92,6 +132,7 @@ def main():
         covered_lines_map = tracer.run_trace()
 
         if not covered_lines_map:
+            _restore_original_libraries(library_paths)
             logger.error("No coverage data collected for the libraries! Trimming aborted.")
             return
 
@@ -138,6 +179,7 @@ def main():
         success = hdd.prune(covered_lines_map)
 
         if not success:
+            _restore_original_libraries(library_paths)
             logger.error("Trimming failed or broke the script. Check logs.")
             return
 
@@ -149,6 +191,7 @@ def main():
             break
         prev_signature = signature
 
+    _cleanup_original_backups(library_paths)
     logger.info("Auto-Trimmer completed successfully.")
 
 if __name__ == "__main__":

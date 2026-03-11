@@ -315,6 +315,27 @@ class LibrarySymbolGraph:
         relative_module = provider_module[len(library_name) + 1 :] if provider_module.startswith(f"{library_name}.") else provider_module
         return ("import", relative_module, provider_symbol, symbol_name)
 
+    def required_root_exports(self, library_name):
+        required = set()
+        for module_name, live_names in self.live_symbols.items():
+            if not live_names:
+                continue
+            info = self.module_infos.get(module_name)
+            if not info:
+                continue
+
+            names_needed = set(info.covered_stmt_refs)
+            for live_name in live_names:
+                record = info.symbols.get(live_name)
+                if record:
+                    names_needed.update(record.refs)
+
+            for local_name in names_needed:
+                provider = info.providers.get(local_name)
+                if provider and provider.kind == "import_symbol" and provider.module_name == library_name and provider.symbol_name:
+                    required.add(provider.symbol_name)
+        return required
+
     def _seed_live_symbols(self):
         seeds = set()
 

@@ -1,2 +1,0 @@
-def configuration(parent_package='', top_path=None):
-    pass

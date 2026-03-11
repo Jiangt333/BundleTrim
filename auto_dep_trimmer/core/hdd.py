@@ -25,16 +25,43 @@ class HDDController:
 
         for lp, bp in zip(self.library_paths, self.backup_paths):
             if os.path.exists(lp):
-                if os.path.exists(bp):
-                    shutil.rmtree(bp)
-                shutil.copytree(lp, bp, dirs_exist_ok=True)
+                self._snapshot_python_sources(lp, bp)
+
+    def _snapshot_python_sources(self, src, dst):
+        if os.path.exists(dst):
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            else:
+                os.remove(dst)
+
+        if os.path.isfile(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            return
+
+        os.makedirs(dst, exist_ok=True)
+        for root, _, files in os.walk(src):
+            rel_root = os.path.relpath(root, src)
+            dest_root = dst if rel_root == "." else os.path.join(dst, rel_root)
+            os.makedirs(dest_root, exist_ok=True)
+            for filename in files:
+                if not filename.endswith(".py"):
+                    continue
+                shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
     def _restore(self):
         for lp, bp in zip(self.library_paths, self.backup_paths):
-            if os.path.exists(lp):
-                shutil.rmtree(lp)
-            if os.path.exists(bp):
-                shutil.copytree(bp, lp)
+            if not os.path.exists(bp):
+                continue
+            if os.path.isfile(bp):
+                shutil.copy2(bp, lp)
+                continue
+            for root, _, files in os.walk(bp):
+                rel_root = os.path.relpath(root, bp)
+                dest_root = lp if rel_root == "." else os.path.join(lp, rel_root)
+                os.makedirs(dest_root, exist_ok=True)
+                for filename in files:
+                    shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
     def _test(self):
         try:
@@ -210,7 +237,6 @@ class HDDController:
 
     def _dd_node(self, node, root_tree, filepath):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            # Expand `import *` into explicit imports first, then prune aliases.
             if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
                 exports = self._candidate_exports_for_star_import(node, filepath)
                 if exports:
@@ -241,7 +267,7 @@ class HDDController:
                     v_elts = node.value.elts
                     k = len(t_elts) - 1
                     while k >= 0:
-                        if len(t_elts) > 1: # Don't empty it entirely here, let parent handle
+                        if len(t_elts) > 1:
                             r_t = t_elts.pop(k)
                             r_v = v_elts.pop(k)
                             if self._write_tree(root_tree, filepath) and self._test():
@@ -263,4 +289,7 @@ class HDDController:
     def cleanup(self):
         for bp in self.backup_paths:
             if os.path.exists(bp):
-                shutil.rmtree(bp)
+                if os.path.isdir(bp):
+                    shutil.rmtree(bp)
+                else:
+                    os.remove(bp)

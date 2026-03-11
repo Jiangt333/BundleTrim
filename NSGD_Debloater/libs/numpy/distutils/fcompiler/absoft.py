@@ -1,2 +1,0 @@
-class AbsoftFCompiler(FCompiler):
-    pass

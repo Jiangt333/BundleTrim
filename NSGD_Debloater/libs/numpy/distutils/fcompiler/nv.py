@@ -1,2 +1,0 @@
-class NVHPCFCompiler(FCompiler):
-    pass

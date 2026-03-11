@@ -22,6 +22,7 @@ class PackageEntrySlimmer:
                 continue
             library_name = self._library_name_from_path(library_path)
             used_attrs = set(self.target_usage.get(library_name, set()))
+            used_attrs.update(self.symbol_graph.required_root_exports(library_name))
             if not used_attrs or "*" in used_attrs:
                 continue
             self._slim_package_init(library_name, library_path, init_path, used_attrs)
@@ -35,6 +36,12 @@ class PackageEntrySlimmer:
         for attr in sorted(used_attrs):
             rendered = self.symbol_graph.import_render_for_root(library_name, attr)
             if not rendered:
+                child_dir = os.path.join(library_path, attr)
+                child_py = os.path.join(library_path, f"{attr}.py")
+                if os.path.isdir(child_dir) or os.path.isfile(child_py):
+                    grouped_imports.setdefault(None, []).append((attr, attr))
+                    exported.append(attr)
+                    continue
                 unresolved.add(attr)
                 continue
             if rendered[0] == "literal":
@@ -54,7 +61,11 @@ class PackageEntrySlimmer:
         for attr, value_src in sorted(inline_assignments.items()):
             lines.append(f"{attr} = {value_src}")
 
-        for module_name, names in sorted(grouped_imports.items()):
+        for module_name, names in sorted(grouped_imports.items(), key=lambda item: "" if item[0] is None else item[0]):
+            if module_name is None:
+                rendered = ", ".join(sorted({name for _, name in names}))
+                lines.append(f"from . import {rendered}")
+                continue
             rendered_names = []
             for original_name, export_name in sorted(names):
                 if original_name == export_name:

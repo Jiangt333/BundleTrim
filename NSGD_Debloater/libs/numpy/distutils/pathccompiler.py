@@ -1,2 +1,0 @@
-class PathScaleCCompiler(UnixCCompiler):
-    pass

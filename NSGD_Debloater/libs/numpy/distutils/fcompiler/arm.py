@@ -1,2 +1,0 @@
-class ArmFlangCompiler(FCompiler):
-    pass
