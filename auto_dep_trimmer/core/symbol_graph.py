@@ -30,6 +30,7 @@ class ModuleInfo:
     star_imports: list[str] = field(default_factory=list)
     literal_assignments: dict[str, ast.AST] = field(default_factory=dict)
     all_exports: set[str] | None = None
+    all_exports_exact: bool = True
     loaded_names: set[str] = field(default_factory=set)
     covered_stmt_refs: set[str] = field(default_factory=set)
 
@@ -164,6 +165,7 @@ class LibrarySymbolGraph:
                         literal_exports = _safe_literal_export_names(node.value)
                         if literal_exports is not None:
                             info.all_exports = set(literal_exports)
+                            info.all_exports_exact = True
                 for target in node.targets:
                     if not isinstance(target, ast.Name):
                         continue
@@ -179,6 +181,10 @@ class LibrarySymbolGraph:
                         info.literal_assignments[name] = node.value
                 continue
 
+            if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
+                info.all_exports_exact = False
+                continue
+
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 name = node.target.id
                 refs = _collect_load_names(node.value) if node.value is not None else set()
@@ -186,6 +192,13 @@ class LibrarySymbolGraph:
                 info.symbols[name] = record
                 info.providers[name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
                 continue
+
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+                call = node.value
+                if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id == "__all__":
+                    info.all_exports_exact = False
+                elif isinstance(call.func, ast.Name) and call.func.id == "extend_all":
+                    info.all_exports_exact = False
 
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -236,10 +249,11 @@ class LibrarySymbolGraph:
         info = self.module_infos.get(module_name)
         if not info:
             return set()
-        if info.all_exports is not None:
+        if info.all_exports is not None and info.all_exports_exact:
             return set(info.all_exports)
 
-        exports = {name for name in info.providers if not name.startswith("_")}
+        exports = set(info.all_exports or set())
+        exports.update({name for name in info.providers if not name.startswith("_")})
         for star_module in info.star_imports:
             exports.update(self.export_names(star_module, seen))
         return exports
@@ -313,6 +327,14 @@ class LibrarySymbolGraph:
                     seeds.add((info.module_name, name))
 
         for library_name, attrs in self.target_usage.items():
+            if "*" in attrs:
+                for export_name in self.export_names(library_name):
+                    root_info = self.module_infos.get(library_name)
+                    if root_info and export_name in root_info.providers:
+                        seeds.add((library_name, export_name))
+                    resolved = self.resolve_root_export(library_name, export_name)
+                    if resolved:
+                        seeds.add(resolved)
             for attr in attrs:
                 if attr == "*":
                     continue
@@ -339,6 +361,23 @@ class LibrarySymbolGraph:
             record = info.symbols.get(symbol_name)
             if not record:
                 continue
+
+            provider = record.provider
+            if provider:
+                if provider.kind == "import_symbol" and provider.module_name and provider.symbol_name:
+                    resolved = self.resolve_symbol(provider.module_name, provider.symbol_name)
+                    target = resolved or (provider.module_name, provider.symbol_name)
+                    if target not in seen:
+                        seen.add(target)
+                        queue.append(target)
+                elif provider.kind == "import_module" and provider.module_name in self.module_infos:
+                    module_target = self.module_infos[provider.module_name]
+                    for exported_name in self.export_names(module_target.module_name):
+                        target = self.resolve_symbol(module_target.module_name, exported_name) or (module_target.module_name, exported_name)
+                        if target not in seen:
+                            seen.add(target)
+                            queue.append(target)
+
             for ref_name in record.refs:
                 if ref_name in info.providers:
                     local_ref = (module_name, ref_name)

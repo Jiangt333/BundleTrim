@@ -52,7 +52,13 @@ class ModuleRewriter:
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name)
 
     def _keep_alias(self, node, local_name):
-        return _node_is_covered(node, self.covered_lines) or self._is_live(local_name) or local_name in self.module_info.covered_stmt_refs
+        module_is_live = bool(self.symbol_graph.live_symbols.get(self.module_info.module_name)) or bool(self.covered_lines)
+        return (
+            _node_is_covered(node, self.covered_lines)
+            or self._is_live(local_name)
+            or local_name in self.module_info.covered_stmt_refs
+            or (module_is_live and local_name in self.module_info.loaded_names)
+        )
 
     def _rewrite_import(self, node):
         kept = []
@@ -67,6 +73,8 @@ class ModuleRewriter:
 
     def _rewrite_import_from(self, node):
         if any(alias.name == "*" for alias in node.names):
+            if not self.module_info.all_exports_exact:
+                return node
             is_package = os.path.basename(self.module_info.filepath) == "__init__.py"
             target_module = self.symbol_graph._resolve_relative_module(
                 self.module_info.module_name,
@@ -117,6 +125,24 @@ class ModuleRewriter:
             return node
         return _pass_with_location(node)
 
+    def _rewrite_augassign(self, node):
+        if isinstance(node.target, ast.Name) and node.target.id == "__all__":
+            if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
+                return node
+            return _pass_with_location(node)
+        return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
+
+    def _rewrite_expr(self, node):
+        if isinstance(node.value, ast.Call):
+            call = node.value
+            if isinstance(call.func, ast.Name) and call.func.id == "extend_all":
+                if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
+                    return node
+            if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id == "__all__":
+                if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
+                    return node
+        return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
+
     def rewrite(self):
         new_body = []
         for node in self.module_info.tree.body:
@@ -137,6 +163,14 @@ class ModuleRewriter:
 
             if isinstance(node, (ast.Assign, ast.AnnAssign)):
                 new_body.append(self._rewrite_assign(node))
+                continue
+
+            if isinstance(node, ast.AugAssign):
+                new_body.append(self._rewrite_augassign(node))
+                continue
+
+            if isinstance(node, ast.Expr):
+                new_body.append(self._rewrite_expr(node))
                 continue
 
             if _node_is_covered(node, self.covered_lines):
