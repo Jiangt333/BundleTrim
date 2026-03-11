@@ -1,112 +1,182 @@
 import ast
 import os
 
-class Rewriter(ast.NodeTransformer):
-    def __init__(self, covered_lines):
-        self.covered_lines = covered_lines
-        self.current_file = None
 
-    def _is_covered(self, node):
-        """
-        Check if any line in the node's range involves execution.
-        """
-        # Some nodes might be purely structural or synthetic
-        if not hasattr(node, 'lineno'):
-            return False
-            
-        start = node.lineno
-        end = getattr(node, 'end_lineno', start)
-        # We assume if *any* line of the statement is hit, we keep the statement structure.
-        # But for blocks, we might want to prune internals.
-        for line in range(start, end + 1):
-            if line in self.covered_lines:
-                return True
+SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
+
+
+def _node_is_covered(node, covered_lines):
+    if not hasattr(node, "lineno"):
         return False
+    start = node.lineno
+    end = getattr(node, "end_lineno", start)
+    for line in range(start, end + 1):
+        if line in covered_lines:
+            return True
+    return False
 
-    def visit_block(self, node):
-        """
-        Helper for block statements (If, For, While, Try, With, FunctionDef, ClassDef).
-        """
-        if not self._is_covered(node):
-            return ast.Pass()
-        # If the header is covered, we visit children (body) to prune inner statements
-        self.generic_visit(node)
-        return node
-    
-    def visit_stmt(self, node):
-        """
-        Helper for simple statements (Assign, Expr, Return, etc).
-        """
-        if not self._is_covered(node):
-            return ast.Pass()
+
+def _preserve_def(node):
+    name = getattr(node, "name", "")
+    if name in SAFE_DUNDER_FUNCTIONS:
+        return True
+    if getattr(node, "decorator_list", None):
+        return True
+    return False
+
+
+def _pass_with_location(node):
+    return ast.copy_location(ast.Pass(), node)
+
+
+def _shrink_block_body(node):
+    docstring = None
+    if getattr(node, "body", None):
+        first = node.body[0]
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            docstring = first
+    new_body = [ast.Pass()]
+    if docstring:
+        new_body = [docstring, ast.Pass()]
+    node.body = new_body
+    return node
+
+
+class ModuleRewriter:
+    def __init__(self, module_info, covered_lines, symbol_graph):
+        self.module_info = module_info
+        self.covered_lines = covered_lines
+        self.symbol_graph = symbol_graph
+
+    def _is_live(self, name):
+        return self.symbol_graph.is_live_symbol(self.module_info.module_name, name)
+
+    def _keep_alias(self, node, local_name):
+        return _node_is_covered(node, self.covered_lines) or self._is_live(local_name) or local_name in self.module_info.covered_stmt_refs
+
+    def _rewrite_import(self, node):
+        kept = []
+        for alias in node.names:
+            local_name = alias.asname or alias.name.split(".")[0]
+            if self._keep_alias(node, local_name):
+                kept.append(alias)
+        if not kept:
+            return _pass_with_location(node)
+        node.names = kept
         return node
 
-    # Block Statements
-    visit_FunctionDef = visit_block
-    visit_AsyncFunctionDef = visit_block
-    visit_ClassDef = visit_block
-    visit_If = visit_block
-    visit_For = visit_block
-    visit_AsyncFor = visit_block
-    visit_While = visit_block
-    visit_With = visit_block
-    visit_AsyncWith = visit_block
-    visit_Try = visit_block
+    def _rewrite_import_from(self, node):
+        if any(alias.name == "*" for alias in node.names):
+            is_package = os.path.basename(self.module_info.filepath) == "__init__.py"
+            target_module = self.symbol_graph._resolve_relative_module(
+                self.module_info.module_name,
+                node.module,
+                node.level,
+                is_package=is_package,
+            )
+            if not target_module:
+                return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
+            needed_names = sorted(self.symbol_graph.names_needed_from_star(self.module_info.module_name, target_module))
+            if not needed_names:
+                return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
+            node.names = [ast.alias(name=name, asname=None) for name in needed_names]
+            return node
 
-    # Simple Statements
-    visit_Assign = visit_stmt
-    visit_AnnAssign = visit_stmt
-    visit_AugAssign = visit_stmt
-    visit_Expr = visit_stmt
-    visit_Return = visit_stmt
-    visit_Delete = visit_stmt
-    visit_Raise = visit_stmt
-    visit_Assert = visit_stmt
-    visit_Global = visit_stmt
-    visit_Nonlocal = visit_stmt
-    visit_Break = visit_stmt
-    visit_Continue = visit_stmt
-    
-    # Imports - defaulting to remove (None) instead of pass for cleaner file
-    def visit_Import(self, node):
-        if not self._is_covered(node):
-            return None 
+        kept = []
+        for alias in node.names:
+            local_name = alias.asname or alias.name
+            if self._keep_alias(node, local_name):
+                kept.append(alias)
+        if not kept:
+            return _pass_with_location(node)
+        node.names = kept
         return node
 
-    def visit_ImportFrom(self, node):
-        if not self._is_covered(node):
-            return None
-        return node
+    def _rewrite_assign(self, node):
+        if _node_is_covered(node, self.covered_lines):
+            return node
+
+        target_names = []
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    target_names.append(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_names.append(node.target.id)
+
+        if "__all__" in target_names:
+            public_live = sorted(
+                name
+                for name in self.symbol_graph.live_symbols.get(self.module_info.module_name, set())
+                if not (name.startswith("_") and not name.startswith("__"))
+            )
+            node.value = ast.List(elts=[ast.Constant(value=name) for name in public_live], ctx=ast.Load())
+            return node
+
+        if target_names and any(self._is_live(name) for name in target_names):
+            return node
+        return _pass_with_location(node)
+
+    def rewrite(self):
+        new_body = []
+        for node in self.module_info.tree.body:
+            if isinstance(node, ast.Import):
+                new_body.append(self._rewrite_import(node))
+                continue
+
+            if isinstance(node, ast.ImportFrom):
+                new_body.append(self._rewrite_import_from(node))
+                continue
+
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if _preserve_def(node) or _node_is_covered(node, self.covered_lines) or self._is_live(node.name):
+                    new_body.append(node)
+                else:
+                    new_body.append(_shrink_block_body(node))
+                continue
+
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                new_body.append(self._rewrite_assign(node))
+                continue
+
+            if _node_is_covered(node, self.covered_lines):
+                new_body.append(node)
+            else:
+                new_body.append(_pass_with_location(node))
+
+        self.module_info.tree.body = new_body
+        ast.fix_missing_locations(self.module_info.tree)
+        return self.module_info.tree
 
 class ASTRewriter:
-    def __init__(self, library_path, covered_lines_map):
-        self.library_path = library_path
+    def __init__(self, library_paths, covered_lines_map, symbol_graph):
+        self.library_paths = library_paths
         self.covered_lines_map = covered_lines_map
+        self.symbol_graph = symbol_graph
+        import sys
+        for lp in self.library_paths:
+            base_dir = os.path.dirname(lp)
+            if base_dir not in sys.path:
+                sys.path.insert(0, base_dir)
 
     def rewrite(self):
         for filename, covered_lines in self.covered_lines_map.items():
-            if not filename.startswith(self.library_path):
+            if not any(filename.startswith(lp) for lp in self.library_paths):
+                continue
+            if '/tests/' in filename or '/testing/' in filename:
                 continue
             
-            # Skip empty coverage (file not executed at all)
-            # Actually, if file is not in map, it wasn't executed. 
-            # We don't need to rewrite it, we can just delete it?
-            # But the Rewriter class iterates over covered_lines_map items.
-            # So we only rewrite files that were touched.
-            # Files NOT touched should be removed?
-            # The current logic only rewrites touched files.
-            # HDD logic should probably handle file deletion for untouched files.
-            # For now, let's just rewrite the touched ones.
-
             try:
                 with open(filename, "r") as f:
                     source = f.read()
 
                 tree = ast.parse(source)
-                rewriter = Rewriter(covered_lines)
-                new_tree = rewriter.visit(tree)
-                ast.fix_missing_locations(new_tree)
-                
+                module_info = self.symbol_graph.get_module_info_by_path(filename)
+                if not module_info:
+                    continue
+                module_info.tree = tree
+                rewriter = ModuleRewriter(module_info, covered_lines, self.symbol_graph)
+                new_tree = rewriter.rewrite()
                 new_source = ast.unparse(new_tree)
                 
                 with open(filename, "w") as f:

@@ -1,0 +1,3 @@
+# 忽略 benchmark 文件夹
+auto_dep_trimmer_benchmark/
+*benchmark*/

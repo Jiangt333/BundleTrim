@@ -1,170 +1,103 @@
-import os
 import ast
+import importlib
+import os
 import shutil
-from .tracer import Tracer
-from .rewriter import Rewriter
+import subprocess
+import sys
+
 
 class HDDController:
-    def __init__(self, target_script, library_path, output_dir=None):
+    MAX_NODE_TRIALS_PER_FILE = 40
+    ENABLE_DETAILED_HDD = False
+    def __init__(self, target_script, library_paths, output_dir=None, protected_files=None):
         self.target_script = target_script
-        self.library_path = library_path
-        self.backup_path = library_path + ".bak"
-        # Create a backup immediately
-        if os.path.exists(self.library_path):
-             # Remove existing backup if any (from previous interrupted runs)
-             if os.path.exists(self.backup_path):
-                 shutil.rmtree(self.backup_path)
-             shutil.copytree(self.library_path, self.backup_path, dirs_exist_ok=True)
-             
+        self.library_paths = [os.path.abspath(lp) for lp in library_paths]
+        self.backup_paths = [lp + ".bak" for lp in self.library_paths]
+        self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
+
+        self._package_roots = {}
+        for lp in self.library_paths:
+            base_dir = os.path.dirname(lp)
+            if base_dir not in sys.path:
+                sys.path.insert(0, base_dir)
+            pkg_name = os.path.basename(lp)
+            self._package_roots[pkg_name] = lp
+
+        for lp, bp in zip(self.library_paths, self.backup_paths):
+            if os.path.exists(lp):
+                if os.path.exists(bp):
+                    shutil.rmtree(bp)
+                shutil.copytree(lp, bp, dirs_exist_ok=True)
+
     def _restore(self):
-        if os.path.exists(self.library_path):
-            shutil.rmtree(self.library_path)
-        shutil.copytree(self.backup_path, self.library_path)
+        for lp, bp in zip(self.library_paths, self.backup_paths):
+            if os.path.exists(lp):
+                shutil.rmtree(lp)
+            if os.path.exists(bp):
+                shutil.copytree(bp, lp)
 
     def _test(self):
-        """
-        Runs the target script and returns True if successful (Exit code 0).
-        """
-        ret = os.system(f"python3 {self.target_script} > /dev/null 2>&1")
-        return ret == 0
-
-    def prune(self, covered_files=None):
-        print("Starting HDD Pruning...")
-        
-        # If covered_files is provided, use it. Otherwise walk logic.
-        files_to_process = []
-        if covered_files:
-             files_to_process = [f for f in covered_files if f.startswith(self.library_path)]
-        else:
-            for root, dirs, files in os.walk(self.library_path):
-                for file in files:
-                    if file.endswith(".py"):
-                        files_to_process.append(os.path.join(root, file))
-        
-        print(f"HDD Pruning will process {len(files_to_process)} files.")
-        
-        for filepath in files_to_process:
-            if not os.path.exists(filepath):
-                continue
-            self._prune_file(filepath)
-            
-        print("HDD Pruning Completed.")
-        
-    def _prune_file(self, filepath):
-        print(f"HDD Pruning {filepath}...")
         try:
-            with open(filepath, "r") as f:
-                source = f.read()
-            tree = ast.parse(source)
-        except Exception as e:
-            print(f"Failed to parse {filepath}: {e}")
-            return
-
-        # Start recursive pruning on the module body
-        self._dd_list(tree.body, filepath)
-        
-        # Write final result (though _dd_list updates file on successful prunes, 
-        # we might want a final write if we modified in memory structure that wasn't flushed?
-        # No, _dd_list writes on success. But for blocks, we modify children.
-        # So we should write at the end to be sure?)
-        # Actually _dd_list logic: "Try delete -> Test".
-        # If delete success, file IS written without node.
-        # If delete fail -> Restore.
-        # If Restore -> We might need to recurse. Recursive calls modify children and write file.
-        # So file should be consistent.
-
-    def _write_tree(self, tree, filepath):
-        try:
-            with open(filepath, "w") as f:
-                f.write(ast.unparse(tree))
-            return True
-        except Exception as e:
-            print(f"Unparse failed: {e}")
+            ret = subprocess.run(
+                [sys.executable, self.target_script],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=15,
+            )
+            return ret.returncode == 0
+        except subprocess.TimeoutExpired:
             return False
 
-    def _dd_list(self, nodes_list, filepath):
-        """
-        Iterates over a list of nodes (statements) and tries to prune them.
-        """
-        # We iterate backwards to allow deletion without index issues
-        # (Though we are modifying the list in place)
-        
-        i = len(nodes_list) - 1
-        while i >= 0:
-            node = nodes_list[i]
-            
-            # Optimization: Only prune specific types to save time, 
-            # or allow everything? User wants "aggressive".
-            # Let's focus on logic/imports/vars.
-            # Skip docstrings (Expr -> Constant string) usually?
-            # But "unwanted code" includes docstrings? LTrim usually keeps structure.
-            # Let's try to prune everything that is a statement.
-            
-            # 1. Try removing the node entirely
-            removed_node = nodes_list.pop(i)
-            
-            # We need to construct a FULL tree to write the file.
-            # But we only have reference to 'nodes_list'.
-            # 'nodes_list' is part of the 'tree' object we parsed in _prune_file.
-            # Wait, Python objects are references. 
-            # 'tree.body' passed to _dd_list IS the same list object.
-            # So modifying 'nodes_list' modifies 'tree'.
-            # BUT we need 'tree' to unparse.
-            # We don't have 'tree' here.
-            # FIX: We need to parse/unparse from ROOT.
-            # This is hard if we only pass list.
-            # Solution: We need to pass 'root_tree' or just Read-Modify-Write at file level?
-            # Or use 'ast.Module(body=nodes_list)' for fragments? No, unparse needs valid context sometimes.
-            # Valid Context strategy: 
-            # We assume 'nodes_list' is attached to the tree we parsed in _prune_file.
-            # We can't easily access ROOT from a node or list in standard AST.
-            
-            # Workaround: Re-parse file every time? Slow.
-            # Better: Pass 'tree' explicitly?
-            # If we are deep in recursion, 'tree' (Module) doesn't help unparse a sub-list.
-            # 'ast.unparse(root_tree)' works if we modified the tree in place.
-            # So we MUST have reference to root_tree.
-            
-            # Let's change signature: _dd_list(nodes_list, root_tree, filepath)
-            pass
-
-class HDDController:
-    def __init__(self, target_script, library_path, output_dir=None):
-        self.target_script = target_script
-        self.library_path = library_path
-        self.backup_path = library_path + ".bak"
-        if os.path.exists(self.library_path):
-             if os.path.exists(self.backup_path):
-                 shutil.rmtree(self.backup_path)
-             shutil.copytree(self.library_path, self.backup_path, dirs_exist_ok=True)
-             
-    def _restore(self):
-        if os.path.exists(self.library_path):
-            shutil.rmtree(self.library_path)
-        shutil.copytree(self.backup_path, self.library_path)
-
-    def _test(self):
-        ret = os.system(f"python3 {self.target_script} > /dev/null 2>&1")
-        return ret == 0
-
     def prune(self, covered_files=None):
         print("Starting HDD Pruning...")
+
+        if not self._test():
+            print("ERROR: Baseline test failed BEFORE HDD started! Restoring and aborting.")
+            self._restore()
+            return False
+
         files_to_process = []
-        if covered_files:
-             files_to_process = [f for f in covered_files if f.startswith(self.library_path)]
+        uncovered_files = []
+        if isinstance(covered_files, dict):
+            for fpath, lines in covered_files.items():
+                if any(fpath.startswith(lp) for lp in self.library_paths):
+                    if lines:
+                        files_to_process.append(fpath)
+                    else:
+                        uncovered_files.append(fpath)
+        elif covered_files:
+            files_to_process = [f for f in covered_files if any(f.startswith(lp) for lp in self.library_paths)]
         else:
-            for root, dirs, files in os.walk(self.library_path):
-                for file in files:
-                    if file.endswith(".py"):
-                        files_to_process.append(os.path.join(root, file))
-        
-        print(f"HDD Pruning will process {len(files_to_process)} files.")
-        for filepath in files_to_process:
-            if not os.path.exists(filepath):
-                continue
-            self._prune_file(filepath)
-        print("HDD Pruning Completed.")
-        
+            for lp in self.library_paths:
+                for root, dirs, files in os.walk(lp):
+                    if '/tests/' in root or '/testing/' in root or root.endswith('/tests') or root.endswith('/testing'):
+                        continue
+                    for file in files:
+                        if file.endswith(".py"):
+                            files_to_process.append(os.path.join(root, file))
+
+        # Fast path: first try collapsing non-covered modules to `pass`.
+        if uncovered_files:
+            print(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
+            for filepath in uncovered_files:
+                self._fast_prune_file(filepath)
+
+        if self.ENABLE_DETAILED_HDD:
+            print(f"HDD detailed pruning will process {len(files_to_process)} covered files.")
+            for filepath in files_to_process:
+                if not os.path.exists(filepath):
+                    continue
+                self._prune_file(filepath)
+
+        if not self._test():
+            print("ERROR: Final verification failed! Restoring.")
+            self._restore()
+            return False
+
+        print("HDD Pruning Completed Successfully.")
+        return True
+
     def _prune_file(self, filepath):
         print(f"HDD Pruning {filepath}...")
         try:
@@ -177,6 +110,35 @@ class HDDController:
 
         self._dd_list(tree.body, tree, filepath)
 
+    def _fast_prune_file(self, filepath):
+        if not os.path.exists(filepath):
+            return
+        if os.path.abspath(filepath) in self.protected_files:
+            return
+        try:
+            with open(filepath, "r") as f:
+                original = f.read()
+        except Exception:
+            return
+
+        if not original.strip():
+            return
+
+        try:
+            with open(filepath, "w") as f:
+                f.write("pass\n")
+            if self._test():
+                print(f"  Fast-pruned module to pass: {filepath}")
+            else:
+                with open(filepath, "w") as f:
+                    f.write(original)
+        except Exception:
+            try:
+                with open(filepath, "w") as f:
+                    f.write(original)
+            except Exception:
+                pass
+
     def _write_tree(self, tree, filepath):
         try:
             with open(filepath, "w") as f:
@@ -186,57 +148,119 @@ class HDDController:
             print(f"Unparse failed: {e}")
             return False
 
+    def _resolve_current_module_name(self, filepath):
+        for pkg_name, pkg_root in self._package_roots.items():
+            if filepath.startswith(pkg_root):
+                rel = os.path.relpath(filepath, pkg_root)
+                if rel.endswith(".py"):
+                    rel = rel[:-3]
+                parts = [p for p in rel.split(os.sep) if p and p != "__init__"]
+                if not parts:
+                    return pkg_name
+                return ".".join([pkg_name] + parts)
+        return None
+
+    def _resolve_import_from_module(self, node, filepath):
+        if not isinstance(node, ast.ImportFrom):
+            return None
+        if node.level == 0:
+            return node.module
+        current = self._resolve_current_module_name(filepath)
+        if not current:
+            return None
+        current_parts = current.split(".")
+        up = max(node.level - 1, 0)
+        base_parts = current_parts[: len(current_parts) - up] if up else current_parts
+        if node.module:
+            return ".".join(base_parts + node.module.split("."))
+        return ".".join(base_parts)
+
+    def _candidate_exports_for_star_import(self, node, filepath):
+        target_module = self._resolve_import_from_module(node, filepath)
+        if not target_module:
+            return []
+        try:
+            mod = importlib.import_module(target_module)
+            if hasattr(mod, "__all__") and isinstance(mod.__all__, (list, tuple)):
+                exports = [name for name in mod.__all__ if isinstance(name, str)]
+            else:
+                exports = [name for name in dir(mod) if isinstance(name, str) and not name.startswith("_")]
+            return sorted(set(exports))
+        except Exception:
+            return []
+
     def _dd_list(self, nodes_list, root_tree, filepath):
         i = len(nodes_list) - 1
+        trials = 0
         while i >= 0:
+            if trials >= self.MAX_NODE_TRIALS_PER_FILE:
+                return
             node = nodes_list[i]
-            
-            # skip purely structural/synthetic nodes matching 'pass' if strictly not needed?
-            # NO, keep Logic simply: Try delete.
-            
-            # 1. Try removing node
+
             removed_node = nodes_list.pop(i)
-            
+
             if self._write_tree(root_tree, filepath) and self._test():
                 print(f"  Pruned node {type(node).__name__} at index {i}")
-                # Node removed successfully. Continue to next (i-1).
             else:
-                # Restore node
                 nodes_list.insert(i, removed_node)
-                # 2. Try minimizing (Splitting Imports, Recursing)
                 self._dd_node(node, root_tree, filepath)
-            
+
             i -= 1
+            trials += 1
 
     def _dd_node(self, node, root_tree, filepath):
-        # Handle Import splitting
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            # Expand `import *` into explicit imports first, then prune aliases.
+            if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+                exports = self._candidate_exports_for_star_import(node, filepath)
+                if exports:
+                    old_names = node.names
+                    node.names = [ast.alias(name=name, asname=None) for name in exports]
+                    if self._write_tree(root_tree, filepath) and self._test():
+                        print(f"  Expanded import * into {len(exports)} explicit names")
+                    else:
+                        node.names = old_names
+
             names = node.names
             if len(names) > 1:
-                # Iterate names and try removing them
                 j = len(names) - 1
                 while j >= 0:
+                    if len(names) == 1:
+                        break
                     removed_alias = names.pop(j)
                     if self._write_tree(root_tree, filepath) and self._test():
-                        print(f"  Pruned alias {removed_alias.name}")
+                        print(f"  Pruned import alias {removed_alias.name}")
                     else:
                         names.insert(j, removed_alias)
                     j -= 1
-        
-        # Handle Container Recursion (If, Try, FunctionDef, ClassDef, module body is handled by _dd_list)
-        # Note: FunctionDef/ClassDef body pruning is risky if the function IS used.
-        # But if parts of the function are unused (e.g. imports inside function), we should prune them.
-        # So yes, recurse.
-        
-        if hasattr(node, 'body') and isinstance(node.body, list):
-            self._dd_list(node.body, root_tree, filepath)
-            
-        if hasattr(node, 'orelse') and isinstance(node.orelse, list):
-            self._dd_list(node.orelse, root_tree, filepath)
-        
-        if hasattr(node, 'finalbody') and isinstance(node.finalbody, list):
-             self._dd_list(node.finalbody, root_tree, filepath)
+
+        if isinstance(node, ast.Assign):
+            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Tuple):
+                if isinstance(node.value, ast.Tuple) and len(node.targets[0].elts) == len(node.value.elts):
+                    t_elts = node.targets[0].elts
+                    v_elts = node.value.elts
+                    k = len(t_elts) - 1
+                    while k >= 0:
+                        if len(t_elts) > 1: # Don't empty it entirely here, let parent handle
+                            r_t = t_elts.pop(k)
+                            r_v = v_elts.pop(k)
+                            if self._write_tree(root_tree, filepath) and self._test():
+                                print(f"  Pruned assignment element {k}")
+                            else:
+                                t_elts.insert(k, r_t)
+                                v_elts.insert(k, r_v)
+                        k -= 1
+
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            original_body = node.body
+            node.body = [ast.Pass()]
+            if self._write_tree(root_tree, filepath) and self._test():
+                print(f"  Pruned body of {getattr(node, 'name', 'unnamed block')} to pass")
+            else:
+                node.body = original_body
+            return
 
     def cleanup(self):
-        if os.path.exists(self.backup_path):
-             shutil.rmtree(self.backup_path)
+        for bp in self.backup_paths:
+            if os.path.exists(bp):
+                shutil.rmtree(bp)

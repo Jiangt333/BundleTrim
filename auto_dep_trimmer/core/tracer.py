@@ -5,10 +5,10 @@ import coverage
 import importlib.util
 
 class Tracer:
-    def __init__(self, target_script_path, library_path):
+    def __init__(self, target_script_path, library_paths):
         self.target_script = os.path.abspath(target_script_path)
-        self.library_path = os.path.abspath(library_path)
-        self.cov = coverage.Coverage(source=[self.library_path])
+        self.library_paths = [os.path.abspath(p) for p in library_paths]
+        self.cov = coverage.Coverage(source=self.library_paths)
         self.covered_lines = {}  # File -> Set of Lines
 
     def run_trace(self):
@@ -39,15 +39,9 @@ class Tracer:
         for name, module in sys.modules.items():
             if hasattr(module, '__file__') and module.__file__:
                 filepath = os.path.abspath(module.__file__)
-                if filepath.startswith(self.library_path):
+                if filepath.endswith('.py') and any(filepath.startswith(lp) for lp in self.library_paths):
                     if filepath not in self.covered_lines:
                         # Mark as covered (but with empty lines set if coverage missed it)
-                        # Rewriter will treat empty set as "prune everything to pass"
-                        # which is better than "delete file" or "leave untouched".
-                        # But if it's imported, we usually want to keep definitions?
-                        # If coverage missed lines, we assume we can safe-prune body?
-                        # Or should we assume "keep structure"?
-                        # Let's start with empty set (aggressive pruning).
                         self.covered_lines[filepath] = set()
                         
         return self.covered_lines
@@ -56,7 +50,7 @@ class Tracer:
 
         self.cov.load()
         for filename in self.cov.get_data().measured_files():
-            if filename.startswith(self.library_path):
+            if any(filename.startswith(lp) for lp in self.library_paths):
                 lines = self.cov.get_data().lines(filename)
                 if lines:
                     self.covered_lines[filename] = set(lines)
