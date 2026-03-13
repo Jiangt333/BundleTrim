@@ -2,6 +2,7 @@ import argparse
 import sys
 import os
 import shutil
+import logging
 from utils.logger import setup_logger
 
 logger = setup_logger()
@@ -107,6 +108,16 @@ def main():
     
     args = parser.parse_args()
     target_dir = os.path.abspath(args.target_dir)
+
+    # Attach file handler for detailed step-by-step log in target_dir.
+    log_path = os.path.join(target_dir, "auto_trimmer_steps.log")
+    try:
+        file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        logger.addHandler(file_handler)
+        logger.info(f"Detailed log will be written to {log_path}")
+    except Exception as e:
+        logger.warning(f"Failed to attach file log handler ({e}); continuing with console-only logging.")
     target_script = os.path.join(target_dir, "lambda.py")
     
     if not os.path.exists(target_script):
@@ -132,11 +143,12 @@ def main():
         covered_lines_map = tracer.run_trace()
 
         if not covered_lines_map:
-            _restore_original_libraries(library_paths)
-            logger.error("No coverage data collected for the libraries! Trimming aborted.")
-            return
-
-        logger.info(f"Coverage collected for {len(covered_lines_map)} files.")
+            # 覆盖信息采集失败或为空：退化为“纯静态”模式，仅依赖 usage + symbol graph。
+            # 后续会为所有库文件填充空的覆盖集合。
+            logger.warning("No coverage data collected for the libraries; continuing with empty coverage (static-only trimming).")
+            covered_lines_map = {}
+        else:
+            logger.info(f"Coverage collected for {len(covered_lines_map)} files.")
 
         from core.usage import analyze_target_usage
         target_usage = analyze_target_usage(target_script, library_paths)
@@ -145,9 +157,13 @@ def main():
         from core.symbol_graph import LibrarySymbolGraph
         pre_slim_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
 
-        from core.package_slimmer import PackageEntrySlimmer
-        PackageEntrySlimmer(library_paths, target_usage, pre_slim_graph).slim()
-        logger.info("Package entry slimming completed.")
+        # 如果没有行级覆盖信息，则跳过包入口瘦身，以免仅凭 usage 破坏复杂包的导入语义。
+        if any(covered_lines_map.values()):
+            from core.package_slimmer import PackageEntrySlimmer
+            PackageEntrySlimmer(library_paths, target_usage, pre_slim_graph).slim()
+            logger.info("Package entry slimming completed.")
+        else:
+            logger.info("No per-line coverage available; skipping PackageEntrySlimmer (will rely on HDD only).")
 
         for lp in library_paths:
             if os.path.isdir(lp):
@@ -163,10 +179,14 @@ def main():
 
         symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
 
-        from core.rewriter import ASTRewriter
-        rewriter = ASTRewriter(library_paths, covered_lines_map, symbol_graph)
-        rewriter.rewrite()
-        logger.info("Coverage-based rewriting completed.")
+        # 如果没有任何覆盖信息，则跳过 ASTRewriter，避免纯静态误删导入时依赖的实现逻辑。
+        if any(covered_lines_map.values()):
+            from core.rewriter import ASTRewriter
+            rewriter = ASTRewriter(library_paths, covered_lines_map, symbol_graph)
+            rewriter.rewrite()
+            logger.info("Coverage-based rewriting completed.")
+        else:
+            logger.info("No per-line coverage available; skipping ASTRewriter (will rely on package slimming + HDD).")
 
         protected_files = {
             info.filepath

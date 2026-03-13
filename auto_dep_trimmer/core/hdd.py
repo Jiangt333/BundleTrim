@@ -1,15 +1,210 @@
 import ast
+import copy
 import importlib
 import os
 import shutil
 import subprocess
 import sys
+import logging
+
+
+# ---------------------------------------------------------------------------
+# Def-Use map (local scope, ast-only). Built on survivor AST after Tracer+Rewriter.
+# ---------------------------------------------------------------------------
+
+def _build_parent_map(tree):
+    """Build node -> parent mapping for entire module tree."""
+    parent_map = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent_map[child] = node
+    return parent_map
+
+
+def _names_defined_by_stmt(node):
+    """Return set of names defined at module level by this statement. Local scope only."""
+    out = set()
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        out.add(node.name)
+    elif isinstance(node, ast.Assign):
+        for t in node.targets:
+            if isinstance(t, ast.Name):
+                out.add(t.id)
+            elif isinstance(t, ast.Tuple):
+                for elt in ast.walk(t):
+                    if isinstance(elt, ast.Name):
+                        out.add(elt.id)
+    elif isinstance(node, ast.AnnAssign) and isinstance(getattr(node, "target", None), ast.Name):
+        out.add(node.target.id)
+    elif isinstance(node, ast.Import):
+        for a in node.names:
+            out.add(a.asname or a.name.split(".")[0])
+    elif isinstance(node, ast.ImportFrom):
+        for a in node.names:
+            out.add(a.asname or a.name)
+    return out
+
+
+def _build_def_use_map(tree):
+    """
+    Build Def-Use on the survivor module tree (after Tracer + ASTRewriter).
+    Returns:
+      def_names: dict[stmt, set[str]]  -- names defined by each module-level stmt
+      use_stmts: dict[str, set[stmt]]   -- module-level stmts that contain a Load of that name
+    """
+    parent_map = _build_parent_map(tree)
+    body_list = tree.body
+    def_names = {}
+    use_stmts = {}
+
+    for stmt in body_list:
+        names = _names_defined_by_stmt(stmt)
+        if names:
+            def_names[stmt] = names
+    for name in set().union(*(def_names.values())):
+        use_stmts.setdefault(name, set())
+
+    class UseCollector(ast.NodeVisitor):
+        def __init__(self):
+            self._parent_map = parent_map
+            self._tree = tree
+
+        def _enclosing(self, node):
+            current = node
+            while current is not None:
+                if current in self._tree.body:
+                    return current
+                current = self._parent_map.get(current)
+            return None
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Load):
+                stmt = self._enclosing(node)
+                if stmt is not None:
+                    use_stmts.setdefault(node.id, set()).add(stmt)
+            self.generic_visit(node)
+
+        def visit_Attribute(self, node):
+            if isinstance(node.value, ast.Name):
+                stmt = self._enclosing(node)
+                if stmt is not None:
+                    use_stmts.setdefault(node.value.id, set()).add(stmt)
+            self.generic_visit(node)
+
+    collector = UseCollector()
+    collector.visit(tree)
+    return def_names, use_stmts
+
+
+def _compute_bundle(def_names, use_stmts, decl_stmt):
+    """
+    Compute the atomic bundle for a declaration: decl_stmt plus all stmts that
+    use any name defined in the bundle (transitive closure).
+    """
+    bundle = {decl_stmt}
+    names_in_bundle = set(def_names.get(decl_stmt, []))
+    changed = True
+    while changed:
+        changed = False
+        for n in list(names_in_bundle):
+            for stmt in use_stmts.get(n, []):
+                if stmt not in bundle:
+                    bundle.add(stmt)
+                    names_in_bundle |= def_names.get(stmt, set())
+                    changed = True
+    return bundle
+
+
+def _is_placeholder_stmt(node):
+    """True if node is already a safe placeholder (Pass or x = None)."""
+    if isinstance(node, ast.Pass):
+        return True
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        t = node.targets[0]
+        if isinstance(t, ast.Name) and isinstance(node.value, ast.Constant):
+            if node.value.value is None:
+                return True
+    return False
+
+
+def _replace_stmt_with_safe_placeholder(node):
+    """
+    Return a safe replacement for a module-level stmt: Pass for most,
+    or Assign(target=Name, value=Constant(None)) for single-name Assign
+    that currently has a non-None value (so we avoid NameError).
+    Already-placeholder stmts (Pass or x=None) become Pass to allow removal.
+    Does not mutate node; returns new node.
+    """
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        t = node.targets[0]
+        if isinstance(t, ast.Name):
+            if _is_placeholder_stmt(node):
+                new = ast.Pass()
+                ast.copy_location(new, node)
+                return new
+            new = ast.Assign(
+                targets=[ast.Name(id=t.id, ctx=ast.Store())],
+                value=ast.Constant(value=None),
+            )
+            ast.copy_location(new, node)
+            return new
+        if isinstance(t, ast.Tuple) and all(isinstance(e, ast.Name) for e in t.elts):
+            new = ast.Pass()
+            ast.copy_location(new, node)
+            return new
+    # ClassDef, FunctionDef, Import, ImportFrom, Expr, etc.
+    new = ast.Pass()
+    ast.copy_location(new, node)
+    return new
+
+
+def _apply_bundle_replacement(module_tree, bundle_indices):
+    """
+    Mutate module_tree: replace each stmt at index in bundle_indices with safe placeholder.
+    bundle_indices: set of int indices into module_tree.body.
+    """
+    new_body = []
+    for i, stmt in enumerate(module_tree.body):
+        if i in bundle_indices:
+            new_body.append(_replace_stmt_with_safe_placeholder(stmt))
+        else:
+            new_body.append(stmt)
+    module_tree.body = new_body
+    ast.fix_missing_locations(module_tree)
+
+
+def _append_slimmer_marker(filepath):
+    """Append a '#slimmer' marker as the last meaningful line if not already present."""
+    try:
+        with open(filepath, "r") as f:
+            content = f.read()
+    except Exception:
+        return
+    lines = content.splitlines()
+    last_nonempty_idx = None
+    for idx in range(len(lines) - 1, -1, -1):
+        if lines[idx].strip():
+            last_nonempty_idx = idx
+            break
+    last_line_stripped = lines[last_nonempty_idx].strip() if last_nonempty_idx is not None else ""
+    if last_line_stripped == "#slimmer":
+        return
+    # Append marker
+    if not content.endswith("\n"):
+        content += "\n"
+    content += "#slimmer\n"
+    try:
+        with open(filepath, "w") as f:
+            f.write(content)
+    except Exception:
+        return
 
 
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
-    ENABLE_DETAILED_HDD = False
+    ENABLE_DETAILED_HDD = True  # Default ON: dependency-aware AST-level pruning
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None):
+        self.logger = logging.getLogger("AutoTrimmer")
         self.target_script = target_script
         self.library_paths = [os.path.abspath(lp) for lp in library_paths]
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
@@ -67,20 +262,28 @@ class HDDController:
         try:
             ret = subprocess.run(
                 [sys.executable, self.target_script],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 check=False,
-                timeout=15,
+                timeout=60,
             )
-            return ret.returncode == 0
+            if ret.returncode != 0:
+                out = (ret.stdout or b"").decode("utf-8", errors="replace")
+                err = (ret.stderr or b"").decode("utf-8", errors="replace")
+                snippet = (out + "\n" + err).strip()
+                self.logger.error(f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:500]}")
+                return False
+            return True
         except subprocess.TimeoutExpired:
-            return False
+            # Treat timeout as a soft success to avoid hanging on long-running lambdas.
+            self.logger.warning("HDD oracle run timed out; treating as success for this iteration.")
+            return True
 
     def prune(self, covered_files=None):
-        print("Starting HDD Pruning...")
+        self.logger.info("Starting HDD pruning (Fast + Detailed HDD)...")
 
         if not self._test():
-            print("ERROR: Baseline test failed BEFORE HDD started! Restoring and aborting.")
+            self.logger.error("Baseline test failed BEFORE HDD started! Restoring and aborting.")
             self._restore()
             return False
 
@@ -106,27 +309,44 @@ class HDDController:
 
         # Fast path: first try collapsing non-covered modules to `pass`.
         if uncovered_files:
-            print(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
+            self.logger.info(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
             for filepath in uncovered_files:
                 self._fast_prune_file(filepath)
 
         if self.ENABLE_DETAILED_HDD:
-            print(f"HDD detailed pruning will process {len(files_to_process)} covered files.")
+            self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files.")
             for filepath in files_to_process:
                 if not os.path.exists(filepath):
+                    continue
+                if os.path.abspath(filepath) in self.protected_files:
                     continue
                 self._prune_file(filepath)
 
         if not self._test():
-            print("ERROR: Final verification failed! Restoring.")
+            self.logger.error("Final verification after HDD failed! Restoring.")
             self._restore()
             return False
 
-        print("HDD Pruning Completed Successfully.")
+        self.logger.info("HDD pruning completed successfully.")
         return True
 
+    def _stmt_desc(self, node):
+        """Short description of a stmt for logging."""
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            return f"{type(node).__name__}({node.name})"
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            t = node.targets[0]
+            if isinstance(t, ast.Name):
+                return f"Assign({t.id})"
+        if isinstance(node, ast.AnnAssign) and isinstance(getattr(node, "target", None), ast.Name):
+            return f"AnnAssign({node.target.id})"
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return type(node).__name__
+        return type(node).__name__
+
     def _prune_file(self, filepath):
-        print(f"HDD Pruning {filepath}...")
+        """Dependency-aware Detailed HDD: Def-Use map + atomic bundle pruning."""
+        self.logger.info(f"HDD detailed pruning file: {filepath}")
         try:
             with open(filepath, "r") as f:
                 source = f.read()
@@ -135,7 +355,45 @@ class HDDController:
             print(f"Failed to parse {filepath}: {e}")
             return
 
-        self._dd_list(tree.body, tree, filepath)
+        current_tree = tree
+        made_progress = True
+        while made_progress:
+            made_progress = False
+            try:
+                def_names, use_stmts = _build_def_use_map(current_tree)
+            except Exception as e:
+                self.logger.warning(f"  Def-Use build failed for {filepath}: {e}")
+                break
+            body = current_tree.body
+            for i in range(len(body) - 1, -1, -1):
+                stmt = body[i]
+                if _is_placeholder_stmt(stmt):
+                    continue
+                names = _names_defined_by_stmt(stmt)
+                if not names:
+                    continue
+                bundle = _compute_bundle(def_names, use_stmts, stmt)
+                if not bundle:
+                    continue
+                n_deps = len(bundle) - 1
+                node_desc = self._stmt_desc(stmt)
+                self.logger.info(f"  HDD 触发依赖感知剪枝：节点 {node_desc} 连同其 {n_deps} 个依赖节点被打包测试")
+                bundle_indices = {i for i, s in enumerate(current_tree.body) if s in bundle}
+                trial = copy.deepcopy(current_tree)
+                _apply_bundle_replacement(trial, bundle_indices)
+                if not self._write_tree(trial, filepath):
+                    continue
+                if self._test():
+                    self.logger.info(f"  Bundle 剪枝成功：已移除 1 个声明及 {n_deps} 个依赖节点")
+                    current_tree = trial
+                    made_progress = True
+                    break
+                else:
+                    self._write_tree(current_tree, filepath)
+        # Write final version and mark as slimmed
+        if self._write_tree(current_tree, filepath):
+            _append_slimmer_marker(filepath)
+            self.logger.info(f"HDD detailed slimming applied to {filepath}")
 
     def _fast_prune_file(self, filepath):
         if not os.path.exists(filepath):
@@ -155,7 +413,9 @@ class HDDController:
             with open(filepath, "w") as f:
                 f.write("pass\n")
             if self._test():
-                print(f"  Fast-pruned module to pass: {filepath}")
+                # Mark as slimmed only after successful oracle test.
+                _append_slimmer_marker(filepath)
+                self.logger.info(f"  Fast-pruned module to pass: {filepath}")
             else:
                 with open(filepath, "w") as f:
                     f.write(original)

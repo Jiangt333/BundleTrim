@@ -1,5 +1,6 @@
 import ast
 import os
+import logging
 
 
 SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
@@ -194,6 +195,7 @@ class ASTRewriter:
                 sys.path.insert(0, base_dir)
 
     def rewrite(self):
+        logger = logging.getLogger("AutoTrimmer")
         for filename, covered_lines in self.covered_lines_map.items():
             if not any(filename.startswith(lp) for lp in self.library_paths):
                 continue
@@ -212,9 +214,25 @@ class ASTRewriter:
                 rewriter = ModuleRewriter(module_info, covered_lines, self.symbol_graph)
                 new_tree = rewriter.rewrite()
                 new_source = ast.unparse(new_tree)
-                
-                with open(filename, "w") as f:
-                    f.write(new_source)
+
+                # Only mark as slimmed and overwrite when content actually changes.
+                if new_source.strip() != source.strip():
+                    lines = new_source.splitlines()
+                    # Find last non-empty line for marker check
+                    last_nonempty_idx = None
+                    for idx in range(len(lines) - 1, -1, -1):
+                        if lines[idx].strip():
+                            last_nonempty_idx = idx
+                            break
+                    last_line_stripped = lines[last_nonempty_idx].strip() if last_nonempty_idx is not None else ""
+                    if last_line_stripped != "#slimmer":
+                        # Ensure file ends with a newline before appending marker
+                        if not new_source.endswith("\n"):
+                            new_source += "\n"
+                        new_source += "#slimmer\n"
+                    with open(filename, "w") as f:
+                        f.write(new_source)
+                    logger.info(f"ASTRewriter slimmed {filename}")
                     
             except Exception as e:
-                print(f"Failed to rewrite {filename}: {e}")
+                logger.warning(f"Failed to rewrite {filename}: {e}")

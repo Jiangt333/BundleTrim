@@ -360,11 +360,28 @@ class LibrarySymbolGraph:
                 if attr == "*":
                     continue
                 root_info = self.module_infos.get(library_name)
+                provider = None
                 if root_info and attr in root_info.providers:
+                    provider = root_info.providers.get(attr)
                     seeds.add((library_name, attr))
                 resolved = self.resolve_root_export(library_name, attr)
                 if resolved:
                     seeds.add(resolved)
+                # Special-case: root attribute is effectively a submodule alias
+                #   e.g. in chdb: `from . import session`, and user uses `chdb.session`.
+                # In this case, provider.kind == import_symbol, provider.module_name is
+                # the real submodule (like \"chdb.session\"), but there is no symbol
+                # named `session` inside that submodule. We still want to seed all
+                # exported names of that submodule (Session, etc.).
+                if (
+                    provider
+                    and provider.kind == "import_symbol"
+                    and provider.module_name
+                    and provider.module_name.startswith(f"{library_name}.")
+                    and provider.symbol_name == attr
+                ):
+                    for export_name in self.export_names(provider.module_name):
+                        seeds.add((provider.module_name, export_name))
 
         return seeds
 

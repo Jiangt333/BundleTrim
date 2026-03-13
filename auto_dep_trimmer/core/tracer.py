@@ -8,7 +8,7 @@ import coverage
 
 
 class Tracer:
-    TRACE_TIMEOUT_SECONDS = 300
+    TRACE_TIMEOUT_SECONDS = 120
 
     def __init__(self, target_script_path, library_paths):
         self.target_script = os.path.abspath(target_script_path)
