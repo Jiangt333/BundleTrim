@@ -314,12 +314,12 @@ class HDDController:
                 self._fast_prune_file(filepath)
 
         if self.ENABLE_DETAILED_HDD:
-            self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files.")
+            n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
+            self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
             for filepath in files_to_process:
                 if not os.path.exists(filepath):
                     continue
-                if os.path.abspath(filepath) in self.protected_files:
-                    continue
+                # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
                 self._prune_file(filepath)
 
         if not self._test():
