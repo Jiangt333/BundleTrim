@@ -1,0 +1,113 @@
+========================= EXPERIMENT METADATA =========================
+Test Function:   compression-ltrim
+Test Case Path:  /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/test_case/compression_test1.json
+Start Timestamp: 2026-03-18 15:29:27
+Iterations:      100
+
+========================= STATISTICAL SUMMARY =========================
+Average Init Time:    38.356 ms
+Init Std Dev (Jitter): 4.749 ms
+Average Total Time:   46.606 ms
+======================================================================
+
+========================= DETAILED INVOCATION LOG =========================
+Iter 001: Init=   30.64ms | Total=   36.22ms
+Iter 002: Init=   33.04ms | Total=   39.24ms
+Iter 003: Init=   38.66ms | Total=   58.51ms
+Iter 004: Init=   43.78ms | Total=   50.37ms
+Iter 005: Init=   41.22ms | Total=   48.06ms
+Iter 006: Init=   38.34ms | Total=   45.26ms
+Iter 007: Init=   52.14ms | Total=   60.47ms
+Iter 008: Init=   33.49ms | Total=   39.52ms
+Iter 009: Init=   38.83ms | Total=   45.61ms
+Iter 010: Init=   40.92ms | Total=   55.13ms
+Iter 011: Init=   33.37ms | Total=   39.48ms
+Iter 012: Init=   38.71ms | Total=   45.24ms
+Iter 013: Init=   40.05ms | Total=   48.31ms
+Iter 014: Init=   40.49ms | Total=   48.95ms
+Iter 015: Init=   45.14ms | Total=   52.21ms
+Iter 016: Init=   37.71ms | Total=   44.36ms
+Iter 017: Init=   38.73ms | Total=   45.29ms
+Iter 018: Init=   41.47ms | Total=   49.31ms
+Iter 019: Init=   38.51ms | Total=   47.53ms
+Iter 020: Init=   30.96ms | Total=   36.60ms
+Iter 021: Init=   43.61ms | Total=   52.57ms
+Iter 022: Init=   33.85ms | Total=   39.87ms
+Iter 023: Init=   38.14ms | Total=   44.89ms
+Iter 024: Init=   37.88ms | Total=   44.17ms
+Iter 025: Init=   32.91ms | Total=   39.66ms
+Iter 026: Init=   40.34ms | Total=   47.48ms
+Iter 027: Init=   32.42ms | Total=   38.45ms
+Iter 028: Init=   40.82ms | Total=   47.60ms
+Iter 029: Init=   40.38ms | Total=   46.71ms
+Iter 030: Init=   37.71ms | Total=   44.28ms
+Iter 031: Init=   44.96ms | Total=   63.76ms
+Iter 032: Init=   42.33ms | Total=   49.57ms
+Iter 033: Init=   50.69ms | Total=   57.21ms
+Iter 034: Init=   39.24ms | Total=   53.77ms
+Iter 035: Init=   38.56ms | Total=   45.39ms
+Iter 036: Init=   38.90ms | Total=   53.25ms
+Iter 037: Init=   45.67ms | Total=   53.27ms
+Iter 038: Init=   33.55ms | Total=   39.31ms
+Iter 039: Init=   31.86ms | Total=   37.77ms
+Iter 040: Init=   32.22ms | Total=   37.99ms
+Iter 041: Init=   41.05ms | Total=   47.76ms
+Iter 042: Init=   38.39ms | Total=   45.06ms
+Iter 043: Init=   42.22ms | Total=   48.92ms
+Iter 044: Init=   39.72ms | Total=   46.26ms
+Iter 045: Init=   38.61ms | Total=   45.40ms
+Iter 046: Init=   32.51ms | Total=   38.59ms
+Iter 047: Init=   43.24ms | Total=   59.61ms
+Iter 048: Init=   39.78ms | Total=   46.44ms
+Iter 049: Init=   38.31ms | Total=   44.77ms
+Iter 050: Init=   41.85ms | Total=   57.20ms
+Iter 051: Init=   35.82ms | Total=   42.60ms
+Iter 052: Init=   38.34ms | Total=   45.14ms
+Iter 053: Init=   30.68ms | Total=   36.21ms
+Iter 054: Init=   41.65ms | Total=   48.25ms
+Iter 055: Init=   38.15ms | Total=   44.68ms
+Iter 056: Init=   47.60ms | Total=   70.40ms
+Iter 057: Init=   32.18ms | Total=   38.22ms
+Iter 058: Init=   37.06ms | Total=   43.37ms
+Iter 059: Init=   29.22ms | Total=   34.33ms
+Iter 060: Init=   46.99ms | Total=   64.57ms
+Iter 061: Init=   31.30ms | Total=   37.12ms
+Iter 062: Init=   35.34ms | Total=   41.16ms
+Iter 063: Init=   35.45ms | Total=   41.30ms
+Iter 064: Init=   38.63ms | Total=   45.29ms
+Iter 065: Init=   40.12ms | Total=   46.60ms
+Iter 066: Init=   40.85ms | Total=   47.73ms
+Iter 067: Init=   39.07ms | Total=   45.63ms
+Iter 068: Init=   37.93ms | Total=   44.38ms
+Iter 069: Init=   37.47ms | Total=   44.06ms
+Iter 070: Init=   38.52ms | Total=   45.09ms
+Iter 071: Init=   36.09ms | Total=   42.07ms
+Iter 072: Init=   41.30ms | Total=   47.90ms
+Iter 073: Init=   31.64ms | Total=   37.67ms
+Iter 074: Init=   38.41ms | Total=   48.76ms
+Iter 075: Init=   38.36ms | Total=   44.66ms
+Iter 076: Init=   31.75ms | Total=   37.77ms
+Iter 077: Init=   32.62ms | Total=   38.47ms
+Iter 078: Init=   44.37ms | Total=   62.89ms
+Iter 079: Init=   33.38ms | Total=   39.98ms
+Iter 080: Init=   42.81ms | Total=   57.78ms
+Iter 081: Init=   33.22ms | Total=   55.78ms
+Iter 082: Init=   37.75ms | Total=   44.29ms
+Iter 083: Init=   37.99ms | Total=   44.43ms
+Iter 084: Init=   39.63ms | Total=   46.35ms
+Iter 085: Init=   32.47ms | Total=   38.52ms
+Iter 086: Init=   37.11ms | Total=   43.75ms
+Iter 087: Init=   38.48ms | Total=   45.07ms
+Iter 088: Init=   51.88ms | Total=   58.54ms
+Iter 089: Init=   37.29ms | Total=   43.81ms
+Iter 090: Init=   32.36ms | Total=   50.03ms
+Iter 091: Init=   32.53ms | Total=   38.66ms
+Iter 092: Init=   38.32ms | Total=   44.55ms
+Iter 093: Init=   39.92ms | Total=   46.66ms
+Iter 094: Init=   33.47ms | Total=   39.13ms
+Iter 095: Init=   42.47ms | Total=   51.81ms
+Iter 096: Init=   32.25ms | Total=   38.42ms
+Iter 097: Init=   40.25ms | Total=   46.83ms
+Iter 098: Init=   37.99ms | Total=   44.49ms
+Iter 099: Init=   48.92ms | Total=   63.96ms
+Iter 100: Init=   40.29ms | Total=   58.77ms
