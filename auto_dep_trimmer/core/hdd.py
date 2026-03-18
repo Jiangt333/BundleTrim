@@ -209,6 +209,7 @@ class HDDController:
         self.library_paths = [os.path.abspath(lp) for lp in library_paths]
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
+        self._last_oracle_error = None
 
         self._package_roots = {}
         for lp in self.library_paths:
@@ -259,22 +260,27 @@ class HDDController:
                     shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
     def _test(self):
+        self._last_oracle_error = None
         try:
+            script_dir = os.path.dirname(self.target_script)
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
                 timeout=60,
+                cwd=script_dir,
             )
             if ret.returncode != 0:
                 out = (ret.stdout or b"").decode("utf-8", errors="replace")
                 err = (ret.stderr or b"").decode("utf-8", errors="replace")
                 snippet = (out + "\n" + err).strip()
+                self._last_oracle_error = snippet[:800]
                 self.logger.error(f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:500]}")
                 return False
             return True
         except subprocess.TimeoutExpired:
+            self._last_oracle_error = "timeout"
             # Treat timeout as a soft success to avoid hanging on long-running lambdas.
             self.logger.warning("HDD oracle run timed out; treating as success for this iteration.")
             return True
@@ -377,19 +383,25 @@ class HDDController:
                     continue
                 n_deps = len(bundle) - 1
                 node_desc = self._stmt_desc(stmt)
-                self.logger.info(f"  HDD 触发依赖感知剪枝：节点 {node_desc} 连同其 {n_deps} 个依赖节点被打包测试")
                 bundle_indices = {i for i, s in enumerate(current_tree.body) if s in bundle}
+                bundle_descs = [self._stmt_desc(current_tree.body[idx]) for idx in sorted(bundle_indices)]
+                self.logger.info(f"  HDD 触发依赖感知剪枝：节点 {node_desc} 连同其 {n_deps} 个依赖节点被打包测试")
+                self.logger.info(f"  [Detailed HDD] 尝试剪枝: 文件={filepath}, 主节点={node_desc}, 依赖数={n_deps}, body索引={sorted(bundle_indices)}, bundle内容=[{', '.join(bundle_descs)}]")
                 trial = copy.deepcopy(current_tree)
                 _apply_bundle_replacement(trial, bundle_indices)
                 if not self._write_tree(trial, filepath):
+                    self.logger.info(f"  [Detailed HDD] 写入 trial 失败，跳过本 bundle")
                     continue
                 if self._test():
+                    self.logger.info(f"  [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 {n_deps} 个依赖节点)")
                     self.logger.info(f"  Bundle 剪枝成功：已移除 1 个声明及 {n_deps} 个依赖节点")
                     current_tree = trial
                     made_progress = True
                     break
                 else:
                     self._write_tree(current_tree, filepath)
+                    err_msg = (self._last_oracle_error or "unknown")[:400]
+                    self.logger.info(f"  [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: {err_msg}")
         # Write final version and mark as slimmed
         if self._write_tree(current_tree, filepath):
             _append_slimmer_marker(filepath)

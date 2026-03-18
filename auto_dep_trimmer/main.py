@@ -3,10 +3,14 @@ import sys
 import os
 import shutil
 import logging
+from datetime import datetime
 from utils.logger import setup_logger
 
 logger = setup_logger()
 MAX_TRIM_PASSES = 3
+
+# Directory for timestamped detailed logs (all runs + Detailed HDD per-attempt).
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log")
 
 def _normalize_req_name(req_name):
     return req_name.lower().replace("-", "_")
@@ -118,6 +122,20 @@ def main():
         logger.info(f"Detailed log will be written to {log_path}")
     except Exception as e:
         logger.warning(f"Failed to attach file log handler ({e}); continuing with console-only logging.")
+
+    # Timestamped detailed log under auto_dep_trimmer/log: test case name + timestamp (all stages + each Detailed HDD attempt).
+    os.makedirs(LOG_DIR, exist_ok=True)
+    case_name = os.path.basename(target_dir.rstrip(os.sep)) or "run"
+    safe_case = "".join(c if c.isalnum() or c in "._-" else "_" for c in case_name)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    detailed_log_path = os.path.join(LOG_DIR, f"trim_{safe_case}_{ts}.log")
+    try:
+        detailed_handler = logging.FileHandler(detailed_log_path, mode="w", encoding="utf-8")
+        detailed_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        logger.addHandler(detailed_handler)
+        logger.info(f"Timestamped detailed run log will also be written to {detailed_log_path}")
+    except Exception as e:
+        logger.warning(f"Failed to attach timestamped log handler ({e}).")
     target_script = os.path.join(target_dir, "lambda.py")
     
     if not os.path.exists(target_script):
