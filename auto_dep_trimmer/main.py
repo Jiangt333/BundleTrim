@@ -2,6 +2,7 @@ import argparse
 import sys
 import os
 import shutil
+import subprocess
 import logging
 from datetime import datetime
 from utils.logger import setup_logger
@@ -15,6 +16,87 @@ LOG_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)
 
 def _normalize_req_name(req_name):
     return req_name.lower().replace("-", "_")
+
+
+def _parse_requirement_names(target_dir):
+    """Return list of normalized package names from requirements.txt, or [] if no file."""
+    req_file = os.path.join(target_dir, "requirements.txt")
+    if not os.path.isfile(req_file):
+        return []
+    names = []
+    with open(req_file, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            req = line.split(";")[0].strip()
+            for sep in ("==", ">=", "<=", "~=", "!=", ">", "<"):
+                if sep in req:
+                    req = req.split(sep)[0].strip()
+                    break
+            names.append(_normalize_req_name(req))
+    return names
+
+
+def _requirement_satisfied(target_dir, req_name, entries=None):
+    """Return True if target_dir has a dir or .dist-info matching req_name (or python_X -> X)."""
+    if entries is None:
+        entries = os.listdir(target_dir)
+    entry_norm_map = {_normalize_req_name(e): e for e in entries}
+    if req_name in entry_norm_map:
+        p = os.path.join(target_dir, entry_norm_map[req_name])
+        if os.path.isdir(p) or os.path.isfile(p):
+            return True
+    if req_name.startswith("python_"):
+        alt = req_name[7:]
+        if alt in entry_norm_map:
+            p = os.path.join(target_dir, entry_norm_map[alt])
+            if os.path.isdir(p) or os.path.isfile(p):
+                return True
+    for e in entries:
+        if e.endswith(".dist-info"):
+            # e.g. python_snappy-0.7.3.dist-info -> package part is before first "-"
+            pkg_part = e.replace(".dist-info", "").split("-")[0]
+            if _normalize_req_name(pkg_part) == req_name:
+                return True
+    return False
+
+
+def _ensure_requirements_installed(target_dir):
+    """If requirements.txt exists and any dependency is missing, run pip install -r requirements.txt -t . in target_dir."""
+    req_names = _parse_requirement_names(target_dir)
+    if not req_names:
+        return
+    entries = os.listdir(target_dir)
+    missing = [n for n in req_names if not _requirement_satisfied(target_dir, n, entries)]
+    if not missing:
+        logger.info("Requirements already present in target dir; skipping pip install.")
+        return
+    req_file = os.path.join(target_dir, "requirements.txt")
+    logger.info("Installing dependencies from requirements.txt into target dir (missing: %s).", missing)
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-r", "requirements.txt", "-t", "."],
+            cwd=target_dir,
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+        logger.info("pip install -r requirements.txt -t . completed.")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, Exception) as e:
+        err_msg = ""
+        if isinstance(e, subprocess.CalledProcessError) and e.stderr:
+            err_msg = e.stderr.decode("utf-8", errors="replace")[:500]
+        elif isinstance(e, subprocess.TimeoutExpired):
+            err_msg = "pip install timed out (300s)."
+        else:
+            err_msg = str(e)
+        logger.error("依赖安装失败: %s", err_msg)
+        logger.error(
+            "请手动将依赖安装到当前工程目录下，例如在工程目录下执行: pip install -r requirements.txt -t ."
+        )
+        raise SystemExit(1)
+
 
 def _collect_library_paths(target_dir):
     library_paths = []
@@ -157,6 +239,9 @@ def main():
     # 3) Ensure lambda can be run as script (python lambda.py) for tracer/oracle
     if ensure_lambda_main(target_script, handler_name="handler", test_file="data.json"):
         logger.info("Lambda had no 'if __name__ == \"__main__\":' block; injected one (data.json -> handler).")
+
+    # 4) If requirements.txt exists, ensure dependencies are installed into target dir (pip install -r requirements.txt -t .)
+    _ensure_requirements_installed(target_dir)
 
     library_paths = _collect_library_paths(target_dir)
     logger.info(f"Detected {len(library_paths)} libraries to trim: {library_paths}")
