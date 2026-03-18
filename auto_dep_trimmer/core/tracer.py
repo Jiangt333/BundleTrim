@@ -3,12 +3,27 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 import coverage
 
 
+def _read_pipe_to_buffer(pipe, buffer_list, encoding="utf-8", errors="replace"):
+    """Read from pipe into buffer_list in a thread so the pipe never blocks the child."""
+    try:
+        with pipe:
+            for line in iter(pipe.readline, ""):
+                buffer_list.append(line)
+            # readline returns '' when pipe is closed; decode if we read bytes
+            if buffer_list and isinstance(buffer_list[0], bytes):
+                buffer_list[:] = [line.decode(encoding, errors=errors) for line in buffer_list]
+    except Exception:
+        pass
+
+
 class Tracer:
-    TRACE_TIMEOUT_SECONDS = 120
+    # Coverage instrumentation can be very slow (e.g. chdb under coverage). Use env to override.
+    TRACE_TIMEOUT_SECONDS = int(os.environ.get("AUTO_TRIMMER_TRACE_TIMEOUT", "300"))
 
     def __init__(self, target_script_path, library_paths):
         self.target_script = os.path.abspath(target_script_path)
@@ -16,7 +31,8 @@ class Tracer:
         self.covered_lines = {}
 
     def run_trace(self):
-        print(f"Tracing {self.target_script}...")
+        script_dir = os.path.dirname(self.target_script)
+        print(f"Tracing {self.target_script}... (cwd={script_dir}, python={sys.executable})")
         command = [
             sys.executable,
             os.path.abspath(__file__),
@@ -28,18 +44,31 @@ class Tracer:
         ]
 
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                check=False,
-                timeout=self.TRACE_TIMEOUT_SECONDS,
+                bufsize=1,
+                cwd=script_dir,
             )
-            if proc.stdout:
-                self._parse_subprocess_output(proc.stdout)
-        except subprocess.TimeoutExpired:
-            print("Error during tracing execution: tracing subprocess timed out")
+            out_lines = []
+            reader = threading.Thread(target=_read_pipe_to_buffer, args=(proc.stdout, out_lines))
+            reader.daemon = True
+            reader.start()
+            try:
+                proc.wait(timeout=self.TRACE_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                print("Error during tracing execution: tracing subprocess timed out")
+                return self.covered_lines
+            reader.join(timeout=2.0)
+            stdout_text = "".join(out_lines) if out_lines else ""
+            if stdout_text:
+                self._parse_subprocess_output(stdout_text)
+        except Exception as e:
+            print(f"Error during tracing execution: {e}")
 
         return self.covered_lines
 
