@@ -4,7 +4,7 @@ python force_cold_start_and_invoke.py data.json
 # 运行指定的测试文件
 python /home/jiangt/Agent-Slicer/auto_dep_trimmer/force_cold_start_and_invoke.py <函数名> <测试用例路径>
 例如: 
-python /home/jiangt/Agent-Slicer/auto_dep_trimmer/force_cold_start_and_invoke.py compression-myagent /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression/test1.json
+python /home/jiangt/Agent-Slicer/auto_dep_trimmer/force_cold_start_and_invoke.py compression-ltrim /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/test_case/compression_test1.json
 
 """
 
@@ -17,6 +17,8 @@ import numpy as np
 
 # --- 基础配置 ---
 REGION = "us-east-1" 
+# 指定日志存放的绝对目录
+LOG_DIR = "/home/jiangt/Agent-Slicer/auto_dep_trimmer/test_log"
 
 client = boto3.client('lambda', region_name=REGION)
 
@@ -33,10 +35,16 @@ def load_test_event(file_path):
     return raw_data
 
 def run_experiment(function_name, test_file_path, iterations=100):
+    # 0. 确保日志目录存在，不存在则创建
+    if not os.path.exists(LOG_DIR):
+        os.makedirs(LOG_DIR)
+        print(f"📁 已创建日志目录: {LOG_DIR}")
+
     # 1. 生成动态 Log 文件名：函数名_时间戳.log
     start_time_raw = time.localtime()
     timestamp = time.strftime("%Y%m%d_%H%M%S", start_time_raw)
-    log_filename = f"{function_name}_{timestamp}.log"
+    # 将文件名与指定目录拼接
+    log_filename = os.path.join(LOG_DIR, f"{function_name}_{timestamp}.log")
     
     # 加载测试 Payload
     test_event = load_test_event(test_file_path)
@@ -45,12 +53,13 @@ def run_experiment(function_name, test_file_path, iterations=100):
     cold_total_times = []
     
     print(f"🧪 启动实验: {function_name} | 样本数: {iterations}")
-    print(f"📝 日志文件: {log_filename}")
+    print(f"📝 日志将保存至: {log_filename}")
 
-    # 先执行实验，收集数据
+    # 执行实验，收集数据
     temp_records = []
     for i in range(1, iterations + 1):
-        print(f"🔄 正在进行第 {i}/{iterations} 次冷启动测试...")
+        # 使用 end="\r" 让进度在同一行更新，避免刷屏
+        print(f"🔄 正在进行第 {i}/{iterations} 次冷启动测试...", end="\r")
         try:
             # 强制更新配置触发冷启动
             client.update_function_configuration(
@@ -81,7 +90,7 @@ def run_experiment(function_name, test_file_path, iterations=100):
             temp_records.append(f"Iter {i:03d}: Init={init_t:8.2f}ms | Total={total_t:8.2f}ms")
             
         except Exception as e:
-            print(f"⚠️ 第 {i} 次迭代出错: {str(e)}")
+            print(f"\n⚠️ 第 {i} 次迭代出错: {str(e)}")
             temp_records.append(f"Iter {i:03d}: ERROR - {str(e)}")
 
     # 计算均值和标准差
@@ -110,8 +119,9 @@ def run_experiment(function_name, test_file_path, iterations=100):
         for record in temp_records:
             log.write(record + "\n")
 
-    print(f"\n✅ 实验完成！统计摘要如下：")
-    print(f"Avg Init: {avg_init:.3f} ms | Avg Total: {avg_total:.3f} ms")
+    print(f"\n\n✅ 实验完成！")
+    print(f"📊 平均 Init 耗时: {avg_init:.3f} ms")
+    print(f"📊 平均 Total 耗时: {avg_total:.3f} ms")
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
