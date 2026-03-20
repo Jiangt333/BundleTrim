@@ -77,6 +77,34 @@ def _compute_coverage_hint(covered_lines_map: Dict[str, set], library_paths: Lis
     return hint
 
 
+def _coverage_total_lines(covered_lines_map: Dict[str, set]) -> int:
+    total = 0
+    for _, lines in (covered_lines_map or {}).items():
+        if not lines:
+            continue
+        total += len(lines)
+    return total
+
+
+def _event_keys_from_test(t: Dict[str, Any]) -> List[str]:
+    event = t.get("event", {})
+    if not isinstance(event, dict):
+        return []
+    return sorted([str(k) for k in event.keys()])
+
+
+def _fingerprint_event(t: Dict[str, Any]) -> str:
+    event = t.get("event", {})
+    ctx = t.get("context", {})
+    try:
+        raw = json.dumps({"event": event, "context": ctx}, sort_keys=True, ensure_ascii=False)
+        import hashlib
+
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+    except Exception:
+        return "unknown"
+
+
 def run_trim_one_passes(
     target_dir: str,
     lambda_script: str,
@@ -226,6 +254,13 @@ def main():
         json.dump(data_obj, f, ensure_ascii=False, indent=2)
     logger.info(f"[LLM] Wrote initial data.json tests={len(initial_tests)}")
 
+    logger.info("[LLM] Initial tests detail:")
+    for t in initial_tests:
+        name = t.get("name", "<?>")
+        keys = _event_keys_from_test(t)
+        fp = _fingerprint_event(t)
+        logger.info(f"[LLM]   [INIT] name={name} event_keys={keys} fp={fp}")
+
     # Validate initial tests
     ok, msg = validate_candidate_tests(target_dir, entry_script, initial_tests)
     if not ok:
@@ -247,6 +282,8 @@ def main():
     )
     no_improve = 0
     best_bytes = bytes_before
+    # coverage_total_lines baseline (used only to guide LLM prompts)
+    best_coverage_total_lines = 0
 
     for round_idx in range(1, args.max_rounds + 1):
         logger.info(f"\n[LLM] ===== Round {round_idx}/{args.max_rounds} =====")
@@ -289,6 +326,8 @@ def main():
         coverage_hint = artifacts.get("coverage_hint") or {}
         logger.info(f"[LLM] coverage_hint snapshot: nonzero_files={coverage_hint.get('num_nonzero_files')}")
 
+        prev_total_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
+
         with open(data_path, "r", encoding="utf-8") as f:
             current_data = json.load(f)
         existing_tests = current_data.get("tests", [])
@@ -296,16 +335,27 @@ def main():
             existing_tests = []
 
         logger.info("[LLM] Generating additional tests...")
+        best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
         new_tests = generate_additional_tests(
             lambda_path=lambda_script,
             existing_tests=existing_tests,
             requirements_path=requirements_path,
             coverage_hint=coverage_hint,
+            previous_total_lines=prev_total_lines,
+            previous_nonzero_files=coverage_hint.get("num_nonzero_files", 0),
+            best_total_lines=best_coverage_total_lines,
             max_new_tests=args.max_new_tests_per_round,
         )
         if not new_tests:
             logger.info("[LLM] LLM produced no valid new tests; continue to next round (still counts no_improve).")
             continue
+
+        logger.info(f"[LLM] Candidate additional tests produced: {len(new_tests)}")
+        for t in new_tests:
+            name = t.get("name", "<?>")
+            keys = _event_keys_from_test(t)
+            fp = _fingerprint_event(t)
+            logger.info(f"[LLM]   [CAND] name={name} event_keys={keys} fp={fp}")
 
         # Validate before accepting
         ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests)

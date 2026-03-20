@@ -138,7 +138,8 @@ You are given:
 - The lambda source code (same as before)
 - Existing tests (current data.json)
 - A coverage hint summary: files with low or zero coverage counts
-- The goal: produce additional tests to exercise uncovered code paths and improve pruning success.
+- The goal: produce additional tests that achieve higher coverage than the previous tests.
+- Treat the previous achieved coverage as the baseline; your new tests should aim to increase the coverage metric as much as possible.
 
 Constraints:
 - Output JSON with key "tests": an array of test objects.
@@ -147,7 +148,13 @@ Constraints:
 - Do not duplicate existing tests (use different event values).
 
 Detected event keys (may be incomplete): {event_keys}
-Coverage hint (best-effort): {coverage_hint}
+Previous coverage baseline:
+- previous_total_lines={previous_total_lines}
+- previous_nonzero_files={previous_nonzero_files}
+Best coverage so far:
+- best_total_lines={best_total_lines}
+
+Coverage hint (best-effort, focus on lowest-covered files first): {coverage_hint}
 
 Existing tests:
 {existing_tests_json}
@@ -206,6 +213,9 @@ def generate_additional_tests(
     existing_tests: List[Dict[str, Any]],
     requirements_path: Optional[str],
     coverage_hint: Dict[str, Any],
+    previous_total_lines: int,
+    previous_nonzero_files: int,
+    best_total_lines: int,
     max_new_tests: int,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
@@ -222,6 +232,9 @@ def generate_additional_tests(
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         coverage_hint=coverage_hint,
+        previous_total_lines=previous_total_lines,
+        previous_nonzero_files=previous_nonzero_files,
+        best_total_lines=best_total_lines,
         existing_tests_json=existing_tests_json,
         lambda_source=lambda_source,
     )
