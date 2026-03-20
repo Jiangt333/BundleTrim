@@ -1,0 +1,124 @@
+2026-03-18 15:59:46,476 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-18 15:59:46,476 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_encrypt_20260318_155946.log
+2026-03-18 15:59:46,476 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/auto_trimmer_steps.log
+2026-03-18 15:59:46,476 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/lambda_autotrim_entry.py
+2026-03-18 15:59:46,477 - AutoTrimmer - INFO - Requirements already present in target dir; skipping pip install.
+2026-03-18 15:59:46,477 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi']
+2026-03-18 15:59:46,480 - AutoTrimmer - INFO - === Trim pass 1/3 ===
+2026-03-18 15:59:46,480 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-18 15:59:46,480 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-18 15:59:46,729 - AutoTrimmer - INFO - Coverage collected for 25 files.
+2026-03-18 15:59:46,729 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-18 15:59:46,729 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-18 15:59:46,729 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-18 15:59:46,730 - AutoTrimmer - INFO - Detected target package usage: {'pycparser': set(), 'cffi': set()}
+2026-03-18 15:59:46,730 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-18 15:59:46,730 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-18 15:59:46,730 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - No per-line coverage available; skipping PackageEntrySlimmer (will rely on HDD only).
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-18 15:59:46,909 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-18 15:59:46,910 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-18 15:59:46,910 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - No per-line coverage available; skipping ASTRewriter (will rely on package slimming + HDD).
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-18 15:59:47,145 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-18 15:59:47,146 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-18 15:59:47,148 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-18 15:59:47,180 - AutoTrimmer - INFO - HDD fast pass on 25 non-covered files.
+2026-03-18 15:59:47,215 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/__init__.py
+2026-03-18 15:59:47,247 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/_imp_emulation.py
+2026-03-18 15:59:47,279 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/_shimmed_dist_utils.py
+2026-03-18 15:59:47,310 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/api.py
+2026-03-18 15:59:47,342 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/backend_ctypes.py
+2026-03-18 15:59:47,375 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/cffi_opcode.py
+2026-03-18 15:59:47,407 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/commontypes.py
+2026-03-18 15:59:47,439 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/cparser.py
+2026-03-18 15:59:47,471 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/error.py
+2026-03-18 15:59:47,503 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/ffiplatform.py
+2026-03-18 15:59:47,535 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/lock.py
+2026-03-18 15:59:47,567 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/model.py
+2026-03-18 15:59:47,599 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/pkgconfig.py
+2026-03-18 15:59:47,631 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/recompiler.py
+2026-03-18 15:59:47,663 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/setuptools_ext.py
+2026-03-18 15:59:47,694 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/vengine_cpy.py
+2026-03-18 15:59:47,726 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/vengine_gen.py
+2026-03-18 15:59:47,757 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/verifier.py
+2026-03-18 15:59:47,789 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/__init__.py
+2026-03-18 15:59:47,820 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/_ast_gen.py
+2026-03-18 15:59:47,852 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/ast_transforms.py
+2026-03-18 15:59:47,885 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_ast.py
+2026-03-18 15:59:47,918 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_generator.py
+2026-03-18 15:59:47,950 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_lexer.py
+2026-03-18 15:59:47,982 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_parser.py
+2026-03-18 15:59:47,982 - AutoTrimmer - INFO - HDD detailed pruning will process 0 covered files (including 0 protected).
+2026-03-18 15:59:48,015 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-18 15:59:48,015 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-18 15:59:48,019 - AutoTrimmer - INFO - === Trim pass 2/3 ===
+2026-03-18 15:59:48,020 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-18 15:59:48,020 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-18 15:59:48,184 - AutoTrimmer - INFO - Coverage collected for 25 files.
+2026-03-18 15:59:48,185 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-18 15:59:48,185 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-18 15:59:48,185 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-18 15:59:48,185 - AutoTrimmer - INFO - Detected target package usage: {'pycparser': set(), 'cffi': set()}
+2026-03-18 15:59:48,186 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-18 15:59:48,186 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-18 15:59:48,186 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - No per-line coverage available; skipping PackageEntrySlimmer (will rely on HDD only).
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-18 15:59:48,193 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - No per-line coverage available; skipping ASTRewriter (will rely on package slimming + HDD).
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-18 15:59:48,201 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-18 15:59:48,203 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-18 15:59:48,236 - AutoTrimmer - INFO - HDD fast pass on 25 non-covered files.
+2026-03-18 15:59:48,270 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/__init__.py
+2026-03-18 15:59:48,303 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/_imp_emulation.py
+2026-03-18 15:59:48,336 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/_shimmed_dist_utils.py
+2026-03-18 15:59:48,369 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/api.py
+2026-03-18 15:59:48,402 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/backend_ctypes.py
+2026-03-18 15:59:48,435 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/cffi_opcode.py
+2026-03-18 15:59:48,469 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/commontypes.py
+2026-03-18 15:59:48,502 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/cparser.py
+2026-03-18 15:59:48,534 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/error.py
+2026-03-18 15:59:48,567 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/ffiplatform.py
+2026-03-18 15:59:48,600 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/lock.py
+2026-03-18 15:59:48,633 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/model.py
+2026-03-18 15:59:48,665 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/pkgconfig.py
+2026-03-18 15:59:48,698 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/recompiler.py
+2026-03-18 15:59:48,732 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/setuptools_ext.py
+2026-03-18 15:59:48,765 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/vengine_cpy.py
+2026-03-18 15:59:48,797 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/vengine_gen.py
+2026-03-18 15:59:48,829 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/cffi/verifier.py
+2026-03-18 15:59:48,862 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/__init__.py
+2026-03-18 15:59:48,897 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/_ast_gen.py
+2026-03-18 15:59:48,930 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/ast_transforms.py
+2026-03-18 15:59:48,962 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_ast.py
+2026-03-18 15:59:48,995 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_generator.py
+2026-03-18 15:59:49,029 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_lexer.py
+2026-03-18 15:59:49,062 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/pycparser/c_parser.py
+2026-03-18 15:59:49,062 - AutoTrimmer - INFO - HDD detailed pruning will process 0 covered files (including 0 protected).
+2026-03-18 15:59:49,094 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-18 15:59:49,094 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-18 15:59:49,099 - AutoTrimmer - INFO - Reached a fixed point; stopping iterative trimming.
+2026-03-18 15:59:49,099 - AutoTrimmer - INFO - Auto-Trimmer completed successfully.
