@@ -1,0 +1,249 @@
+import ast
+import hashlib
+import json
+import os
+import re
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+
+DEFAULT_MODEL = os.environ.get("AUTO_TRIMMER_LLM_MODEL", "gpt-4o-mini")
+DEFAULT_BASE_URL = os.environ.get("AUTO_TRIMMER_LLM_BASE_URL", "https://api.openai.com/v1")
+DEFAULT_API_KEY = os.environ.get("AUTO_TRIMMER_LLM_API_KEY", "")
+
+
+def _extract_event_key_strings(lambda_source: str) -> List[str]:
+    """
+    Heuristic: find event["key"] / event['key'] in the handler/module source.
+    Returns unique key strings in appearance order.
+    """
+    try:
+        tree = ast.parse(lambda_source)
+    except Exception:
+        return []
+
+    keys: List[str] = []
+    seen = set()
+
+    class V(ast.NodeVisitor):
+        def visit_Subscript(self, node: ast.Subscript) -> Any:
+            # event["..."]
+            if isinstance(node.value, ast.Name) and node.value.id in {"event", "e", "payload", "data"}:
+                # Python AST: index can be ast.Constant or other
+                sl = node.slice
+                if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                    k = sl.value
+                    if k not in seen:
+                        seen.add(k)
+                        keys.append(k)
+            self.generic_visit(node)
+
+    V().visit(tree)
+    return keys
+
+
+def _event_hash(event: Any) -> str:
+    raw = json.dumps(event, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
+    """
+    Extract the first top-level JSON object from model output.
+    """
+    # Prefer fenced blocks first
+    m = re.search(r"```json\s*({.*?})\s*```", text, flags=re.DOTALL)
+    if m:
+        return json.loads(m.group(1))
+
+    # Fallback: find first '{' ... last '}' and parse
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidate = text[start : end + 1]
+        return json.loads(candidate)
+
+    raise ValueError("No JSON object found in model output")
+
+
+def _call_openai_chat(messages: List[Dict[str, str]]) -> str:
+    """
+    Call OpenAI-compatible chat completion API via HTTP.
+    Expects an OpenAI-compatible response with:
+      choices[0].message.content
+    """
+    api_key = DEFAULT_API_KEY
+    if not api_key:
+        raise RuntimeError(
+            "Missing AUTO_TRIMMER_LLM_API_KEY. Please set it before running the orchestrator."
+        )
+
+    url = DEFAULT_BASE_URL.rstrip("/") + "/chat/completions"
+    payload = {
+        "model": DEFAULT_MODEL,
+        "messages": messages,
+        # Ask model to format JSON; some providers honor response_format.
+        "response_format": {"type": "json_object"},
+        "temperature": 0.4,
+    }
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    parsed = json.loads(raw)
+    return parsed["choices"][0]["message"]["content"]
+
+
+# Prompt templates (you can edit these to change generation behavior)
+SYSTEM_PROMPT = (
+    "You are an expert test generator for serverless Python lambdas. "
+    "You must only output valid JSON matching the required schema. "
+    "Do not include explanations."
+)
+
+INITIAL_PROMPT_TEMPLATE = """
+Given the lambda source code, generate initial test cases from scratch.
+
+Constraints:
+- Output JSON with key "tests": an array of test objects.
+- Each test object must contain:
+  - "name": unique string
+  - "event": JSON object for handler input
+  - "context": JSON object (can be empty)
+- Ensure each test event triggers distinct branches as much as possible.
+- If handler expects certain keys in event, include them.
+
+Heuristic detected event keys (may be incomplete): {event_keys}
+
+Current requirements (optional): {requirements}
+
+Lambda source:
+```python
+{lambda_source}
+```
+"""
+
+ADDITIONAL_PROMPT_TEMPLATE = """
+You previously ran the trimmer with some tests, and it may not have achieved enough code coverage.
+
+You are given:
+- The lambda source code (same as before)
+- Existing tests (current data.json)
+- A coverage hint summary: files with low or zero coverage counts
+- The goal: produce additional tests to exercise uncovered code paths and improve pruning success.
+
+Constraints:
+- Output JSON with key "tests": an array of test objects.
+- Each test must contain "name", "event", "context".
+- New tests must be consistent with the lambda's expected event schema.
+- Do not duplicate existing tests (use different event values).
+
+Detected event keys (may be incomplete): {event_keys}
+Coverage hint (best-effort): {coverage_hint}
+
+Existing tests:
+{existing_tests_json}
+
+Lambda source:
+```python
+{lambda_source}
+```
+"""
+
+
+def generate_initial_tests(
+    lambda_path: str,
+    requirements_path: Optional[str],
+    max_tests: int,
+) -> List[Dict[str, Any]]:
+    with open(lambda_path, "r", encoding="utf-8") as f:
+        lambda_source = f.read()
+
+    req_text = ""
+    if requirements_path and os.path.isfile(requirements_path):
+        with open(requirements_path, "r", encoding="utf-8") as f:
+            req_text = f.read().strip()
+
+    event_keys = _extract_event_key_strings(lambda_source)
+
+    user_prompt = INITIAL_PROMPT_TEMPLATE.format(
+        event_keys=event_keys,
+        requirements=req_text,
+        lambda_source=lambda_source,
+    )
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    content = _call_openai_chat(messages)
+    parsed = _safe_extract_first_json_object(content)
+    tests = parsed.get("tests", [])
+    if not isinstance(tests, list):
+        raise ValueError("LLM output missing tests array")
+
+    # Post-process: limit + basic shape checks
+    out: List[Dict[str, Any]] = []
+    for t in tests[:max_tests]:
+        if not isinstance(t, dict):
+            continue
+        if "name" not in t or "event" not in t or "context" not in t:
+            continue
+        out.append(t)
+    return out
+
+
+def generate_additional_tests(
+    lambda_path: str,
+    existing_tests: List[Dict[str, Any]],
+    requirements_path: Optional[str],
+    coverage_hint: Dict[str, Any],
+    max_new_tests: int,
+) -> List[Dict[str, Any]]:
+    with open(lambda_path, "r", encoding="utf-8") as f:
+        lambda_source = f.read()
+
+    req_text = ""
+    if requirements_path and os.path.isfile(requirements_path):
+        with open(requirements_path, "r", encoding="utf-8") as f:
+            req_text = f.read().strip()
+
+    event_keys = _extract_event_key_strings(lambda_source)
+
+    existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
+    user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
+        event_keys=event_keys,
+        coverage_hint=coverage_hint,
+        existing_tests_json=existing_tests_json,
+        lambda_source=lambda_source,
+    )
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    content = _call_openai_chat(messages)
+    parsed = _safe_extract_first_json_object(content)
+    tests = parsed.get("tests", [])
+    if not isinstance(tests, list):
+        raise ValueError("LLM output missing tests array")
+
+    out: List[Dict[str, Any]] = []
+    for t in tests:
+        if len(out) >= max_new_tests:
+            break
+        if not isinstance(t, dict):
+            continue
+        if "name" not in t or "event" not in t or "context" not in t:
+            continue
+        out.append(t)
+    return out
+
