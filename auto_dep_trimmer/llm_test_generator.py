@@ -1,10 +1,19 @@
 import ast
 import hashlib
 import json
+import logging
 import os
 import re
+import ssl
+import time
+import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
+
+_LLM_LOG = logging.getLogger("AutoTrimmer")
+
+# HTTP status codes worth retrying (transient server / rate limit).
+_RETRIABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
 
 DEFAULT_MODEL = os.environ.get("AUTO_TRIMMER_LLM_MODEL", "gpt-4o-mini")
@@ -66,11 +75,23 @@ def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     raise ValueError("No JSON object found in model output")
 
 
+def _llm_http_max_attempts() -> int:
+    raw = (os.environ.get("AUTO_TRIMMER_LLM_HTTP_RETRIES") or "3").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 3
+    return max(1, min(n, 10))
+
+
 def _call_openai_chat(messages: List[Dict[str, str]]) -> str:
     """
     Call OpenAI-compatible chat completion API via HTTP.
     Expects an OpenAI-compatible response with:
       choices[0].message.content
+
+    Retries on transient network/TLS and retryable HTTP errors (default 3 attempts).
+    Configure via AUTO_TRIMMER_LLM_HTTP_RETRIES (1–10, default 3).
     """
     api_key = DEFAULT_API_KEY
     if not api_key:
@@ -96,10 +117,56 @@ def _call_openai_chat(messages: List[Dict[str, str]]) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-    parsed = json.loads(raw)
-    return parsed["choices"][0]["message"]["content"]
+
+    timeout_s = float((os.environ.get("AUTO_TRIMMER_LLM_HTTP_TIMEOUT") or "120").strip() or "120")
+    max_attempts = _llm_http_max_attempts()
+    last_exc: Optional[BaseException] = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw)
+            return parsed["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as e:
+            last_exc = e
+            # Auth / client errors: do not retry
+            if e.code in (401, 403, 404, 400):
+                try:
+                    body = (e.read() or b"").decode("utf-8", errors="replace")[:400]
+                except Exception:
+                    body = ""
+                raise RuntimeError(
+                    f"LLM API HTTP {e.code} (no retry). Body snippet: {body}"
+                ) from e
+            if e.code not in _RETRIABLE_HTTP_STATUS or attempt >= max_attempts:
+                raise
+            try:
+                e.read()
+            except Exception:
+                pass
+            _LLM_LOG.warning(
+                "[LLM] HTTP %s on attempt %d/%d; retrying after backoff…",
+                e.code,
+                attempt,
+                max_attempts,
+            )
+            time.sleep(1.0 * attempt)
+        except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError) as e:
+            last_exc = e
+            if attempt >= max_attempts:
+                break
+            _LLM_LOG.warning(
+                "[LLM] Network/TLS error on attempt %d/%d: %s; retrying after backoff…",
+                attempt,
+                max_attempts,
+                e,
+            )
+            time.sleep(1.5 * attempt)
+
+    raise RuntimeError(
+        f"LLM API failed after {max_attempts} attempt(s). Last error: {last_exc!r}"
+    ) from last_exc
 
 
 # Prompt templates (you can edit these to change generation behavior)

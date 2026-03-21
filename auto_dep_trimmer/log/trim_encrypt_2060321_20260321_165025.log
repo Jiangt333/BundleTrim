@@ -1,0 +1,13 @@
+2026-03-21 16:50:25,979 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-21 16:50:25,979 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_encrypt_2060321_20260321_165025.log
+2026-03-21 16:50:25,979 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/auto_trimmer_steps.log
+2026-03-21 16:50:25,979 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/lambda_autotrim_entry.py
+2026-03-21 16:50:25,979 - AutoTrimmer - INFO - Requirements already present in target dir; skipping pip install.
+2026-03-21 16:50:25,981 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 3 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/cffi', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/cryptography', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/pycparser']
+2026-03-21 16:50:25,981 - AutoTrimmer - INFO - Detected 3 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/cffi', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/cryptography', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt_2060321/pycparser']
+2026-03-21 16:50:26,001 - AutoTrimmer - INFO - 
+2026-03-21 16:50:26,002 - AutoTrimmer - INFO - ************************************************************************
+2026-03-21 16:50:26,002 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-03-21 16:50:26,002 - AutoTrimmer - INFO - ************************************************************************
+2026-03-21 16:50:26,002 - AutoTrimmer - INFO - [LLM] Generating initial tests from scratch...
+2026-03-21 16:50:26,917 - AutoTrimmer - INFO - ==== 总执行时间: 0.94 秒 (0.02 分钟) ====
