@@ -83,6 +83,36 @@ def _fingerprint_event(t: Dict[str, Any]) -> str:
         return "unknown"
 
 
+def _log_round_separator(logger: logging.Logger, round_idx: int, subtitle: str) -> None:
+    """Visual delimiter between outer LLM rounds for log readability."""
+    bar = "=" * 72
+    label = f"第 {round_idx} 轮"
+    mid = f"{label} · {subtitle}"
+    pad = max(0, (72 - len(mid)) // 2)
+    logger.info("")
+    logger.info(bar)
+    logger.info("%s%s", " " * pad, mid)
+    logger.info(bar)
+
+
+def _load_tests_summary(data_path: str) -> Tuple[int, List[str]]:
+    try:
+        with open(data_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError:
+        return 0, []
+    tests = data.get("tests", [])
+    if not isinstance(tests, list):
+        return 0, []
+    names = []
+    for t in tests:
+        if isinstance(t, dict):
+            names.append(str(t.get("name", "<?>")))
+        else:
+            names.append("<?>")
+    return len(tests), names
+
+
 def run_llm_trim_loop(
     target_dir: str,
     lambda_script: str,
@@ -119,6 +149,10 @@ def run_llm_trim_loop(
         os.remove(data_path)
         logger.info("[LLM] Removed existing data.json (LLM starts from 0).")
 
+    logger.info("")
+    logger.info("*" * 72)
+    logger.info("%s", "初始化 · LLM 从零生成首轮 data.json".center(72))
+    logger.info("*" * 72)
     logger.info("[LLM] Generating initial tests from scratch...")
     initial_tests = generate_initial_tests(lambda_script, requirements_path, max_tests=max_new_tests)
     data_obj = {"tests": initial_tests}
@@ -139,9 +173,13 @@ def run_llm_trim_loop(
 
     excl = {os.path.basename(entry_script), "lambda.py", "lambda_autotrim_entry.py"}
     bytes_before = total_py_bytes(target_dir, exclude_names=excl)
+    initial_py_bytes = bytes_before  # 累计瘦身率分母（全程不变）
     no_improve = 0
     best_bytes = bytes_before
     best_coverage_total_lines = 0
+    prev_cov_lines: Optional[int] = None
+    prev_cov_nz: Optional[int] = None
+    last_llm_accepted: List[Dict[str, Any]] = []  # 上一轮采纳的 LLM 新用例（供本轮 log 说明）
 
     logger.info(
         "[LLM] Loop config: no_improve_rounds=%d improve_eps=%g max_new_tests=%d max_trim_passes=%d max_rounds_fuse=%d",
@@ -151,10 +189,25 @@ def run_llm_trim_loop(
         max_trim_passes,
         max_rounds_fuse,
     )
-    logger.info("[LLM] baseline total_py_bytes=%d", bytes_before)
+    logger.info("[LLM] baseline total_py_bytes=%d (累计瘦身率将相对此值)", initial_py_bytes)
 
     for round_idx in range(1, max_rounds_fuse + 1):
-        logger.info("\n[LLM] ===== Round %d (fuse max %d) =====", round_idx, max_rounds_fuse)
+        n_tests, test_names = _load_tests_summary(data_path)
+        _log_round_separator(logger, round_idx, "开始")
+        logger.info(
+            "[LLM] 第 %d 轮 | 当前 data.json 用例数=%d | 用例名: %s",
+            round_idx,
+            n_tests,
+            ", ".join(test_names[:20]) + (" ..." if len(test_names) > 20 else ""),
+        )
+        if last_llm_accepted:
+            acc_names = [str(t.get("name", "<?>")) for t in last_llm_accepted]
+            logger.info(
+                "[LLM] 第 %d 轮 | 其中上一轮 LLM 新增并已采纳 %d 条: %s",
+                round_idx,
+                len(last_llm_accepted),
+                ", ".join(acc_names[:15]) + (" ..." if len(acc_names) > 15 else ""),
+            )
 
         success, artifacts = run_trim_passes(
             lambda_script=lambda_script,
@@ -169,11 +222,52 @@ def run_llm_trim_loop(
 
         bytes_after = total_py_bytes(target_dir, exclude_names=excl)
         round_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
+        cumulative_ratio = (initial_py_bytes - bytes_after) / initial_py_bytes if initial_py_bytes else 0.0
+
+        coverage_hint = artifacts.get("coverage_hint") or {}
+        prev_total_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
+        cov_nz = int(coverage_hint.get("num_nonzero_files") or 0)
+        cov_lib_files = int(coverage_hint.get("num_files_in_lib") or 0)
+
+        _log_round_separator(logger, round_idx, "Tracer 后 · 覆盖率与瘦身率")
         logger.info(
-            "[LLM] bytes_before=%d bytes_after=%d round_shrink_ratio=%.6f best_bytes=%d",
+            "[LLM] 第 %d 轮 | 瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d bytes)",
+            round_idx,
+            round_ratio * 100.0,
             bytes_before,
             bytes_after,
-            round_ratio,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 瘦身率(相对 baseline 累计): %.4f%%  (baseline=%d -> now=%d bytes, 已减 %d bytes)",
+            round_idx,
+            cumulative_ratio * 100.0,
+            initial_py_bytes,
+            bytes_after,
+            max(0, initial_py_bytes - bytes_after),
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 覆盖率(Tracer, 当前 data.json 全量用例): "
+            "覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
+            round_idx,
+            prev_total_lines,
+            cov_nz,
+            cov_lib_files,
+        )
+        if prev_cov_lines is not None:
+            d_lines = prev_total_lines - prev_cov_lines
+            d_nz = cov_nz - (prev_cov_nz or 0)
+            logger.info(
+                "[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: Δ覆盖行实例=%+d | Δ非零覆盖文件=%+d",
+                round_idx,
+                d_lines,
+                d_nz,
+            )
+        else:
+            logger.info("[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: (第一轮，无上一轮可比)", round_idx)
+
+        logger.info(
+            "[LLM] 第 %d 轮 | 历史最佳 total_py_bytes=%d | 本 no_improve 计数将在本段后更新",
+            round_idx,
             best_bytes,
         )
 
@@ -183,35 +277,42 @@ def run_llm_trim_loop(
         if new_best and meaningful:
             best_bytes = bytes_after
             no_improve = 0
-            logger.info("[LLM] New best total_py_bytes=%d (round_shrink_ratio=%.6f). Reset no_improve=0", best_bytes, round_ratio)
+            logger.info(
+                "[LLM] 第 %d 轮 | 达成新的最小字节: best=%d, 本轮瘦身率=%.4f%%, no_improve 归零",
+                round_idx,
+                best_bytes,
+                round_ratio * 100.0,
+            )
         else:
             no_improve += 1
             if not new_best:
-                logger.info("[LLM] No new best (best_bytes=%d). no_improve=%d/%d", best_bytes, no_improve, no_improve_rounds)
+                logger.info(
+                    "[LLM] 第 %d 轮 | 未刷新最小字节 best=%d, no_improve=%d/%d",
+                    round_idx,
+                    best_bytes,
+                    no_improve,
+                    no_improve_rounds,
+                )
             else:
                 logger.info(
-                    "[LLM] Below best but round_shrink_ratio=%.6f < improve_eps=%g; no_improve=%d/%d",
-                    round_ratio,
-                    improve_eps,
+                    "[LLM] 第 %d 轮 | 字节低于本轮起点但未达 improve_eps, no_improve=%d/%d",
+                    round_idx,
                     no_improve,
                     no_improve_rounds,
                 )
 
+        prev_cov_lines = prev_total_lines
+        prev_cov_nz = cov_nz
         bytes_before = bytes_after
 
+        _log_round_separator(logger, round_idx, "本段结束")
+
         if no_improve >= no_improve_rounds:
-            logger.info("[LLM] Stop: no effective shrink vs best for %d consecutive rounds.", no_improve_rounds)
+            logger.info(
+                "[LLM] 停止: 连续 %d 轮未形成有效瘦身改进 (相对历史最佳).",
+                no_improve_rounds,
+            )
             break
-
-        coverage_hint = artifacts.get("coverage_hint") or {}
-        logger.info(
-            "[LLM] coverage_hint: nonzero_files=%s total_lines_hint_files=%s",
-            coverage_hint.get("num_nonzero_files"),
-            coverage_hint.get("num_files_in_lib"),
-        )
-
-        prev_total_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
-        logger.info("[LLM] tracer covered line-instances sum (all files)=%d", prev_total_lines)
 
         with open(data_path, "r", encoding="utf-8") as f:
             current_data = json.load(f)
@@ -221,7 +322,14 @@ def run_llm_trim_loop(
 
         best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
 
-        logger.info("[LLM] Generating additional tests...")
+        _log_round_separator(logger, round_idx, "LLM 生成下一轮用例")
+        logger.info(
+            "[LLM] 第 %d 轮 | 调用 LLM 前的覆盖基线: total_lines=%d nonzero_files=%d (将写入 prompt)",
+            round_idx,
+            prev_total_lines,
+            cov_nz,
+        )
+        logger.info("[LLM] 第 %d 轮 | Generating additional tests...", round_idx)
         new_tests = generate_additional_tests(
             lambda_path=lambda_script,
             existing_tests=existing_tests,
@@ -233,10 +341,11 @@ def run_llm_trim_loop(
             max_new_tests=max_new_tests,
         )
         if not new_tests:
-            logger.info("[LLM] LLM produced no valid new tests this round.")
+            logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；下一轮仍使用当前套件。", round_idx)
+            last_llm_accepted = []
             continue
 
-        logger.info("[LLM] Candidate additional tests: %d", len(new_tests))
+        logger.info("[LLM] 第 %d 轮 | LLM 候选新用例: %d 条", round_idx, len(new_tests))
         for t in new_tests:
             name = t.get("name", "<?>")
             keys = _event_keys_from_test(t)
@@ -245,16 +354,30 @@ def run_llm_trim_loop(
 
         ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests)
         if not ok:
-            logger.warning("[LLM] Candidate validation failed: %s — skipping these tests.", msg)
+            logger.warning(
+                "[LLM] 第 %d 轮 | 候选用例预校验失败: %s — 本批不写入 data.json。",
+                round_idx,
+                msg,
+            )
+            last_llm_accepted = []
             continue
 
         current_data["tests"] = existing_tests + new_tests
         with open(data_path, "w", encoding="utf-8") as f:
             json.dump(current_data, f, ensure_ascii=False, indent=2)
+        last_llm_accepted = list(new_tests)
         logger.info(
-            "[LLM] Accepted new tests=%d total_tests=%d",
+            "[LLM] 第 %d 轮 | 已采纳 LLM 新用例=%d 条，累计用例=%d",
+            round_idx,
             len(new_tests),
             len(current_data["tests"]),
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 覆盖率说明: 每条新用例不单独跑 Tracer；"
+            "下一轮「第 %d 轮 · Tracer 后」将输出**全量套件**覆盖，"
+            "「相对上一轮 Δ」可反映加入本批 LLM 用例后的整体覆盖变化。",
+            round_idx,
+            round_idx + 1,
         )
 
     logger.info("[LLM] Outer loop finished. Final best total_py_bytes=%d", best_bytes)
