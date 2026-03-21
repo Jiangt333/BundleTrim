@@ -3,6 +3,7 @@ import sys
 import os
 import subprocess
 import logging
+import time
 from datetime import datetime
 from utils.logger import setup_logger
 from utils.lambda_main import prepare_entry_script
@@ -15,6 +16,42 @@ from library_backup import (
 )
 
 logger = setup_logger()
+
+
+def _load_optional_env_files() -> None:
+    """
+    Load KEY=VALUE from optional local files (only fills keys not already in os.environ).
+    Put secrets in auto_dep_trimmer/.env once — no need to export every shell session.
+    Searched paths (first hit wins): <this_dir>/.env, <this_dir>/auto_trimmer.env
+    """
+    base = os.path.dirname(os.path.abspath(__file__))
+    for name in (".env", "auto_trimmer.env"):
+        path = os.path.join(base, name)
+        if not os.path.isfile(path):
+            continue
+        loaded = 0
+        try:
+            with open(path, "r", encoding="utf-8") as ef:
+                for raw in ef:
+                    line = raw.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("export "):
+                        line = line[7:].strip()
+                    if "=" not in line:
+                        continue
+                    key, _, val = line.partition("=")
+                    key, val = key.strip(), val.strip().strip('"').strip("'")
+                    if not key:
+                        continue
+                    if key not in os.environ:
+                        os.environ[key] = val
+                        loaded += 1
+        except OSError as e:
+            logger.warning("Could not read env file %s: %s", path, e)
+            continue
+        logger.info("已加载本地环境文件 %s（仅写入当前 shell 未设置的键，共 %d 项）", path, loaded)
+        return
 
 
 def _env_int(name: str, default: int) -> int:
@@ -267,6 +304,8 @@ def _collect_library_paths(target_dir):
 
 
 def main():
+    _load_optional_env_files()
+
     parser = argparse.ArgumentParser(description="Hybrid HDD Auto-Trimmer")
     parser.add_argument("--target-dir", required=True, help="Directory containing lambda.py and installed dependencies")
     parser.add_argument(
@@ -279,9 +318,19 @@ def main():
     target_dir = os.path.abspath(args.target_dir)
     lambda_script = os.path.join(target_dir, "lambda.py")
 
-    if not os.path.exists(lambda_script):
-        logger.error(f"Target script not found: {lambda_script}")
-        return
+    t0 = time.perf_counter()
+    try:
+        if not os.path.exists(lambda_script):
+            logger.error(f"Target script not found: {lambda_script}")
+            return
+        _main_run(args, target_dir, lambda_script)
+    finally:
+        elapsed = time.perf_counter() - t0
+        logger.info("==== 总执行时间: %.2f 秒 (%.2f 分钟) ====", elapsed, elapsed / 60.0)
+
+
+def _main_run(args, target_dir, lambda_script):
+    logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
     # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
     os.makedirs(LOG_DIR, exist_ok=True)

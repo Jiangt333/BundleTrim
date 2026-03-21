@@ -15,13 +15,27 @@ Target directory must contain `lambda.py` and (usually) `requirements.txt` with 
 
 Uses an OpenAI-compatible HTTP API to create `data.json` from scratch and expand it each round. Tracer and HDD oracle run through `lambda_autotrim_entry.py` (generated next to `lambda.py`).
 
+### One-time configuration (pick one)
+
+**A. Local `.env` file (recommended)** — create `auto_dep_trimmer/.env` next to `main.py` (see `.env.example`). Keys are applied only if not already set in your shell. No need to `export` every new terminal.
+
+**B. Shell profile** — add to `~/.bashrc` or `~/.profile`:
+
 ```bash
 export AUTO_TRIMMER_LLM_API_KEY="your-key"
-export AUTO_TRIMMER_LLM_BASE_URL="https://api.example.com/v1"   # optional; default OpenAI
-export AUTO_TRIMMER_LLM_MODEL="gpt-4o-mini"                      # optional
+export AUTO_TRIMMER_LLM_BASE_URL="https://api.example.com/v1"
+export AUTO_TRIMMER_LLM_MODEL="gpt-4o-mini"
+```
 
+Then `source ~/.bashrc` once per machine.
+
+**C. Ad-hoc** — export in the terminal before running.
+
+```bash
 python main.py --target-dir /path/to/lambda_project --with-llm
 ```
+
+Each run logs **`==== 总执行时间: … ====`** at the end (wall clock).
 
 Logs (including LLM rounds) go to:
 
