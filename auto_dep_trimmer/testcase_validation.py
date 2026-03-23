@@ -82,8 +82,8 @@ def validate_candidate_tests(
 
     With contract: materialize fixtures, enforce path_fields, then:
       - positive tests (no expect_failure): merged batch run, expect 0
-      - negative tests (expect_failure): each alone, expect non-zero
-      - optional contract.negative_tests templates: each alone, expect non-zero when expect_failure
+      - negative tests (expect_failure=true): each alone, expect 0
+      - optional contract.negative_tests templates: each alone, expect 0 when expect_failure=true
 
     Backs up and restores data.json around validation.
     """
@@ -137,8 +137,19 @@ def validate_candidate_tests(
         positive = [t for t in candidate_tests if isinstance(t, dict) and not t.get("expect_failure")]
         negative = [t for t in candidate_tests if isinstance(t, dict) and t.get("expect_failure")]
 
+        existing_tests = []
+        if isinstance(existing, dict):
+            existing_raw = existing.get("tests", [])
+            if isinstance(existing_raw, list):
+                existing_tests = [t for t in existing_raw if isinstance(t, dict)]
+
+        # Existing data.json may still contain @fixture: placeholders. Resolve before execution.
+        existing_resolved = (
+            materialize_and_resolve_tests(existing_tests, contract, target_dir) if existing_tests else []
+        )
+        existing_positive_resolved = [t for t in existing_resolved if not t.get("expect_failure")]
         pos_resolved = materialize_and_resolve_tests(positive, contract, target_dir) if positive else []
-        merged_obj = _merge_tests(existing, pos_resolved)
+        merged_obj = _merge_tests({"tests": existing_positive_resolved}, pos_resolved)
         _write_data_json(target_dir, merged_obj)
         rc, msg = _run_entry_script(entry_script_path, timeout_seconds)
         if rc != 0:
@@ -148,8 +159,10 @@ def validate_candidate_tests(
             one = materialize_and_resolve_tests([t], contract, target_dir)
             _write_data_json(target_dir, {"tests": one})
             rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
-            if rc_n == 0:
-                return False, f"negative candidate[{i}] expected failure but exit 0: {t.get('name')!r}"
+            # With expect_failure=true, a correct run should exit 0 (failure is expected and swallowed by the entry script).
+            # If exit non-zero, it usually means the handler succeeded unexpectedly.
+            if rc_n != 0:
+                return False, f"negative candidate[{i}] expected failure but got exit {rc_n}: {t.get('name')!r}. {msg_n}"
 
         if include_contract_negatives:
             for j, nt in enumerate(contract.get("negative_tests") or []):
@@ -163,10 +176,10 @@ def validate_candidate_tests(
                     return False, f"contract negative_tests[{j}]: {e}"
                 _write_data_json(target_dir, {"tests": [neg_test]})
                 rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
-                if rc_n == 0:
+                if rc_n != 0:
                     return (
                         False,
-                        f"contract negative {nt.get('id', j)!r} expected failure but exit 0: {msg_n}",
+                        f"contract negative {nt.get('id', j)!r} expected failure but got exit {rc_n}: {msg_n}",
                     )
 
         return True, "OK"

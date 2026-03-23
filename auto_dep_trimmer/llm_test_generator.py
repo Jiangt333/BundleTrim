@@ -82,6 +82,41 @@ def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     raise ValueError("No JSON object found in model output")
 
 
+def _normalize_expect_failure_flags(
+    tests: List[Dict[str, Any]],
+    approved_contract: Dict[str, Any],
+) -> None:
+    """
+    Best-effort guardrail for LLM output:
+    - If a test omits required event keys, mark it as expect_failure.
+    - If test name contains 'negative', mark it as expect_failure.
+    This keeps malformed/missing-key negatives out of the positive batch validator.
+    """
+    required_keys = set()
+    event_rules = approved_contract.get("event_rules") if isinstance(approved_contract, dict) else None
+    if isinstance(event_rules, dict):
+        req = event_rules.get("required_keys")
+        if isinstance(req, list):
+            for k in req:
+                if isinstance(k, str) and k.strip():
+                    required_keys.add(k)
+    for t in tests:
+        if not isinstance(t, dict):
+            continue
+        if t.get("expect_failure"):
+            continue
+        name = str(t.get("name", "")).lower()
+        event = t.get("event", {})
+        if not isinstance(event, dict):
+            t["expect_failure"] = True
+            continue
+        if "negative" in name:
+            t["expect_failure"] = True
+            continue
+        if required_keys and any(k not in event for k in required_keys):
+            t["expect_failure"] = True
+
+
 def _llm_http_max_attempts() -> int:
     raw = (os.environ.get("AUTO_TRIMMER_LLM_HTTP_RETRIES") or "3").strip()
     try:
@@ -367,6 +402,7 @@ def generate_tests_from_contract(
         if "name" not in t or "event" not in t or "context" not in t:
             continue
         out.append(t)
+    _normalize_expect_failure_flags(out, approved_contract)
     for line in repair_tests_path_field_values(out, approved_contract):
         _LLM_LOG.info("[LLM tests] Test path repair: %s", line)
     return out
@@ -428,6 +464,7 @@ def generate_additional_tests(
             continue
         out.append(t)
     if approved_contract is not None:
+        _normalize_expect_failure_flags(out, approved_contract)
         for line in repair_tests_path_field_values(out, approved_contract):
             _LLM_LOG.info("[LLM tests] Additional test path repair: %s", line)
     return out

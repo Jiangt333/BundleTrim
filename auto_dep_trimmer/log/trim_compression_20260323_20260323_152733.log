@@ -1,0 +1,89 @@
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260323_20260323_152733.log
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/auto_trimmer_steps.log
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda_autotrim_entry.py
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - Requirements already present in target dir; skipping pip install.
+2026-03-23 15:27:33,452 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
+2026-03-23 15:27:33,453 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
+2026-03-23 15:27:33,473 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-03-23 15:28:16,923 - AutoTrimmer - INFO - 契约草案路径: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/autotrim_test_contract.json
+2026-03-23 15:30:41,807 - AutoTrimmer - INFO - 已定稿并写入: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/autotrim_test_contract.approved.json
+2026-03-23 15:30:41,808 - AutoTrimmer - INFO - === 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===
+2026-03-23 15:30:41,808 - AutoTrimmer - INFO - [LLM] Loaded approved test contract; AST alignment OK.
+2026-03-23 15:30:41,808 - AutoTrimmer - INFO - [LLM] Removed existing data.json (LLM starts from 0).
+2026-03-23 15:30:41,809 - AutoTrimmer - INFO - 
+2026-03-23 15:30:41,809 - AutoTrimmer - INFO - ************************************************************************
+2026-03-23 15:30:41,809 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-03-23 15:30:41,809 - AutoTrimmer - INFO - ************************************************************************
+2026-03-23 15:30:41,809 - AutoTrimmer - INFO - [LLM] Generating initial tests from approved contract...
+2026-03-23 15:31:06,715 - AutoTrimmer - INFO - [LLM] Wrote initial data.json tests=3
+2026-03-23 15:31:06,716 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_compress_dir_with_files event_keys=['folder_name', 'local_path'] fp=c84e3cc694
+2026-03-23 15:31:06,716 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_compress_empty_dir event_keys=['folder_name', 'local_path'] fp=24798c56b1
+2026-03-23 15:31:06,716 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_nonexistent_path_failure event_keys=['folder_name', 'local_path'] fp=4d9f290d24
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - [LLM] Loop config: no_improve_rounds=5 improve_eps=0.001 max_new_tests=5 max_trim_passes=3 max_rounds_fuse=50
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - [LLM] baseline total_py_bytes=17761 (累计瘦身率将相对此值)
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - 
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - ========================================================================
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO -                                第 1 轮 · 开始
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - ========================================================================
+2026-03-23 15:31:06,798 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 当前 data.json 用例数=3 | 用例名: test_compress_dir_with_files, test_compress_empty_dir, test_nonexistent_path_failure
+2026-03-23 15:31:06,829 - AutoTrimmer - INFO - === Trim pass 1/3 ===
+2026-03-23 15:31:06,829 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-23 15:31:06,829 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-23 15:31:06,944 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-23 15:31:06,944 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam/__init__.py  覆盖行数=4
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]     行号: [1, 3, 4, 5]
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/__init__.py  覆盖行数=3
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]     行号: [1, 3, 17]
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/__main__.py  覆盖行数=0
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/snappy.py  覆盖行数=59
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]     行号(前20): [31, 42, 44, 46, 48, 49, 50, 51, 52, 54, 55, 58, 59, 62, 74, 75, 78, 80, 92, 94] ... (共 59 行)
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/snappy_formats.py  覆盖行数=0
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-23 15:31:06,945 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-23 15:31:06,946 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-23 15:31:06,946 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-23 15:31:06,947 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-23 15:31:06,947 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-23 15:31:06,947 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-23 15:31:06,947 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-23 15:31:06,954 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-23 15:31:06,960 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-23 15:31:06,960 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-23 15:31:06,960 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-23 15:31:06,961 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam/__init__.py
+2026-03-23 15:31:06,962 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/__main__.py
+2026-03-23 15:31:06,966 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/snappy.py
+2026-03-23 15:31:06,967 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy/snappy_formats.py
+2026-03-23 15:31:06,967 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-23 15:31:06,967 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-23 15:31:06,967 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-23 15:31:06,967 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-23 15:31:06,968 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-23 15:31:06,997 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Execution Type: Cold Start
+Execution Type: Warm Start
+Execution Type: Warm Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda_autotrim_entry.py", line 44, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda_autotrim_entry.py", line 38, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda
+2026-03-23 15:31:06,997 - AutoTrimmer - ERROR - Baseline test failed BEFORE HDD started! Restoring and aborting.
+2026-03-23 15:31:06,998 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-23 15:31:07,002 - AutoTrimmer - ERROR - Trimming failed or broke the script. Check logs.
+2026-03-23 15:31:07,002 - AutoTrimmer - ERROR - [LLM] Trim round failed; stop.
+2026-03-23 15:31:07,002 - AutoTrimmer - INFO - [LLM] Outer loop finished. Final best total_py_bytes=17761
+2026-03-23 15:31:07,002 - AutoTrimmer - INFO - Auto-Trimmer (--with-llm-contract) completed successfully.
+2026-03-23 15:31:07,003 - AutoTrimmer - INFO - ==== 总执行时间: 213.55 秒 (3.56 分钟) ====

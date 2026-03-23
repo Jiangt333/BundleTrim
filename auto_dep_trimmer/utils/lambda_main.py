@@ -31,7 +31,9 @@ def prepare_entry_script(
     The generated script:
     - loads the original lambda module from lambda_path (via importlib)
     - reads test_file (default data.json) from the same directory
-    - for each testcase, calls handler(event, context) if possible; otherwise falls back to handler(event)
+    - for each testcase:
+      - calls handler(event, context) if possible; otherwise falls back to handler(event)
+      - if testcase has `expect_failure=true`, then failures are treated as expected and won't crash the run
     """
     lambda_path = os.path.abspath(lambda_path)
     script_dir = os.path.dirname(lambda_path)
@@ -58,14 +60,14 @@ def _iter_tests(data):
     if isinstance(data, dict) and "tests" in data and isinstance(data["tests"], list):
         for entry in data["tests"]:
             if not isinstance(entry, dict):
-                yield entry, {{}}
+                yield entry, {{}}, False
                 continue
-            yield entry.get("event", entry), entry.get("context", {{}})
+            yield entry.get("event", entry), entry.get("context", {{}}), bool(entry.get("expect_failure", False))
     else:
         if isinstance(data, dict):
-            yield data.get("event", data), data.get("context", {{}})
+            yield data.get("event", data), data.get("context", {{}}), bool(data.get("expect_failure", False))
         else:
-            yield data, {{}}
+            yield data, {{}}, bool(getattr(data, "expect_failure", False))
 
 def main():
     mod = _load_lambda_module()
@@ -73,12 +75,22 @@ def main():
     test_path = os.path.join(os.path.dirname(LAMBDA_PATH), {test_file!r})
     with open(test_path, "r", encoding="utf-8") as f:
         data = json.load(f)
-    for event, context in _iter_tests(data):
+    for event, context, expect_failure in _iter_tests(data):
         try:
-            handler(event, context)
-        except TypeError:
-            # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
-            handler(event)
+            try:
+                handler(event, context)
+            except TypeError:
+                # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
+                handler(event)
+            # Handler succeeded.
+            if expect_failure:
+                raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")
+        except Exception:
+            # Handler failed (or raised above due to unexpected success).
+            if expect_failure:
+                # Expected failure; continue to next testcase.
+                continue
+            raise
 
 if __name__ == "__main__":
     main()

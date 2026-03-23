@@ -293,11 +293,20 @@ def run_llm_trim_loop(
         for line in repair_contract_path_semantics(contract_dict):
             logger.info("[LLM] Contract path repair: %s", line)
         ast_s = build_summary(lambda_script)
+        # Keep negative/expect_failure tests only when the handler has exception-catching branches.
+        has_except_handlers = any(
+            isinstance(bh, dict) and bh.get("kind") == "except"
+            for bh in (ast_s.get("branch_hints") or [])
+        )
         ok_c, err_c = validate_contract(contract_dict, ast_s)
         if not ok_c:
             logger.error("[LLM] Approved contract failed validation vs AST: %s", err_c)
             raise SystemExit(1)
         logger.info("[LLM] Loaded approved test contract; AST alignment OK.")
+
+        if not has_except_handlers:
+            # User intent: only generate/keep negative tests when we actually have exception-catching branches.
+            contract_dict["negative_tests"] = []
 
     data_path = os.path.join(target_dir, "data.json")
     if os.path.isfile(data_path):
@@ -319,7 +328,17 @@ def run_llm_trim_loop(
     else:
         logger.info("[LLM] Generating initial tests from scratch...")
         initial_tests = generate_initial_tests(lambda_script, requirements_path, max_tests=max_new_tests)
-    data_obj = {"tests": initial_tests}
+
+    if use_test_contract and contract_dict is not None and not has_except_handlers:
+        initial_tests = [t for t in initial_tests if not t.get("expect_failure")]
+    tests_for_data = initial_tests
+    if contract_dict is not None:
+        from fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
+
+        materialize_fixtures(contract_dict, target_dir)
+        tests_for_data = materialize_and_resolve_tests(initial_tests, contract_dict, target_dir)
+
+    data_obj = {"tests": tests_for_data}
     with open(data_path, "w", encoding="utf-8") as f:
         json.dump(data_obj, f, ensure_ascii=False, indent=2)
     logger.info(f"[LLM] Wrote initial data.json tests={len(initial_tests)}")
@@ -527,7 +546,18 @@ def run_llm_trim_loop(
             last_llm_accepted = []
             continue
 
-        current_data["tests"] = existing_tests + new_tests
+        next_tests = existing_tests + new_tests
+        if contract_dict is not None:
+            from fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
+
+            materialize_fixtures(contract_dict, target_dir)
+            next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
+
+        if use_test_contract and contract_dict is not None and not has_except_handlers:
+            # Drop any negative/expect_failure tests from the LLM output.
+            next_tests = [t for t in next_tests if not t.get("expect_failure")]
+
+        current_data["tests"] = next_tests
         with open(data_path, "w", encoding="utf-8") as f:
             json.dump(current_data, f, ensure_ascii=False, indent=2)
         last_llm_accepted = list(new_tests)
