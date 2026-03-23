@@ -10,6 +10,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+from contract_schema import repair_contract_path_semantics, repair_tests_path_field_values
+
 _LLM_LOG = logging.getLogger("AutoTrimmer")
 
 # HTTP status codes worth retrying (transient server / rate limit).
@@ -243,8 +245,10 @@ CONTRACT_TESTS_SYSTEM_PROMPT = (
     "You must only output valid JSON with key \"tests\" (array). "
     "Each test has name, event, context. For any path-like event field listed in path_fields of the "
     "approved contract, values MUST be exactly one of the allowed strings (usually @fixture:id). "
+    "Never use bare paths like /nonexistent/..., /tmp/..., or Windows paths — only @fixture:... from allowed. "
+    "For negative tests set expect_failure true and use the nonexistent-path @fixture id from allowed if present. "
     "Cover branch ids from the contract when possible (you may set context._autotrim_branch_ids). "
-    "Do not use bare absolute paths like /tmp/.... Do not include explanations."
+    "Do not include explanations."
 )
 
 CONTRACT_TESTS_PROMPT_TEMPLATE = """
@@ -256,9 +260,10 @@ Generate initial test cases strictly according to this APPROVED test contract (J
 
 Constraints:
 - Output JSON with key "tests": array of test objects with "name", "event", "context".
-- Obey path_fields: each listed event_key must use only values from "allowed" (typically @fixture:...).
+- Obey path_fields: each listed event_key must use ONLY strings from "allowed" (must be @fixture:... if listed that way).
+- Never invent filesystem path strings; if you need a missing directory use @fixture:<nonexistent_id> from allowed.
 - Prefer covering branches[].id / descriptions from the contract.
-- Negative / expect_failure cases: only if the contract explicitly describes them for LLM output; otherwise omit.
+- Negative tests: set "expect_failure": true and still use only allowed @fixture values for path fields; omit a key only when testing missing-key (no literal paths).
 
 Lambda source:
 ```python
@@ -328,6 +333,9 @@ def generate_tests_from_contract(
     requirements_path: Optional[str],
     max_tests: int,
 ) -> List[Dict[str, Any]]:
+    for line in repair_contract_path_semantics(approved_contract):
+        _LLM_LOG.info("[LLM tests] Contract path repair: %s", line)
+
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
 
@@ -359,6 +367,8 @@ def generate_tests_from_contract(
         if "name" not in t or "event" not in t or "context" not in t:
             continue
         out.append(t)
+    for line in repair_tests_path_field_values(out, approved_contract):
+        _LLM_LOG.info("[LLM tests] Test path repair: %s", line)
     return out
 
 
@@ -417,5 +427,8 @@ def generate_additional_tests(
         if "name" not in t or "event" not in t or "context" not in t:
             continue
         out.append(t)
+    if approved_contract is not None:
+        for line in repair_tests_path_field_values(out, approved_contract):
+            _LLM_LOG.info("[LLM tests] Additional test path repair: %s", line)
     return out
 

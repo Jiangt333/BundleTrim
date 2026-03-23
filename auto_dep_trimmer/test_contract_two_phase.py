@@ -8,7 +8,14 @@ import tempfile
 import unittest
 
 from ast_event_summary import build_summary
-from contract_schema import inject_static_grounding, validate_contract, validate_tests_path_fields
+from contract_schema import (
+    inject_static_grounding,
+    repair_contract_path_semantics,
+    repair_path_literal_specs_in_contract,
+    repair_tests_path_field_values,
+    validate_contract,
+    validate_tests_path_fields,
+)
 from fixture_materializer import (
     FIXTURE_REF_RE,
     deep_resolve_placeholders,
@@ -163,6 +170,80 @@ def handler(event, context):
     def test_fixture_ref_regex(self):
         self.assertTrue(FIXTURE_REF_RE.match("@fixture:abc_1"))
         self.assertIsNone(FIXTURE_REF_RE.match("@fixture:bad-hyphen"))
+
+    def test_repair_path_literal_wrong_relative_root(self):
+        contract = {
+            "schema_version": 1,
+            "fixtures": {
+                "bad_lit": {"kind": "path_literal", "relative_root": ".autotrim_fixtures/x"},
+            },
+            "event_rules": {"required_keys": ["local_path"], "types": {}},
+            "path_fields": [{"event_key": "local_path", "allowed": ["@fixture:bad_lit"]}],
+        }
+        ast_summary = {"event_keys": ["local_path"], "branch_hints": []}
+        lines = repair_path_literal_specs_in_contract(contract)
+        self.assertTrue(lines)
+        self.assertEqual(contract["fixtures"]["bad_lit"]["path"], "__NONEXISTENT__")
+        self.assertNotIn("relative_root", contract["fixtures"]["bad_lit"])
+        inject_static_grounding(contract, ast_summary)
+        ok, err = validate_contract(contract, ast_summary)
+        self.assertTrue(ok, err)
+
+    def test_repair_path_fields_and_llm_tests(self):
+        contract = {
+            "schema_version": 1,
+            "fixtures_extra": {
+                "nonexistent_path": {"kind": "path_literal", "path": "__NONEXISTENT__"},
+            },
+            "path_fields": [
+                {"event_key": "local_path", "allowed": ["@fixture:good"]},
+            ],
+            "negative_tests": [
+                {
+                    "id": "n1",
+                    "expect_failure": True,
+                    "event_template": {"local_path": "/nonexistent/x", "folder_name": "a"},
+                }
+            ],
+            "event_rules": {"required_keys": ["local_path", "folder_name"], "types": {}},
+            "fixtures": {
+                "good": {
+                    "kind": "directory_with_files",
+                    "relative_root": ".autotrim_fixtures/g",
+                    "files": {"a.txt": {"encoding": "text", "data": "x"}},
+                }
+            },
+        }
+        ast_summary = {"event_keys": ["local_path", "folder_name"], "branch_hints": []}
+        lines = repair_contract_path_semantics(contract)
+        self.assertTrue(any("appended" in x for x in lines))
+        self.assertIn("@fixture:nonexistent_path", contract["path_fields"][0]["allowed"])
+        self.assertEqual(
+            contract["negative_tests"][0]["event_template"]["local_path"],
+            "@fixture:nonexistent_path",
+        )
+        inject_static_grounding(contract, ast_summary)
+        ok, err = validate_contract(contract, ast_summary)
+        self.assertTrue(ok, err)
+
+        tests = [
+            {
+                "name": "neg",
+                "expect_failure": True,
+                "event": {"local_path": "/bad", "folder_name": "b"},
+                "context": {},
+            },
+            {
+                "name": "pos",
+                "event": {"local_path": "/alsobad", "folder_name": "c"},
+                "context": {},
+            },
+        ]
+        repair_tests_path_field_values(tests, contract)
+        self.assertEqual(tests[0]["event"]["local_path"], "@fixture:nonexistent_path")
+        self.assertEqual(tests[1]["event"]["local_path"], "@fixture:good")
+        ok2, err2 = validate_tests_path_fields(tests, contract)
+        self.assertTrue(ok2, err2)
 
     def test_deep_resolve_preserves_non_fixture_strings(self):
         idmap = {"x": "/abs/x"}

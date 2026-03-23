@@ -136,7 +136,12 @@ def run_llm_contract_interactive_pipeline(
     Non-interactive: set AUTO_TRIMMER_CONTRACT_ASSUME_YES=1 (still reads draft from disk after stage 1).
     """
     from ast_event_summary import build_summary
-    from contract_schema import approved_contract_path, inject_static_grounding, validate_contract
+    from contract_schema import (
+        approved_contract_path,
+        inject_static_grounding,
+        repair_contract_path_semantics,
+        validate_contract,
+    )
     from llm_contract_generator import generate_contract_dict, write_draft_contract
 
     if not (DEFAULT_API_KEY or "").strip():
@@ -213,6 +218,8 @@ def run_llm_contract_interactive_pipeline(
 
     ast_s = build_summary(lambda_script)
     inject_static_grounding(contract_data, ast_s)
+    for line in repair_contract_path_semantics(contract_data):
+        logger.info("[LLM contract] Path repair: %s", line)
     ok, err = validate_contract(contract_data, ast_s)
     if not ok:
         logger.error("契约校验失败，未进入阶段2: %s", err)
@@ -268,7 +275,12 @@ def run_llm_trim_loop(
     contract_dict: Optional[Dict[str, Any]] = None
     if use_test_contract:
         from ast_event_summary import build_summary
-        from contract_schema import approved_contract_path, load_resolved_contract, validate_contract
+        from contract_schema import (
+            approved_contract_path,
+            load_resolved_contract,
+            repair_contract_path_semantics,
+            validate_contract,
+        )
 
         contract_dict = load_resolved_contract(target_dir)
         if contract_dict is None:
@@ -278,6 +290,8 @@ def run_llm_trim_loop(
                 ap,
             )
             raise SystemExit(1)
+        for line in repair_contract_path_semantics(contract_dict):
+            logger.info("[LLM] Contract path repair: %s", line)
         ast_s = build_summary(lambda_script)
         ok_c, err_c = validate_contract(contract_dict, ast_s)
         if not ok_c:

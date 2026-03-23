@@ -222,7 +222,7 @@ python main.py --target-dir /path/to/lambda_project
 |--------|------|
 | **`directory_with_files`** | `relative_root` 相对 `target_dir`，其下按 `files` 写文件。 |
 | **`empty_directory`** | 创建空目录（`relative_root`）。 |
-| **`path_literal`** | 不「创建业务路径」：`path` 为相对则解析在 `target_dir` 下；**`"__NONEXISTENT__"`** 表示在 `.autotrim_fixtures/__nonexistent__/` 下生成**不存在**的子路径，用于负例。 |
+| **`path_literal`** | **只用字段 `path`（字符串）**，不要用 `relative_root`（常见 LLM 错误）。`path` 为相对则解析在 `target_dir` 下；**`"__NONEXISTENT__"`** 表示在 `.autotrim_fixtures/__nonexistent__/` 下生成**不存在**的子路径，用于负例。工具会自动把缺 `path` / 误写 `relative_root` 的 `path_literal` 规范为 `path: __NONEXISTENT__`。 |
 
 文件内容：`encoding` 为 `text` 或 **`base64`**（`data` 为 base64 字符串）。
 

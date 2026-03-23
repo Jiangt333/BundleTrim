@@ -1,0 +1,10 @@
+2026-03-23 11:12:56,617 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-23 11:12:56,617 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260323_20260323_111256.log
+2026-03-23 11:12:56,617 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/auto_trimmer_steps.log
+2026-03-23 11:12:56,617 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda_autotrim_entry.py
+2026-03-23 11:12:56,617 - AutoTrimmer - INFO - Requirements already present in target dir; skipping pip install.
+2026-03-23 11:12:56,618 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
+2026-03-23 11:12:56,618 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
+2026-03-23 11:12:56,638 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-03-23 11:13:45,304 - AutoTrimmer - WARNING - [LLM contract] First draft failed validation: fixture 'dir_with_files' relative_root must be relative path without .. — retrying once.
+2026-03-23 11:14:29,544 - AutoTrimmer - INFO - ==== 总执行时间: 92.93 秒 (1.55 分钟) ====

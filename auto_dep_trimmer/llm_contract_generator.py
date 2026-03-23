@@ -10,7 +10,14 @@ import os
 from typing import Any, Dict, Optional
 
 from ast_event_summary import build_summary
-from contract_schema import draft_contract_path, inject_static_grounding, validate_contract
+from contract_schema import (
+    draft_contract_path,
+    inject_static_grounding,
+    repair_contract_path_semantics,
+    repair_directory_fixtures_in_contract,
+    repair_fixture_specs_in_contract,
+    validate_contract,
+)
 from llm_test_generator import _call_openai_chat, _safe_extract_first_json_object, contract_phase_model
 
 STAGE1_SYSTEM = (
@@ -27,6 +34,16 @@ STAGE1_SYSTEM = (
     "Never invent absolute filesystem paths in examples — use only @fixture:id for path-like keys listed in path_fields. "
     "If AST io_hints include filesystem_walk, define a directory_with_files fixture with at least one file. "
     "required_keys must be a subset of AST event_keys plus any keys you list in extra_keys_allowed. "
+    "CRITICAL for kind directory_with_files: (1) relative_root MUST be a non-empty relative path, "
+    "use ONLY forward slashes, NO parent-dir segments, MUST NOT start with slash. "
+    "Good examples: .autotrim_fixtures/compress_in and .autotrim_fixtures/dir_with_files. "
+    "(2) files MUST be a non-empty object: at least one filename key mapping to an object with "
+    "encoding (text or base64) and a data string payload. "
+    "empty_directory uses relative_root only (no files key). "
+    "path_literal uses ONLY key path (string), e.g. __NONEXISTENT__ for missing paths — NEVER use relative_root on path_literal. "
+    "For negative_tests that need a non-existent directory, use event_template values @fixture:<id> where "
+    "fixtures_extra defines path_literal __NONEXISTENT__, and include that @fixture:<id> in path_fields.allowed "
+    "for that event_key (do not use raw strings like /nonexistent/path). "
     "Output JSON only."
 )
 
@@ -73,13 +90,21 @@ def generate_contract_dict(
     if not isinstance(parsed, dict):
         raise ValueError("LLM contract output is not a JSON object")
     inject_static_grounding(parsed, ast_summary)
+    for line in repair_fixture_specs_in_contract(parsed):
+        log.info("[LLM contract] Auto-repair: %s", line)
+    for line in repair_directory_fixtures_in_contract(parsed):
+        log.info("[LLM contract] Auto-repair: %s", line)
+    for line in repair_contract_path_semantics(parsed):
+        log.info("[LLM contract] Path repair: %s", line)
     ok, err = validate_contract(parsed, ast_summary)
     if not ok:
         log.warning("[LLM contract] First draft failed validation: %s — retrying once.", err)
         retry_user = (
             user
             + f"\n\nPrevious validation failed:\n{err}\n"
-            + "Fix the entire contract JSON. Respond with the full contract object only."
+            + "Fix the entire contract JSON. Respond with the full contract object only. "
+            + "Remember: every directory_with_files MUST have non-empty files and a valid relative_root "
+            "(see system rules)."
         )
         messages2 = [
             {"role": "system", "content": STAGE1_SYSTEM},
@@ -90,8 +115,20 @@ def generate_contract_dict(
         if not isinstance(parsed, dict):
             raise ValueError("LLM contract retry output is not a JSON object")
         inject_static_grounding(parsed, ast_summary)
+        for line in repair_fixture_specs_in_contract(parsed):
+            log.info("[LLM contract] Auto-repair (retry): %s", line)
+        for line in repair_directory_fixtures_in_contract(parsed):
+            log.info("[LLM contract] Auto-repair (retry): %s", line)
+        for line in repair_contract_path_semantics(parsed):
+            log.info("[LLM contract] Path repair (retry): %s", line)
         ok2, err2 = validate_contract(parsed, ast_summary)
         if not ok2:
+            log.error(
+                "[LLM contract] Validation still failed after retry: %s\n"
+                "You can run with --generate-contract only, edit autotrim_test_contract.json by hand, "
+                "or fix directory_with_files: non-empty relative_root under target dir and non-empty files.",
+                err2,
+            )
             raise ValueError(f"Contract validation failed after retry: {err2}")
     return parsed
 

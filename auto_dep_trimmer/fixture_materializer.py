@@ -89,6 +89,9 @@ def _materialize_one_fixture(
 
     if kind == "path_literal":
         p = spec.get("path")
+        # Missing path or LLM used relative_root only — default to nonexistent path (contract repair should fix JSON)
+        if not isinstance(p, str) or not p.strip():
+            p = "__NONEXISTENT__"
         if p == "__NONEXISTENT__":
             parent = os.path.join(td, ".autotrim_fixtures", "__nonexistent__")
             os.makedirs(parent, exist_ok=True)
