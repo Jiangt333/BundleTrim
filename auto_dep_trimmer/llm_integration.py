@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from testcase_validation import validate_candidate_tests
@@ -116,6 +117,122 @@ def _load_tests_summary(data_path: str) -> Tuple[int, List[str]]:
         else:
             names.append("<?>")
     return len(tests), names
+
+
+def run_llm_contract_interactive_pipeline(
+    target_dir: str,
+    lambda_script: str,
+    entry_script: str,
+    library_paths: List[str],
+    logger: logging.Logger,
+    requirements_path: Optional[str] = None,
+) -> None:
+    """
+    Single entry: stage 1 (LLM + AST contract draft) → terminal yes/no → write approved → stage 2 (run_llm_trim_loop).
+
+    User edits only ``autotrim_test_contract.json``; on ``yes``, that file is read, ``static_grounding`` is
+    refreshed from AST, validated, then written to ``autotrim_test_contract.approved.json``.
+
+    Non-interactive: set AUTO_TRIMMER_CONTRACT_ASSUME_YES=1 (still reads draft from disk after stage 1).
+    """
+    from ast_event_summary import build_summary
+    from contract_schema import approved_contract_path, inject_static_grounding, validate_contract
+    from llm_contract_generator import generate_contract_dict, write_draft_contract
+
+    if not (DEFAULT_API_KEY or "").strip():
+        logger.error(
+            "未设置 AUTO_TRIMMER_LLM_API_KEY。请 export AUTO_TRIMMER_LLM_API_KEY=... "
+            "后重试 --with-llm-contract。"
+        )
+        raise SystemExit(1)
+
+    target_dir = os.path.abspath(target_dir)
+    logger.info("=== 阶段 1：生成测试契约草案 (LLM + AST) ===")
+    contract = generate_contract_dict(lambda_script, requirements_path, logger)
+    draft_path = write_draft_contract(target_dir, contract)
+    draft_abs = os.path.abspath(draft_path)
+    approved_abs = approved_contract_path(target_dir)
+
+    banner = (
+        "\n"
+        + "=" * 72
+        + "\n"
+        + "测试契约草案已写入（请仅此文件作为编辑源）：\n"
+        + f"  {draft_abs}\n\n"
+        + "可按需补充或修改，例如：\n"
+        + "  • branches / coverage_hint\n"
+        + "  • fixtures / path_fields / negative_tests / fixtures_extra\n"
+        + "  • extra_keys_allowed（AST 未扫到的 key）\n"
+        + "  • event_rules.required_keys（须 ⊆ AST event_keys ∪ extra_keys_allowed）\n\n"
+        + "保存文件后回到此终端。\n"
+        + "=" * 72
+        + "\n"
+    )
+    print(banner, flush=True)
+    logger.info("契约草案路径: %s", draft_abs)
+
+    assume_yes_raw = (os.environ.get("AUTO_TRIMMER_CONTRACT_ASSUME_YES") or "").strip().lower()
+    assume_yes = assume_yes_raw in ("1", "true", "yes", "y")
+
+    if sys.stdin.isatty():
+        try:
+            raw = input("审阅并保存后，是否定稿并继续生成测试与瘦身？[yes/no]: ").strip().lower()
+        except EOFError:
+            raw = "no"
+    else:
+        if not assume_yes:
+            logger.error(
+                "当前不是交互终端；若需无人值守，请设置环境变量 AUTO_TRIMMER_CONTRACT_ASSUME_YES=1 "
+                "（仍将根据磁盘上的草案做校验后再进入阶段2）。"
+            )
+            raise SystemExit(1)
+        raw = "yes"
+        logger.info("AUTO_TRIMMER_CONTRACT_ASSUME_YES=1：跳过确认，将读取草案并尝试定稿。")
+
+    if raw in ("y", "yes"):
+        pass
+    elif raw in ("n", "no", ""):
+        logger.info(
+            "已取消：未写入 autotrim_test_contract.approved.json，未进入阶段2。"
+            "可修改草案后再次运行: python main.py --target-dir <DIR> --with-llm-contract"
+        )
+        raise SystemExit(0)
+    else:
+        logger.error("请输入 yes 或 no（可简写 y/n）。")
+        raise SystemExit(1)
+
+    try:
+        with open(draft_abs, "r", encoding="utf-8") as f:
+            contract_data = json.load(f)
+    except json.JSONDecodeError as e:
+        logger.error("草案 JSON 无法解析: %s — 请修正 %s 后重新运行。", e, draft_abs)
+        raise SystemExit(1) from e
+    if not isinstance(contract_data, dict):
+        logger.error("契约必须是 JSON 对象。请修正 %s 后重新运行。", draft_abs)
+        raise SystemExit(1)
+
+    ast_s = build_summary(lambda_script)
+    inject_static_grounding(contract_data, ast_s)
+    ok, err = validate_contract(contract_data, ast_s)
+    if not ok:
+        logger.error("契约校验失败，未进入阶段2: %s", err)
+        logger.error("请修改上述草案文件后重新运行: python main.py --target-dir <DIR> --with-llm-contract")
+        raise SystemExit(1)
+
+    with open(approved_abs, "w", encoding="utf-8") as f:
+        json.dump(contract_data, f, ensure_ascii=False, indent=2)
+    logger.info("已定稿并写入: %s", approved_abs)
+    logger.info("=== 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===")
+
+    run_llm_trim_loop(
+        target_dir=target_dir,
+        lambda_script=lambda_script,
+        entry_script=entry_script,
+        library_paths=library_paths,
+        logger=logger,
+        requirements_path=requirements_path,
+        use_test_contract=True,
+    )
 
 
 def run_llm_trim_loop(

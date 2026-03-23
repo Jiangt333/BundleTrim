@@ -308,10 +308,17 @@ def main():
 
     parser = argparse.ArgumentParser(description="Hybrid HDD Auto-Trimmer")
     parser.add_argument("--target-dir", required=True, help="Directory containing lambda.py and installed dependencies")
-    parser.add_argument(
+    llm_group = parser.add_mutually_exclusive_group()
+    llm_group.add_argument(
         "--with-llm",
         action="store_true",
         help="Enable LLM-generated tests and multi-round trimming (needs AUTO_TRIMMER_LLM_API_KEY and optional BASE_URL/MODEL).",
+    )
+    llm_group.add_argument(
+        "--with-llm-contract",
+        action="store_true",
+        dest="with_llm_contract",
+        help="One-shot: stage1 contract draft → terminal yes/no → write approved → stage2 tests + trim (mutually exclusive with --with-llm).",
     )
     parser.add_argument(
         "--generate-contract",
@@ -321,10 +328,12 @@ def main():
     parser.add_argument(
         "--use-test-contract",
         action="store_true",
-        help="With --with-llm: require autotrim_test_contract.approved.json; generate tests from contract + fixtures.",
+        help="With --with-llm only: require autotrim_test_contract.approved.json; generate tests from contract + fixtures. (--with-llm-contract always uses the contract flow.)",
     )
 
     args = parser.parse_args()
+    if args.generate_contract and args.with_llm_contract:
+        parser.error("--generate-contract 不能与 --with-llm-contract 同时使用。")
     target_dir = os.path.abspath(args.target_dir)
     lambda_script = os.path.join(target_dir, "lambda.py")
 
@@ -342,8 +351,10 @@ def main():
 def _main_run(args, target_dir, lambda_script):
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
-    if getattr(args, "use_test_contract", False) and not getattr(args, "with_llm", False):
-        logger.error("--use-test-contract 需要同时指定 --with-llm。")
+    if getattr(args, "use_test_contract", False) and not (
+        getattr(args, "with_llm", False) or getattr(args, "with_llm_contract", False)
+    ):
+        logger.error("--use-test-contract 需要同时指定 --with-llm 或 --with-llm-contract。")
         raise SystemExit(1)
 
     # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
@@ -403,6 +414,22 @@ def _main_run(args, target_dir, lambda_script):
         return
 
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 3)
+
+    if getattr(args, "with_llm_contract", False):
+        from llm_integration import run_llm_contract_interactive_pipeline
+
+        rp = os.path.join(target_dir, "requirements.txt")
+        requirements_path = rp if os.path.isfile(rp) else None
+        run_llm_contract_interactive_pipeline(
+            target_dir=target_dir,
+            lambda_script=lambda_script,
+            entry_script=entry_script,
+            library_paths=library_paths,
+            logger=logger,
+            requirements_path=requirements_path,
+        )
+        logger.info("Auto-Trimmer (--with-llm-contract) completed successfully.")
+        return
 
     if args.with_llm:
         from llm_integration import run_llm_trim_loop

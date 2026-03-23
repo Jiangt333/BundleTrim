@@ -62,32 +62,47 @@ Edit the string templates in `llm_test_generator.py` (`INITIAL_PROMPT_TEMPLATE`,
 
 Stage 1 produces a machine-checkable **test contract** grounded with a small AST summary (event keys, branch hints, IO hints). Stage 2 generates `data.json` only from an **approved** contract; paths use `@fixture:id` placeholders that are materialized under `.autotrim_fixtures/` in the target directory.
 
-1. **Draft contract (LLM + AST)** — writes `autotrim_test_contract.json` and exits:
+### Recommended: one command + terminal confirm
+
+```bash
+python main.py --target-dir /path/to/lambda_project --with-llm-contract
+```
+
+1. Writes **`autotrim_test_contract.json`** (draft).
+2. Prints the **absolute path**; you edit **only this file** (branches, fixtures, `path_fields`, `negative_tests`, `extra_keys_allowed`, `required_keys`, …), then save.
+3. Terminal: answer **`yes`** / **`no`**. On **yes**, the tool re-reads the draft, refreshes `static_grounding` from AST, validates, writes **`autotrim_test_contract.approved.json`**, then runs the same LLM trim loop as `--with-llm --use-test-contract`. On **no**, it exits without stage 2 (exit code 0).
+
+`--with-llm` and `--with-llm-contract` are **mutually exclusive**.
+
+Non-interactive (e.g. CI): set **`AUTO_TRIMMER_CONTRACT_ASSUME_YES=1`** (stdin not a TTY); stage 1 still runs, then the draft on disk is validated and approved without prompting.
+
+### Split commands (scripting / advanced)
+
+1. **Draft only** — writes `autotrim_test_contract.json` and exits:
 
    ```bash
    python main.py --target-dir /path/to/lambda_project --generate-contract
    ```
 
-2. **Human** — copy/edit to `autotrim_test_contract.approved.json`.
-
-3. **Run with contract mode**:
+2. **Run with an existing approved file** (no interactive step):
 
    ```bash
    python main.py --target-dir /path/to/lambda_project --with-llm --use-test-contract
    ```
 
-Without `--use-test-contract`, behavior matches the original single-phase `--with-llm` flow.
+Without `--use-test-contract`, `--with-llm` matches the original single-phase flow (no contract file).
 
 | File (under `--target-dir`) | Role |
 |----------------------------|------|
-| `autotrim_test_contract.json` | Stage-1 draft (can be overwritten) |
-| `autotrim_test_contract.approved.json` | Human-approved; required for `--use-test-contract` |
+| `autotrim_test_contract.json` | Draft; **single edit source** for `--with-llm-contract` |
+| `autotrim_test_contract.approved.json` | Written on **yes** after validation; read by `--use-test-contract` |
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `AUTO_TRIMMER_LLM_MODEL_CONTRACT` | same as `AUTO_TRIMMER_LLM_MODEL` | Model used only for `--generate-contract` (stage 1) |
+| `AUTO_TRIMMER_LLM_MODEL_CONTRACT` | same as `AUTO_TRIMMER_LLM_MODEL` | Model for contract generation (stage 1) |
+| `AUTO_TRIMMER_CONTRACT_ASSUME_YES` | unset | Set to `1` / `yes` to skip the yes/no prompt when stdin is not a TTY |
 
-Details: `docs/TEST_CONTRACT_TWO_PHASE_IMPLEMENTATION.md`.
+Full walkthrough (Chinese, note-friendly): **`docs/LLM_TEST_CONTRACT_FULL_GUIDE.md`**.
 
 ## Legacy script
 
