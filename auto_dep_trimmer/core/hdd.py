@@ -210,6 +210,7 @@ class HDDController:
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._last_oracle_error = None
+        self._oracle_case_list_logged = False
 
         self._package_roots = {}
         for lp in self.library_paths:
@@ -271,12 +272,24 @@ class HDDController:
                 timeout=60,
                 cwd=script_dir,
             )
+            out = (ret.stdout or b"").decode("utf-8", errors="replace")
+            err = (ret.stderr or b"").decode("utf-8", errors="replace")
+            snippet = (out + "\n" + err).strip()
+
+            # Surface the testcase list once per HDDController run (helps auditing).
+            if not self._oracle_case_list_logged:
+                for line in (out + "\n" + err).splitlines():
+                    if "[AUTO_TRIM][CASES]" in line:
+                        self.logger.info("HDD oracle testcase list: %s", line.strip())
+                        self._oracle_case_list_logged = True
+                        break
+
             if ret.returncode != 0:
-                out = (ret.stdout or b"").decode("utf-8", errors="replace")
-                err = (ret.stderr or b"").decode("utf-8", errors="replace")
-                snippet = (out + "\n" + err).strip()
-                self._last_oracle_error = snippet[:800]
-                self.logger.error(f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:500]}")
+                self._last_oracle_error = snippet[:5000]
+                # Increase truncation to preserve oracle testcase list printed by entry script.
+                self.logger.error(
+                    f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:2000]}"
+                )
                 return False
             return True
         except subprocess.TimeoutExpired:

@@ -253,13 +253,13 @@ def run_llm_trim_loop(
 ) -> None:
     """
     Environment (optional tuning):
-      AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 5) — stop after this many outer rounds without bytes shrink.
+      AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 3) — stop after this many outer rounds without bytes shrink.
       AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min relative shrink vs round-start to count as improvement.
       AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
       AUTO_TRIMMER_MAX_TRIM_PASSES (default 3) — inner Tracer→HDD passes per outer round.
       AUTO_TRIMMER_LLM_MAX_ROUNDS (default 50) — safety fuse on outer rounds.
     """
-    no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 5)
+    no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3)
     improve_eps = _env_float("AUTO_TRIMMER_LLM_IMPROVE_EPS", 0.001)
     max_new_tests = _env_int("AUTO_TRIMMER_LLM_MAX_NEW_TESTS", 5)
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 3)

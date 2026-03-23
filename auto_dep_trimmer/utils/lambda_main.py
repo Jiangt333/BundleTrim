@@ -75,6 +75,21 @@ def main():
     test_path = os.path.join(os.path.dirname(LAMBDA_PATH), {test_file!r})
     with open(test_path, "r", encoding="utf-8") as f:
         data = json.load(f)
+    # Print testcase list for oracle/debug (HDD baseline + final verification).
+    case_summaries = []
+    if isinstance(data, dict) and "tests" in data and isinstance(data["tests"], list):
+        for i, entry in enumerate(data["tests"]):
+            if isinstance(entry, dict):
+                n = entry.get("name", "<?>")
+                ef = bool(entry.get("expect_failure", False))
+            else:
+                n = "<non-dict>"
+                ef = False
+            # Keep it compact to avoid truncation (avoid nested f-strings inside the outer template).
+            case_summaries.append(str(i) + ":" + str(n) + ":expFail=" + str(int(ef)))
+    else:
+        case_summaries.append("<single>")
+    print("[AUTO_TRIM][CASES] " + ", ".join(case_summaries))
     for event, context, expect_failure in _iter_tests(data):
         try:
             try:
