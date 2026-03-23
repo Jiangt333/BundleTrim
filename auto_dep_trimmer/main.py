@@ -313,6 +313,16 @@ def main():
         action="store_true",
         help="Enable LLM-generated tests and multi-round trimming (needs AUTO_TRIMMER_LLM_API_KEY and optional BASE_URL/MODEL).",
     )
+    parser.add_argument(
+        "--generate-contract",
+        action="store_true",
+        help="Stage 1 only: AST summary + LLM → autotrim_test_contract.json in target-dir, then exit (no trim).",
+    )
+    parser.add_argument(
+        "--use-test-contract",
+        action="store_true",
+        help="With --with-llm: require autotrim_test_contract.approved.json; generate tests from contract + fixtures.",
+    )
 
     args = parser.parse_args()
     target_dir = os.path.abspath(args.target_dir)
@@ -331,6 +341,10 @@ def main():
 
 def _main_run(args, target_dir, lambda_script):
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+
+    if getattr(args, "use_test_contract", False) and not getattr(args, "with_llm", False):
+        logger.error("--use-test-contract 需要同时指定 --with-llm。")
+        raise SystemExit(1)
 
     # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
     os.makedirs(LOG_DIR, exist_ok=True)
@@ -361,6 +375,23 @@ def _main_run(args, target_dir, lambda_script):
     entry_script = prepare_entry_script(lambda_script, handler_name="handler", test_file="data.json")
     logger.info(f"Prepared auto-trim entry script (for tracer/oracle): {entry_script}")
 
+    if getattr(args, "generate_contract", False):
+        from llm_test_generator import DEFAULT_API_KEY
+        from llm_contract_generator import generate_contract_dict, write_draft_contract
+
+        if not (DEFAULT_API_KEY or "").strip():
+            logger.error(
+                "--generate-contract 需要 AUTO_TRIMMER_LLM_API_KEY（与 --with-llm 相同）。"
+            )
+            raise SystemExit(1)
+        rp = os.path.join(target_dir, "requirements.txt")
+        requirements_path = rp if os.path.isfile(rp) else None
+        logger.info("Stage 1: generating test contract draft (LLM + AST)...")
+        contract = generate_contract_dict(lambda_script, requirements_path, logger)
+        out_path = write_draft_contract(target_dir, contract)
+        logger.info("Contract draft written: %s — review/copy to autotrim_test_contract.approved.json for stage 2.", out_path)
+        return
+
     # 4) If requirements.txt exists, ensure dependencies are installed into target dir (pip install -r requirements.txt -t .)
     _ensure_requirements_installed(target_dir)
 
@@ -385,6 +416,7 @@ def _main_run(args, target_dir, lambda_script):
             library_paths=library_paths,
             logger=logger,
             requirements_path=requirements_path,
+            use_test_contract=getattr(args, "use_test_contract", False),
         )
         logger.info("Auto-Trimmer (with LLM) completed successfully.")
         return

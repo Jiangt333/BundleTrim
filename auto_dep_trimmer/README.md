@@ -58,6 +58,37 @@ Logs (including LLM rounds) go to:
 
 Edit the string templates in `llm_test_generator.py` (`INITIAL_PROMPT_TEMPLATE`, `ADDITIONAL_PROMPT_TEMPLATE`, etc.).
 
+## Two-phase test contract + auto fixtures (optional)
+
+Stage 1 produces a machine-checkable **test contract** grounded with a small AST summary (event keys, branch hints, IO hints). Stage 2 generates `data.json` only from an **approved** contract; paths use `@fixture:id` placeholders that are materialized under `.autotrim_fixtures/` in the target directory.
+
+1. **Draft contract (LLM + AST)** — writes `autotrim_test_contract.json` and exits:
+
+   ```bash
+   python main.py --target-dir /path/to/lambda_project --generate-contract
+   ```
+
+2. **Human** — copy/edit to `autotrim_test_contract.approved.json`.
+
+3. **Run with contract mode**:
+
+   ```bash
+   python main.py --target-dir /path/to/lambda_project --with-llm --use-test-contract
+   ```
+
+Without `--use-test-contract`, behavior matches the original single-phase `--with-llm` flow.
+
+| File (under `--target-dir`) | Role |
+|----------------------------|------|
+| `autotrim_test_contract.json` | Stage-1 draft (can be overwritten) |
+| `autotrim_test_contract.approved.json` | Human-approved; required for `--use-test-contract` |
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `AUTO_TRIMMER_LLM_MODEL_CONTRACT` | same as `AUTO_TRIMMER_LLM_MODEL` | Model used only for `--generate-contract` (stage 1) |
+
+Details: `docs/TEST_CONTRACT_TWO_PHASE_IMPLEMENTATION.md`.
+
 ## Legacy script
 
 `python llm_test_orchestrator.py --target-dir ...` is equivalent to `main.py --with-llm` (it injects `--with-llm` for you).

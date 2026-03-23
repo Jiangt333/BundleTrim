@@ -48,17 +48,44 @@ def _merge_tests(existing: Optional[Dict[str, Any]], new_tests: List[Dict[str, A
     return {"tests": merged}
 
 
+def _run_entry_script(
+    entry_script_path: str,
+    timeout_seconds: int,
+) -> Tuple[int, str]:
+    script_dir = os.path.dirname(entry_script_path)
+    proc = subprocess.run(
+        [sys.executable, entry_script_path],
+        cwd=script_dir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    stderr = proc.stderr.decode("utf-8", errors="replace")
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    msg = (stderr + "\n" + stdout).strip()[:500]
+    return proc.returncode, msg
+
+
 def validate_candidate_tests(
     target_dir: str,
     entry_script_path: str,
     candidate_tests: List[Dict[str, Any]],
     timeout_seconds: int = 30,
+    contract: Optional[Dict[str, Any]] = None,
+    include_contract_negatives: bool = True,
 ) -> Tuple[bool, str]:
     """
-    Pre-validate candidate tests by running the existing entry script once
-    with a merged data.json (existing + candidate).
+    Pre-validate candidate tests by running the entry script.
 
-    Returns: (ok, message)
+    Without contract: merge existing data.json + candidates, single run, expect returncode 0.
+
+    With contract: materialize fixtures, enforce path_fields, then:
+      - positive tests (no expect_failure): merged batch run, expect 0
+      - negative tests (expect_failure): each alone, expect non-zero
+      - optional contract.negative_tests templates: each alone, expect non-zero when expect_failure
+
+    Backs up and restores data.json around validation.
     """
     target_dir = os.path.abspath(target_dir)
     entry_script_path = os.path.abspath(entry_script_path)
@@ -66,9 +93,6 @@ def validate_candidate_tests(
         return False, f"Entry script not found: {entry_script_path}"
 
     existing = _load_data_json(target_dir)
-    merged_obj = _merge_tests(existing, candidate_tests)
-
-    # Backup original data.json so validation failure doesn't poison later rounds.
     data_path = os.path.join(target_dir, "data.json")
     backup_path = None
     if os.path.isfile(data_path):
@@ -78,27 +102,7 @@ def validate_candidate_tests(
         with open(data_path, "r", encoding="utf-8") as f_in, open(backup_path, "w", encoding="utf-8") as f_out:
             f_out.write(f_in.read())
 
-    try:
-        _write_data_json(target_dir, merged_obj)
-        script_dir = os.path.dirname(entry_script_path)
-        proc = subprocess.run(
-            [sys.executable, entry_script_path],
-            cwd=script_dir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout_seconds,
-            check=False,
-        )
-        if proc.returncode != 0:
-            stderr = proc.stderr.decode("utf-8", errors="replace")
-            stdout = proc.stdout.decode("utf-8", errors="replace")
-            msg = (stderr + "\n" + stdout).strip()[:500]
-            return False, msg
-        return True, "OK"
-    except subprocess.TimeoutExpired:
-        return False, f"Entry script timed out after {timeout_seconds}s"
-    finally:
-        # Restore original data.json
+    def restore() -> None:
         if backup_path and os.path.isfile(backup_path):
             with open(backup_path, "r", encoding="utf-8") as f_in, open(data_path, "w", encoding="utf-8") as f_out:
                 f_out.write(f_in.read())
@@ -107,3 +111,66 @@ def validate_candidate_tests(
             except OSError:
                 pass
 
+    try:
+        if contract is None:
+            merged_obj = _merge_tests(existing, candidate_tests)
+            _write_data_json(target_dir, merged_obj)
+            rc, msg = _run_entry_script(entry_script_path, timeout_seconds)
+            if rc != 0:
+                return False, msg or f"entry returned {rc}"
+            return True, "OK"
+
+        from contract_schema import validate_tests_path_fields
+        from fixture_materializer import (
+            build_negative_test_from_template,
+            materialize_and_resolve_tests,
+            materialize_fixtures,
+        )
+
+        # Idempotent fixture dirs
+        materialize_fixtures(contract, target_dir)
+
+        ok_pf, err_pf = validate_tests_path_fields(candidate_tests, contract)
+        if not ok_pf:
+            return False, err_pf
+
+        positive = [t for t in candidate_tests if isinstance(t, dict) and not t.get("expect_failure")]
+        negative = [t for t in candidate_tests if isinstance(t, dict) and t.get("expect_failure")]
+
+        pos_resolved = materialize_and_resolve_tests(positive, contract, target_dir) if positive else []
+        merged_obj = _merge_tests(existing, pos_resolved)
+        _write_data_json(target_dir, merged_obj)
+        rc, msg = _run_entry_script(entry_script_path, timeout_seconds)
+        if rc != 0:
+            return False, f"positive batch failed (rc={rc}): {msg}"
+
+        for i, t in enumerate(negative):
+            one = materialize_and_resolve_tests([t], contract, target_dir)
+            _write_data_json(target_dir, {"tests": one})
+            rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
+            if rc_n == 0:
+                return False, f"negative candidate[{i}] expected failure but exit 0: {t.get('name')!r}"
+
+        if include_contract_negatives:
+            for j, nt in enumerate(contract.get("negative_tests") or []):
+                if not isinstance(nt, dict):
+                    continue
+                if not nt.get("expect_failure", True):
+                    continue
+                try:
+                    neg_test = build_negative_test_from_template(nt, contract, target_dir)
+                except Exception as e:
+                    return False, f"contract negative_tests[{j}]: {e}"
+                _write_data_json(target_dir, {"tests": [neg_test]})
+                rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
+                if rc_n == 0:
+                    return (
+                        False,
+                        f"contract negative {nt.get('id', j)!r} expected failure but exit 0: {msg_n}",
+                    )
+
+        return True, "OK"
+    except subprocess.TimeoutExpired:
+        return False, f"Entry script timed out after {timeout_seconds}s"
+    finally:
+        restore()

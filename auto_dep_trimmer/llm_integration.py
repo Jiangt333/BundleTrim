@@ -12,7 +12,12 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from testcase_validation import validate_candidate_tests
-from llm_test_generator import generate_initial_tests, generate_additional_tests
+from llm_test_generator import (
+    DEFAULT_API_KEY,
+    generate_additional_tests,
+    generate_initial_tests,
+    generate_tests_from_contract,
+)
 from trim_pipeline import run_trim_passes
 
 
@@ -120,6 +125,7 @@ def run_llm_trim_loop(
     library_paths: List[str],
     logger: logging.Logger,
     requirements_path: Optional[str] = None,
+    use_test_contract: bool = False,
 ) -> None:
     """
     Environment (optional tuning):
@@ -135,14 +141,32 @@ def run_llm_trim_loop(
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 3)
     max_rounds_fuse = _env_int("AUTO_TRIMMER_LLM_MAX_ROUNDS", 50)
 
-    from llm_test_generator import DEFAULT_API_KEY
-
     if not (DEFAULT_API_KEY or "").strip():
         logger.error(
             "未设置 AUTO_TRIMMER_LLM_API_KEY，无法使用 --with-llm。请 export AUTO_TRIMMER_LLM_API_KEY=... "
             "或去掉 --with-llm 仅运行普通瘦身。"
         )
         raise SystemExit(1)
+
+    contract_dict: Optional[Dict[str, Any]] = None
+    if use_test_contract:
+        from ast_event_summary import build_summary
+        from contract_schema import approved_contract_path, load_resolved_contract, validate_contract
+
+        contract_dict = load_resolved_contract(target_dir)
+        if contract_dict is None:
+            ap = approved_contract_path(target_dir)
+            logger.error(
+                "[LLM] --use-test-contract 需要 %s（请从 autotrim_test_contract.json 复制并人工定稿）",
+                ap,
+            )
+            raise SystemExit(1)
+        ast_s = build_summary(lambda_script)
+        ok_c, err_c = validate_contract(contract_dict, ast_s)
+        if not ok_c:
+            logger.error("[LLM] Approved contract failed validation vs AST: %s", err_c)
+            raise SystemExit(1)
+        logger.info("[LLM] Loaded approved test contract; AST alignment OK.")
 
     data_path = os.path.join(target_dir, "data.json")
     if os.path.isfile(data_path):
@@ -153,8 +177,17 @@ def run_llm_trim_loop(
     logger.info("*" * 72)
     logger.info("%s", "初始化 · LLM 从零生成首轮 data.json".center(72))
     logger.info("*" * 72)
-    logger.info("[LLM] Generating initial tests from scratch...")
-    initial_tests = generate_initial_tests(lambda_script, requirements_path, max_tests=max_new_tests)
+    if use_test_contract and contract_dict is not None:
+        logger.info("[LLM] Generating initial tests from approved contract...")
+        initial_tests = generate_tests_from_contract(
+            lambda_script,
+            contract_dict,
+            requirements_path,
+            max_tests=max_new_tests,
+        )
+    else:
+        logger.info("[LLM] Generating initial tests from scratch...")
+        initial_tests = generate_initial_tests(lambda_script, requirements_path, max_tests=max_new_tests)
     data_obj = {"tests": initial_tests}
     with open(data_path, "w", encoding="utf-8") as f:
         json.dump(data_obj, f, ensure_ascii=False, indent=2)
@@ -166,7 +199,7 @@ def run_llm_trim_loop(
         fp = _fingerprint_event(t)
         logger.info(f"[LLM]   [INIT] name={name} event_keys={keys} fp={fp}")
 
-    ok, msg = validate_candidate_tests(target_dir, entry_script, initial_tests)
+    ok, msg = validate_candidate_tests(target_dir, entry_script, initial_tests, contract=contract_dict)
     if not ok:
         logger.error("[LLM] Initial tests validation failed: %s", msg)
         raise SystemExit(1)
@@ -339,6 +372,7 @@ def run_llm_trim_loop(
             previous_nonzero_files=coverage_hint.get("num_nonzero_files", 0),
             best_total_lines=best_coverage_total_lines,
             max_new_tests=max_new_tests,
+            approved_contract=contract_dict,
         )
         if not new_tests:
             logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；下一轮仍使用当前套件。", round_idx)
@@ -352,7 +386,7 @@ def run_llm_trim_loop(
             fp = _fingerprint_event(t)
             logger.info(f"[LLM]   [CAND] name={name} event_keys={keys} fp={fp}")
 
-        ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests)
+        ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests, contract=contract_dict)
         if not ok:
             logger.warning(
                 "[LLM] 第 %d 轮 | 候选用例预校验失败: %s — 本批不写入 data.json。",

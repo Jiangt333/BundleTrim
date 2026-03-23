@@ -1,0 +1,124 @@
+"""Unit tests for AST summary, contract schema, and fixture materializer (no LLM)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+from ast_event_summary import build_summary
+from contract_schema import inject_static_grounding, validate_contract, validate_tests_path_fields
+from fixture_materializer import (
+    FIXTURE_REF_RE,
+    deep_resolve_placeholders,
+    materialize_and_resolve_tests,
+    materialize_fixtures,
+)
+
+
+class TestTwoPhaseContract(unittest.TestCase):
+    def test_build_summary_event_keys_branch_io(self):
+        src = """
+def handler(event, context):
+    if event.get("foo"):
+        pass
+    x = event["bar"]
+    try:
+        open("x")
+    except Exception:
+        pass
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(src)
+            p = f.name
+        try:
+            s = build_summary(p)
+            self.assertEqual(s["handler_name"], "handler")
+            self.assertIn("foo", s["event_keys"])
+            self.assertIn("bar", s["event_keys"])
+            self.assertIs(s["event_get_dynamic"], False)
+            kinds = {h["kind"] for h in s["branch_hints"]}
+            self.assertIn("if", kinds)
+            self.assertIn("try", kinds)
+            self.assertIn("file_read", s["io_hints"])
+        finally:
+            os.unlink(p)
+
+    def test_build_summary_dynamic_get(self):
+        src = """
+def handler(event, context):
+    k = "dyn"
+    event.get(k)
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(src)
+            p = f.name
+        try:
+            s = build_summary(p)
+            self.assertIs(s["event_get_dynamic"], True)
+        finally:
+            os.unlink(p)
+
+    def test_validate_contract_and_path_fields(self):
+        ast_summary = {"event_keys": ["p", "n"], "branch_hints": [{"kind": "if"}], "event_get_dynamic": False}
+        contract = {
+            "schema_version": 1,
+            "lambda_hint": {"handler": "handler", "event_top_level_keys": ["p", "n"]},
+            "static_grounding": {},
+            "extra_keys_allowed": [],
+            "branches": [],
+            "event_rules": {"required_keys": ["p", "n"], "types": {"p": "string", "n": "string"}},
+            "fixtures": {
+                "d1": {
+                    "kind": "directory_with_files",
+                    "relative_root": ".autotrim_fixtures/d1",
+                    "files": {"a.txt": {"encoding": "text", "data": "hi"}},
+                }
+            },
+            "fixtures_extra": {
+                "bad": {"kind": "path_literal", "path": "__NONEXISTENT__"},
+            },
+            "path_fields": [{"event_key": "p", "allowed": ["@fixture:d1"]}],
+            "negative_tests": [],
+        }
+        inject_static_grounding(contract, ast_summary)
+        ok, err = validate_contract(contract, ast_summary)
+        self.assertTrue(ok, err)
+
+        tests = [{"name": "t1", "event": {"p": "@fixture:d1", "n": "x"}, "context": {}}]
+        ok2, err2 = validate_tests_path_fields(tests, contract)
+        self.assertTrue(ok2, err2)
+
+        bad_tests = [{"name": "t2", "event": {"p": "/tmp/x", "n": "x"}, "context": {}}]
+        ok3, err3 = validate_tests_path_fields(bad_tests, contract)
+        self.assertFalse(ok3)
+
+    def test_materialize_and_resolve(self):
+        contract = {
+            "fixtures": {
+                "d1": {
+                    "kind": "directory_with_files",
+                    "relative_root": ".autotrim_fixtures/d1",
+                    "files": {"a.txt": {"encoding": "text", "data": "hi"}},
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            materialize_fixtures(contract, td)
+            p = os.path.join(td, ".autotrim_fixtures", "d1", "a.txt")
+            self.assertTrue(os.path.isfile(p))
+            tests = [{"name": "t", "event": {"path": "@fixture:d1"}, "context": {}}]
+            out = materialize_and_resolve_tests(tests, contract, td)
+            self.assertEqual(out[0]["event"]["path"], os.path.join(td, ".autotrim_fixtures", "d1"))
+
+    def test_fixture_ref_regex(self):
+        self.assertTrue(FIXTURE_REF_RE.match("@fixture:abc_1"))
+        self.assertIsNone(FIXTURE_REF_RE.match("@fixture:bad-hyphen"))
+
+    def test_deep_resolve_preserves_non_fixture_strings(self):
+        idmap = {"x": "/abs/x"}
+        self.assertEqual(deep_resolve_placeholders({"k": "plain"}, idmap)["k"], "plain")
+
+
+if __name__ == "__main__":
+    unittest.main()

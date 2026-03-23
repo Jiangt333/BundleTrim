@@ -21,6 +21,11 @@ DEFAULT_BASE_URL = os.environ.get("AUTO_TRIMMER_LLM_BASE_URL", "https://api.open
 DEFAULT_API_KEY = os.environ.get("AUTO_TRIMMER_LLM_API_KEY", "")
 
 
+def contract_phase_model() -> str:
+    """Stage-1 contract generation model; falls back to AUTO_TRIMMER_LLM_MODEL."""
+    return (os.environ.get("AUTO_TRIMMER_LLM_MODEL_CONTRACT") or "").strip() or DEFAULT_MODEL
+
+
 def _extract_event_key_strings(lambda_source: str) -> List[str]:
     """
     Heuristic: find event["key"] / event['key'] in the handler/module source.
@@ -84,7 +89,7 @@ def _llm_http_max_attempts() -> int:
     return max(1, min(n, 10))
 
 
-def _call_openai_chat(messages: List[Dict[str, str]]) -> str:
+def _call_openai_chat(messages: List[Dict[str, str]], model: Optional[str] = None) -> str:
     """
     Call OpenAI-compatible chat completion API via HTTP.
     Expects an OpenAI-compatible response with:
@@ -100,8 +105,9 @@ def _call_openai_chat(messages: List[Dict[str, str]]) -> str:
         )
 
     url = DEFAULT_BASE_URL.rstrip("/") + "/chat/completions"
+    use_model = (model or "").strip() or DEFAULT_MODEL
     payload = {
-        "model": DEFAULT_MODEL,
+        "model": use_model,
         "messages": messages,
         # Ask model to format JSON; some providers honor response_format.
         "response_format": {"type": "json_object"},
@@ -232,6 +238,47 @@ Lambda source:
 ```
 """
 
+CONTRACT_TESTS_SYSTEM_PROMPT = (
+    "You are an expert test generator for serverless Python lambdas. "
+    "You must only output valid JSON with key \"tests\" (array). "
+    "Each test has name, event, context. For any path-like event field listed in path_fields of the "
+    "approved contract, values MUST be exactly one of the allowed strings (usually @fixture:id). "
+    "Cover branch ids from the contract when possible (you may set context._autotrim_branch_ids). "
+    "Do not use bare absolute paths like /tmp/.... Do not include explanations."
+)
+
+CONTRACT_TESTS_PROMPT_TEMPLATE = """
+Generate initial test cases strictly according to this APPROVED test contract (JSON):
+
+```json
+{contract_json}
+```
+
+Constraints:
+- Output JSON with key "tests": array of test objects with "name", "event", "context".
+- Obey path_fields: each listed event_key must use only values from "allowed" (typically @fixture:...).
+- Prefer covering branches[].id / descriptions from the contract.
+- Negative / expect_failure cases: only if the contract explicitly describes them for LLM output; otherwise omit.
+
+Lambda source:
+```python
+{lambda_source}
+```
+
+Optional requirements:
+```
+{requirements}
+```
+"""
+
+ADDITIONAL_WITH_CONTRACT_BLOCK = """
+
+APPROVED test contract (must still obey path_fields and fixtures):
+```json
+{contract_json}
+```
+"""
+
 
 def generate_initial_tests(
     lambda_path: str,
@@ -258,13 +305,53 @@ def generate_initial_tests(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
-    content = _call_openai_chat(messages)
+    content = _call_openai_chat(messages, model=None)
     parsed = _safe_extract_first_json_object(content)
     tests = parsed.get("tests", [])
     if not isinstance(tests, list):
         raise ValueError("LLM output missing tests array")
 
     # Post-process: limit + basic shape checks
+    out: List[Dict[str, Any]] = []
+    for t in tests[:max_tests]:
+        if not isinstance(t, dict):
+            continue
+        if "name" not in t or "event" not in t or "context" not in t:
+            continue
+        out.append(t)
+    return out
+
+
+def generate_tests_from_contract(
+    lambda_path: str,
+    approved_contract: Dict[str, Any],
+    requirements_path: Optional[str],
+    max_tests: int,
+) -> List[Dict[str, Any]]:
+    with open(lambda_path, "r", encoding="utf-8") as f:
+        lambda_source = f.read()
+
+    req_text = ""
+    if requirements_path and os.path.isfile(requirements_path):
+        with open(requirements_path, "r", encoding="utf-8") as f:
+            req_text = f.read().strip()
+
+    contract_json = json.dumps(approved_contract, ensure_ascii=False, indent=2)
+    user_prompt = CONTRACT_TESTS_PROMPT_TEMPLATE.format(
+        contract_json=contract_json,
+        lambda_source=lambda_source,
+        requirements=req_text or "(none)",
+    )
+    messages = [
+        {"role": "system", "content": CONTRACT_TESTS_SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    content = _call_openai_chat(messages, model=None)
+    parsed = _safe_extract_first_json_object(content)
+    tests = parsed.get("tests", [])
+    if not isinstance(tests, list):
+        raise ValueError("LLM output missing tests array")
+
     out: List[Dict[str, Any]] = []
     for t in tests[:max_tests]:
         if not isinstance(t, dict):
@@ -284,6 +371,7 @@ def generate_additional_tests(
     previous_nonzero_files: int,
     best_total_lines: int,
     max_new_tests: int,
+    approved_contract: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -305,12 +393,16 @@ def generate_additional_tests(
         existing_tests_json=existing_tests_json,
         lambda_source=lambda_source,
     )
+    if approved_contract is not None:
+        user_prompt += ADDITIONAL_WITH_CONTRACT_BLOCK.format(
+            contract_json=json.dumps(approved_contract, ensure_ascii=False, indent=2)
+        )
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
-    content = _call_openai_chat(messages)
+    content = _call_openai_chat(messages, model=None)
     parsed = _safe_extract_first_json_object(content)
     tests = parsed.get("tests", [])
     if not isinstance(tests, list):
