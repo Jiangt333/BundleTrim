@@ -150,7 +150,7 @@ python main.py --target-dir /path/to/lambda_project
 | 字段 | 含义 |
 |------|------|
 | `event_keys` | `event["k"]`、`event.get("k", ...)` 等；`event` 别名默认：`event`, `e`, `payload`, `data`。`get(变量)` 时 **`event_get_dynamic: true`**，不把变量当 key。 |
-| `branch_hints` | 函数体**第一层** `If` / `Try`：条件源码截断（约 120 字符）+ 行号。 |
+| `branch_hints` | **递归**遍历 handler 体内所有语句块：记录 **`if`**（含 `elif`/`else` 链上每个 `if` 的 **test**）、**`while` 条件**、**`for` / `async for`**（`for tgt in iter` 整句摘要）、**`try:`**、各 **`except`**（类型/`as`）、**`with` 上下文表达式**；Python 3.10+ 还有 **`match` 主题**与各 **`case`**（含 `guard`）。嵌套 **`def` / `class` 体内的控制流也会扫**。每条为 `kind` + `snippet`（约 120 字符）+ `line`。 |
 | `io_hints` | 启发式：`os.walk`、`open(`、`os.path.join`、`Path(` / `pathlib` 等 → 如 `filesystem_walk`, `file_read`。 |
 | `handler_name` | 解析到的 handler 名。 |
 

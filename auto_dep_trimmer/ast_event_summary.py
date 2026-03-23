@@ -1,5 +1,8 @@
 """
 Lightweight static summary from lambda.py for test-contract grounding (no LLM).
+
+branch_hints: recursively collects control-flow conditions from the handler body
+(if / while / for / try-except / with / match-case) so nested and elif chains are included.
 """
 
 from __future__ import annotations
@@ -10,6 +13,9 @@ from typing import Any, Dict, List, Set
 EVENT_ALIASES = frozenset({"event", "e", "payload", "data"})
 
 _SNIPPET_MAX = 120
+
+# Python 3.10+ structural pattern matching
+_MatchAST = getattr(ast, "Match", None)
 
 
 def _event_name(node: ast.AST) -> str | None:
@@ -63,18 +69,129 @@ def _find_handler_function(tree: ast.Module, handler_name: str) -> ast.FunctionD
     return None
 
 
-def _branch_hints_from_body(source: str, body: List[ast.stmt]) -> List[Dict[str, Any]]:
-    hints: List[Dict[str, Any]] = []
-    for stmt in body:
+def _snippet_from_node(source: str, node: ast.AST | None) -> str:
+    """Best-effort short source slice for an AST node."""
+    if node is None:
+        return ""
+    try:
+        seg = ast.get_source_segment(source, node)
+        if seg:
+            return seg.replace("\n", " ").strip()[:_SNIPPET_MAX]
+    except Exception:
+        pass
+    try:
+        return ast.unparse(node).replace("\n", " ").strip()[:_SNIPPET_MAX]
+    except Exception:
+        return ""
+
+
+def _for_loop_snippet(source: str, stmt: ast.For | ast.AsyncFor) -> str:
+    try:
+        tgt = ast.unparse(stmt.target)
+        it = ast.unparse(stmt.iter)
+        prefix = "async for " if isinstance(stmt, ast.AsyncFor) else "for "
+        return (prefix + f"{tgt} in {it}")[:_SNIPPET_MAX]
+    except Exception:
+        return _snippet_from_node(source, stmt.iter)
+
+
+def _except_handler_snippet(source: str, h: ast.ExceptHandler) -> str:
+    if h.type is None:
+        return "except:"
+    typ = _snippet_from_node(source, h.type)
+    if h.name:
+        name = h.name if isinstance(h.name, str) else getattr(h.name, "id", str(h.name))
+        return f"except {typ} as {name}"[:_SNIPPET_MAX]
+    return f"except {typ}"[:_SNIPPET_MAX]
+
+
+def _walk_stmts_for_branch_hints(source: str, stmts: List[ast.stmt], hints: List[Dict[str, Any]]) -> None:
+    """Depth-first over statement lists: record conditions / loop headers / try & except / with / match-case."""
+    for stmt in stmts:
         if isinstance(stmt, ast.If):
-            try:
-                snippet = ast.get_source_segment(source, stmt.test) or ""
-            except Exception:
-                snippet = ""
-            snippet = snippet.replace("\n", " ").strip()[:_SNIPPET_MAX]
-            hints.append({"kind": "if", "snippet": snippet, "line": getattr(stmt, "lineno", 0) or 0})
+            hints.append(
+                {
+                    "kind": "if",
+                    "snippet": _snippet_from_node(source, stmt.test),
+                    "line": getattr(stmt, "lineno", 0) or 0,
+                }
+            )
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+            _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
+        elif isinstance(stmt, ast.While):
+            hints.append(
+                {
+                    "kind": "while",
+                    "snippet": _snippet_from_node(source, stmt.test),
+                    "line": getattr(stmt, "lineno", 0) or 0,
+                }
+            )
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+            _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            hints.append(
+                {
+                    "kind": "for",
+                    "snippet": _for_loop_snippet(source, stmt),
+                    "line": getattr(stmt, "lineno", 0) or 0,
+                }
+            )
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+            _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
         elif isinstance(stmt, ast.Try):
             hints.append({"kind": "try", "snippet": "try:", "line": getattr(stmt, "lineno", 0) or 0})
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+            for handler in stmt.handlers:
+                hints.append(
+                    {
+                        "kind": "except",
+                        "snippet": _except_handler_snippet(source, handler),
+                        "line": getattr(handler, "lineno", 0) or 0,
+                    }
+                )
+                _walk_stmts_for_branch_hints(source, handler.body, hints)
+            _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
+            _walk_stmts_for_branch_hints(source, stmt.finalbody, hints)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                ctx = item.context_expr
+                hints.append(
+                    {
+                        "kind": "with",
+                        "snippet": _snippet_from_node(source, ctx),
+                        "line": getattr(ctx, "lineno", 0) or getattr(stmt, "lineno", 0) or 0,
+                    }
+                )
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+        elif _MatchAST is not None and isinstance(stmt, _MatchAST):  # type: ignore[misc]
+            hints.append(
+                {
+                    "kind": "match",
+                    "snippet": _snippet_from_node(source, stmt.subject),
+                    "line": getattr(stmt, "lineno", 0) or 0,
+                }
+            )
+            for case in stmt.cases:
+                pat = _snippet_from_node(source, case.pattern)
+                if case.guard:
+                    pat = (pat + " if " + _snippet_from_node(source, case.guard))[:_SNIPPET_MAX]
+                hints.append(
+                    {
+                        "kind": "case",
+                        "snippet": pat[:_SNIPPET_MAX],
+                        "line": getattr(case, "lineno", 0) or 0,
+                    }
+                )
+                _walk_stmts_for_branch_hints(source, case.body, hints)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            # Nested definitions: still scan inner body for coverage-relevant control flow
+            _walk_stmts_for_branch_hints(source, stmt.body, hints)
+        # Assign, Return, Expr, Import, ... : no entry; may contain calls visited only via nested blocks above
+
+
+def _branch_hints_from_body(source: str, body: List[ast.stmt]) -> List[Dict[str, Any]]:
+    hints: List[Dict[str, Any]] = []
+    _walk_stmts_for_branch_hints(source, body, hints)
     return hints
 
 

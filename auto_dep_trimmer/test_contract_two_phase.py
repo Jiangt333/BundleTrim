@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 
@@ -37,10 +38,58 @@ def handler(event, context):
             self.assertIn("foo", s["event_keys"])
             self.assertIn("bar", s["event_keys"])
             self.assertIs(s["event_get_dynamic"], False)
-            kinds = {h["kind"] for h in s["branch_hints"]}
-            self.assertIn("if", kinds)
-            self.assertIn("try", kinds)
+            kind_set = {h["kind"] for h in s["branch_hints"]}
+            self.assertIn("if", kind_set)
+            self.assertIn("try", kind_set)
+            self.assertIn("except", kind_set)
             self.assertIn("file_read", s["io_hints"])
+        finally:
+            os.unlink(p)
+
+    def test_branch_hints_recursion_while_for_elif(self):
+        src = """
+def handler(event, context):
+    if event.get("a"):
+        pass
+    elif event.get("b"):
+        while event.get("n", 0) < 1:
+            pass
+    for i in (1, 2):
+        if i:
+            pass
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(src)
+            p = f.name
+        try:
+            s = build_summary(p)
+            kinds = [h["kind"] for h in s["branch_hints"]]
+            self.assertEqual(
+                kinds,
+                ["if", "if", "while", "for", "if"],
+                msg=s["branch_hints"],
+            )
+        finally:
+            os.unlink(p)
+
+    @unittest.skipIf(sys.version_info < (3, 10), "structural pattern matching requires 3.10+")
+    def test_branch_hints_match_case(self):
+        src = """
+def handler(event, context):
+    match event.get("kind"):
+        case "x" if True:
+            pass
+        case _:
+            pass
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(src)
+            p = f.name
+        try:
+            s = build_summary(p)
+            kinds = [h["kind"] for h in s["branch_hints"]]
+            self.assertIn("match", kinds)
+            self.assertGreaterEqual(kinds.count("case"), 2)
         finally:
             os.unlink(p)
 
