@@ -1,7 +1,6 @@
 """
-LLM-driven outer loop: generate/expand data.json, run trim_pipeline each round,
-stop on a weighted composite shrink score (AST semantic stmts / nonempty lines / package exports).
-Bytes remain logged as a reference metric.
+LLM-driven outer loop: expand data.json at the start of each outer round (round>=2), then run trim_pipeline,
+stop on a weighted composite shrink score (AST / nonempty lines / package exports / bytes).
 Invoked from main.py when --with-llm is set.
 """
 
@@ -241,14 +240,18 @@ def _composite_cumulative_shrink(
     nonempty_after: int,
     initial_attrs: int,
     attrs_after: int,
+    initial_bytes: int,
+    bytes_after: int,
     w_ast: float,
     w_nonempty: float,
     w_attrs: float,
+    w_bytes: float,
 ) -> float:
     ra = (initial_ast - ast_after) / initial_ast if initial_ast else 0.0
     rl = (initial_nonempty - nonempty_after) / initial_nonempty if initial_nonempty else 0.0
     rattr = (initial_attrs - attrs_after) / initial_attrs if initial_attrs else 0.0
-    return w_ast * ra + w_nonempty * rl + w_attrs * rattr
+    rb = (initial_bytes - bytes_after) / initial_bytes if initial_bytes else 0.0
+    return w_ast * ra + w_nonempty * rl + w_attrs * rattr + w_bytes * rb
 
 
 def _coverage_total_lines(covered_lines_map: Dict[str, set]) -> int:
@@ -444,12 +447,12 @@ def run_llm_trim_loop(
       AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 3) — stop after this many outer rounds without
         improvement in weighted cumulative shrink (AST semantic stmts / nonempty lines / pkg exports).
       AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min delta on composite_cumulative to count as improvement.
-      AUTO_TRIMMER_COMPOSITE_W_AST / _W_NONEMPTY / _W_ATTRS — weights (default 0.6 / 0.3 / 0.1), renormalized to sum 1.
+      AUTO_TRIMMER_COMPOSITE_W_AST / _W_NONEMPTY / _W_ATTRS / _W_BYTES — weights (default 0.38 / 0.27 / 0.10 / 0.25, sum=1); if any set via env, all are renormalized to sum 1.
       AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
       AUTO_TRIMMER_MAX_TRIM_PASSES (default 3) — inner Tracer→HDD passes per outer round.
       AUTO_TRIMMER_LLM_MAX_ROUNDS (default 50) — safety fuse on outer rounds.
 
-    Bytes (total_py_bytes) are logged for reference; stop/no_improve is driven by composite_cumulative.
+    stop/no_improve is driven by composite_cumulative (includes bytes).
     """
     no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3)
     improve_eps = _env_float("AUTO_TRIMMER_LLM_IMPROVE_EPS", 0.001)
@@ -547,17 +550,24 @@ def run_llm_trim_loop(
         raise SystemExit(1)
 
     excl = {os.path.basename(entry_script), "lambda.py", "lambda_autotrim_entry.py"}
-    w_ast = _env_float("AUTO_TRIMMER_COMPOSITE_W_AST", 0.6)
-    w_nonempty = _env_float("AUTO_TRIMMER_COMPOSITE_W_NONEMPTY", 0.3)
-    w_attrs = _env_float("AUTO_TRIMMER_COMPOSITE_W_ATTRS", 0.1)
-    w_sum = w_ast + w_nonempty + w_attrs
+    # Default weights sum to 1.0: AST (structure) > nonempty ≈ bytes > pkg exports (API surface).
+    w_ast = _env_float("AUTO_TRIMMER_COMPOSITE_W_AST", 0.38)
+    w_nonempty = _env_float("AUTO_TRIMMER_COMPOSITE_W_NONEMPTY", 0.27)
+    w_attrs = _env_float("AUTO_TRIMMER_COMPOSITE_W_ATTRS", 0.10)
+    w_bytes = _env_float("AUTO_TRIMMER_COMPOSITE_W_BYTES", 0.25)
+    w_sum = w_ast + w_nonempty + w_attrs + w_bytes
     if w_sum <= 0:
-        w_ast, w_nonempty, w_attrs = 0.6, 0.3, 0.1
-    else:
-        w_ast, w_nonempty, w_attrs = w_ast / w_sum, w_nonempty / w_sum, w_attrs / w_sum
+        w_ast, w_nonempty, w_attrs, w_bytes = 0.38, 0.27, 0.10, 0.25
+        w_sum = w_ast + w_nonempty + w_attrs + w_bytes
+    w_ast, w_nonempty, w_attrs, w_bytes = (
+        w_ast / w_sum,
+        w_nonempty / w_sum,
+        w_attrs / w_sum,
+        w_bytes / w_sum,
+    )
 
     bytes_before = total_py_bytes(target_dir, exclude_names=excl)
-    initial_py_bytes = bytes_before  # 累计字节分母（参考）
+    initial_py_bytes = bytes_before  # 累计字节分母（计入综合加权）
     lines_before, nonempty_lines_before = total_py_lines(target_dir, exclude_names=excl)
     initial_py_lines = lines_before
     initial_nonempty_lines = nonempty_lines_before
@@ -568,11 +578,13 @@ def run_llm_trim_loop(
 
     no_improve = 0
     best_bytes = bytes_before
-    best_composite: Optional[float] = None  # weighted cumulative shrink vs initial (AST/lines/attrs)
+    best_composite: Optional[float] = None  # weighted cumulative shrink vs initial (incl. bytes)
     best_coverage_total_lines = 0
     prev_cov_lines: Optional[int] = None
     prev_cov_nz: Optional[int] = None
-    last_llm_accepted: List[Dict[str, Any]] = []  # 上一轮采纳的 LLM 新用例（供本轮 log 说明）
+    last_llm_accepted: List[Dict[str, Any]] = []  # 本轮开头采纳的 LLM 新用例（round>=2，供 log）
+    last_coverage_hint: Dict[str, Any] = {}
+    last_prev_total_lines = 0
 
     logger.info(
         "[LLM] Loop config: no_improve_rounds=%d improve_eps=%g max_new_tests=%d max_trim_passes=%d max_rounds_fuse=%d",
@@ -582,21 +594,90 @@ def run_llm_trim_loop(
         max_trim_passes,
         max_rounds_fuse,
     )
-    logger.info("[LLM] baseline total_py_bytes=%d (参考)", initial_py_bytes)
+    logger.info("[LLM] baseline total_py_bytes=%d (计入综合加权)", initial_py_bytes)
     logger.info(
         "[LLM] baseline metrics: nonempty_lines=%d ast_semantic_stmts=%d pkg_export_attrs=%d "
-        "| composite weights: ast=%.2f nonempty=%.2f attrs=%.2f",
+        "| composite weights: ast=%.4f nonempty=%.4f attrs=%.4f bytes=%.4f",
         initial_nonempty_lines,
         initial_ast_stmts,
         initial_attrs,
         w_ast,
         w_nonempty,
         w_attrs,
+        w_bytes,
     )
 
     for round_idx in range(1, max_rounds_fuse + 1):
-        n_tests, test_names = _load_tests_summary(data_path)
         _log_round_separator(logger, round_idx, "开始")
+
+        if round_idx >= 2:
+            _log_round_separator(logger, round_idx, "LLM 生成本轮用例（trim 前）")
+            with open(data_path, "r", encoding="utf-8") as f:
+                current_data = json.load(f)
+            existing_tests = current_data.get("tests", [])
+            if not isinstance(existing_tests, list):
+                existing_tests = []
+
+            logger.info(
+                "[LLM] 第 %d 轮 | 调用 LLM 前的覆盖基线: total_lines=%d nonzero_files=%d (将写入 prompt)",
+                round_idx,
+                last_prev_total_lines,
+                int(last_coverage_hint.get("num_nonzero_files") or 0),
+            )
+            logger.info("[LLM] 第 %d 轮 | Generating additional tests (before trim)...", round_idx)
+            new_tests = generate_additional_tests(
+                lambda_path=lambda_script,
+                existing_tests=existing_tests,
+                requirements_path=requirements_path,
+                coverage_hint=last_coverage_hint,
+                previous_total_lines=last_prev_total_lines,
+                previous_nonzero_files=last_coverage_hint.get("num_nonzero_files", 0),
+                best_total_lines=best_coverage_total_lines,
+                max_new_tests=max_new_tests,
+                approved_contract=contract_dict,
+            )
+            if not new_tests:
+                logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
+                last_llm_accepted = []
+            else:
+                logger.info("[LLM] 第 %d 轮 | LLM 候选新用例: %d 条", round_idx, len(new_tests))
+                for t in new_tests:
+                    name = t.get("name", "<?>")
+                    keys = _event_keys_from_test(t)
+                    fp = _fingerprint_event(t)
+                    logger.info(f"[LLM]   [CAND] name={name} event_keys={keys} fp={fp}")
+
+                ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests, contract=contract_dict)
+                if not ok:
+                    logger.warning(
+                        "[LLM] 第 %d 轮 | 候选用例预校验失败: %s — 本批不写入 data.json。",
+                        round_idx,
+                        msg,
+                    )
+                    last_llm_accepted = []
+                else:
+                    next_tests = existing_tests + new_tests
+                    if contract_dict is not None:
+                        from fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
+
+                        materialize_fixtures(contract_dict, target_dir)
+                        next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
+
+                    if use_test_contract and contract_dict is not None and not has_except_handlers:
+                        next_tests = [t for t in next_tests if not t.get("expect_failure")]
+
+                    current_data["tests"] = next_tests
+                    with open(data_path, "w", encoding="utf-8") as f:
+                        json.dump(current_data, f, ensure_ascii=False, indent=2)
+                    last_llm_accepted = list(new_tests)
+                    logger.info(
+                        "[LLM] 第 %d 轮 | 已采纳 LLM 新用例=%d 条，累计用例=%d",
+                        round_idx,
+                        len(new_tests),
+                        len(current_data["tests"]),
+                    )
+
+        n_tests, test_names = _load_tests_summary(data_path)
         logger.info(
             "[LLM] 第 %d 轮 | 当前 data.json 用例数=%d | 用例名: %s",
             round_idx,
@@ -606,7 +687,7 @@ def run_llm_trim_loop(
         if last_llm_accepted:
             acc_names = [str(t.get("name", "<?>")) for t in last_llm_accepted]
             logger.info(
-                "[LLM] 第 %d 轮 | 其中上一轮 LLM 新增并已采纳 %d 条: %s",
+                "[LLM] 第 %d 轮 | 其中本轮开头 LLM 新增并已采纳 %d 条: %s",
                 round_idx,
                 len(last_llm_accepted),
                 ", ".join(acc_names[:15]) + (" ..." if len(acc_names) > 15 else ""),
@@ -664,12 +745,19 @@ def run_llm_trim_loop(
             nonempty_lines_after,
             initial_attrs,
             attrs_after_count,
+            initial_py_bytes,
+            bytes_after,
             w_ast,
             w_nonempty,
             w_attrs,
+            w_bytes,
         )
+        round_bytes_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
         round_composite = (
-            w_ast * round_ast_ratio + w_nonempty * round_nonempty_ratio + w_attrs * round_attr_ratio
+            w_ast * round_ast_ratio
+            + w_nonempty * round_nonempty_ratio
+            + w_attrs * round_attr_ratio
+            + w_bytes * round_bytes_ratio
         )
 
         coverage_hint = artifacts.get("coverage_hint") or {}
@@ -677,7 +765,11 @@ def run_llm_trim_loop(
         cov_nz = int(coverage_hint.get("num_nonzero_files") or 0)
         cov_lib_files = int(coverage_hint.get("num_files_in_lib") or 0)
 
-        _log_round_separator(logger, round_idx, "Tracer 后 · 覆盖率与瘦身率")
+        best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
+        last_coverage_hint = dict(coverage_hint)
+        last_prev_total_lines = prev_total_lines
+
+        _log_round_separator(logger, round_idx, "本轮 trim 结束 · 覆盖率与瘦身率")
         logger.info(
             "[LLM] 第 %d 轮 | 瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d bytes)",
             round_idx,
@@ -744,17 +836,17 @@ def run_llm_trim_loop(
         o_fail = int(ost.get("fail_nonzero", 0) or 0)
         o_to = int(ost.get("timeouts", 0) or 0)
         strict_rate = (o_strict / o_att) if o_att else 0.0
-        lenient_rate = ((o_strict + o_to) / o_att) if o_att else 0.0
+        timeout_rate = (o_to / o_att) if o_att else 0.0
         logger.info(
             "[LLM] 第 %d 轮 | HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
-            "| strict_ok_rate=%.4f%% lenient_ok_rate=%.4f%% (timeouts 计入宽松成功)",
+            "| strict_ok_rate=%.4f%% timeout_rate=%.4f%% (timeout 视为失败，不保留剪枝)",
             round_idx,
             o_att,
             o_strict,
             o_fail,
             o_to,
             strict_rate * 100.0,
-            lenient_rate * 100.0,
+            timeout_rate * 100.0,
         )
 
         logger.info(
@@ -778,14 +870,14 @@ def run_llm_trim_loop(
             logger.info("[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: (第一轮，无上一轮可比)", round_idx)
 
         logger.info(
-            "[LLM] 第 %d 轮 | 参考: 历史最佳 total_py_bytes=%d | 历史最佳 composite_cumulative=%s | "
+            "[LLM] 第 %d 轮 | 历史最佳 total_py_bytes=%d | 历史最佳 composite_cumulative=%s | "
             "本 no_improve 计数将在本段后更新",
             round_idx,
             best_bytes,
             f"{best_composite:.6f}" if best_composite is not None else "n/a",
         )
 
-        # Stop driver: weighted cumulative shrink vs initial (bytes 仅作参考 best_bytes)
+        # Stop driver: weighted cumulative shrink vs initial (含 bytes)
         meaningful_round = improve_eps <= 0 or round_composite >= improve_eps
         if best_composite is None:
             best_composite = composite_cumulative
@@ -806,7 +898,7 @@ def run_llm_trim_loop(
             no_improve = 0
             logger.info(
                 "[LLM] 第 %d 轮 | 刷新综合瘦身最佳: composite_cumulative=%.6f (本轮加权=%.6f), "
-                "参考 best_bytes=%d, no_improve 归零",
+                "best_bytes=%d, no_improve 归零",
                 round_idx,
                 best_composite,
                 round_composite,
@@ -816,7 +908,7 @@ def run_llm_trim_loop(
             no_improve += 1
             logger.info(
                 "[LLM] 第 %d 轮 | 未刷新综合瘦身最佳 best_composite=%.6f, no_improve=%d/%d "
-                "(本轮加权=%.6f, meaningful_round=%s, 参考 bytes 本轮=%.4f%%)",
+                "(本轮加权=%.6f, meaningful_round=%s, bytes 本轮=%.4f%%)",
                 round_idx,
                 best_composite,
                 no_improve,
@@ -844,86 +936,8 @@ def run_llm_trim_loop(
             )
             break
 
-        with open(data_path, "r", encoding="utf-8") as f:
-            current_data = json.load(f)
-        existing_tests = current_data.get("tests", [])
-        if not isinstance(existing_tests, list):
-            existing_tests = []
-
-        best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
-
-        _log_round_separator(logger, round_idx, "LLM 生成下一轮用例")
-        logger.info(
-            "[LLM] 第 %d 轮 | 调用 LLM 前的覆盖基线: total_lines=%d nonzero_files=%d (将写入 prompt)",
-            round_idx,
-            prev_total_lines,
-            cov_nz,
-        )
-        logger.info("[LLM] 第 %d 轮 | Generating additional tests...", round_idx)
-        new_tests = generate_additional_tests(
-            lambda_path=lambda_script,
-            existing_tests=existing_tests,
-            requirements_path=requirements_path,
-            coverage_hint=coverage_hint,
-            previous_total_lines=prev_total_lines,
-            previous_nonzero_files=coverage_hint.get("num_nonzero_files", 0),
-            best_total_lines=best_coverage_total_lines,
-            max_new_tests=max_new_tests,
-            approved_contract=contract_dict,
-        )
-        if not new_tests:
-            logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；下一轮仍使用当前套件。", round_idx)
-            last_llm_accepted = []
-            continue
-
-        logger.info("[LLM] 第 %d 轮 | LLM 候选新用例: %d 条", round_idx, len(new_tests))
-        for t in new_tests:
-            name = t.get("name", "<?>")
-            keys = _event_keys_from_test(t)
-            fp = _fingerprint_event(t)
-            logger.info(f"[LLM]   [CAND] name={name} event_keys={keys} fp={fp}")
-
-        ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests, contract=contract_dict)
-        if not ok:
-            logger.warning(
-                "[LLM] 第 %d 轮 | 候选用例预校验失败: %s — 本批不写入 data.json。",
-                round_idx,
-                msg,
-            )
-            last_llm_accepted = []
-            continue
-
-        next_tests = existing_tests + new_tests
-        if contract_dict is not None:
-            from fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
-
-            materialize_fixtures(contract_dict, target_dir)
-            next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
-
-        if use_test_contract and contract_dict is not None and not has_except_handlers:
-            # Drop any negative/expect_failure tests from the LLM output.
-            next_tests = [t for t in next_tests if not t.get("expect_failure")]
-
-        current_data["tests"] = next_tests
-        with open(data_path, "w", encoding="utf-8") as f:
-            json.dump(current_data, f, ensure_ascii=False, indent=2)
-        last_llm_accepted = list(new_tests)
-        logger.info(
-            "[LLM] 第 %d 轮 | 已采纳 LLM 新用例=%d 条，累计用例=%d",
-            round_idx,
-            len(new_tests),
-            len(current_data["tests"]),
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 覆盖率说明: 每条新用例不单独跑 Tracer；"
-            "下一轮「第 %d 轮 · Tracer 后」将输出**全量套件**覆盖，"
-            "「相对上一轮 Δ」可反映加入本批 LLM 用例后的整体覆盖变化。",
-            round_idx,
-            round_idx + 1,
-        )
-
     logger.info(
-        "[LLM] Outer loop finished. Final best total_py_bytes=%d (参考), best_composite=%s",
+        "[LLM] Outer loop finished. Final best total_py_bytes=%d (历史最小), best_composite=%s",
         best_bytes,
         f"{best_composite:.6f}" if best_composite is not None else "n/a",
     )

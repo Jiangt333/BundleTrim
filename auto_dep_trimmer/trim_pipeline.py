@@ -164,7 +164,10 @@ def run_trim_passes(
             if symbol_graph.live_symbols.get(info.module_name)
         }
         hdd = HDDController(entry_script, library_paths, protected_files=protected_files)
-        success = hdd.prune(covered_lines_map)
+        try:
+            success = hdd.prune(covered_lines_map)
+        finally:
+            hdd.cleanup()
         st = hdd.get_oracle_stats()
         for k in oracle_stats_total:
             oracle_stats_total[k] += int(st.get(k, 0))
@@ -180,7 +183,6 @@ def run_trim_passes(
                 "oracle_stats": dict(oracle_stats_total),
             }
 
-        hdd.cleanup()
         _cleanup_original_backups(library_paths)
         _backup_original_libraries(library_paths)
 

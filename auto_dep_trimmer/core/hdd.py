@@ -317,9 +317,11 @@ class HDDController:
         except subprocess.TimeoutExpired:
             self._oracle_stats["timeouts"] += 1
             self._last_oracle_error = "timeout"
-            # Treat timeout as a soft success to avoid hanging on long-running lambdas.
-            self.logger.warning("HDD oracle run timed out; treating as success for this iteration.")
-            return True
+            self.logger.error(
+                "HDD oracle run timed out (limit=%ds); treating as failure — prune trial will roll back.",
+                60,
+            )
+            return False
 
     def prune(self, covered_files=None):
         self.logger.info("Starting HDD pruning (Fast + Detailed HDD)...")
