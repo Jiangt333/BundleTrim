@@ -64,6 +64,42 @@ def _event_hash(event: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
+def _branch_hint_limit() -> int:
+    raw = (os.environ.get("AUTO_TRIMMER_LLM_BRANCH_HINT_LIMIT") or "30").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 30
+    return max(1, min(n, 200))
+
+
+def _select_and_log_branch_hints(branch_hints: List[Dict[str, Any]], phase: str) -> str:
+    lim = _branch_hint_limit()
+    selected = branch_hints[:lim]
+    _LLM_LOG.info(
+        "[LLM tests] %s branch_hints injected: %d/%d (limit=%d)",
+        phase,
+        len(selected),
+        len(branch_hints),
+        lim,
+    )
+    for i, h in enumerate(selected, start=1):
+        if not isinstance(h, dict):
+            continue
+        kind = str(h.get("kind", "?"))
+        line = int(h.get("line", 0) or 0)
+        snippet = str(h.get("snippet", "")).strip().replace("\n", " ")
+        _LLM_LOG.info(
+            "[LLM tests]   [%s hint %d] kind=%s line=%d snippet=%s",
+            phase,
+            i,
+            kind,
+            line,
+            snippet[:160],
+        )
+    return json.dumps(selected, ensure_ascii=False)
+
+
 def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     """
     Extract the first top-level JSON object from model output.
@@ -346,7 +382,7 @@ def generate_initial_tests(
     event_keys = _extract_event_key_strings(lambda_source)
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
-    branch_hints_json = json.dumps(branch_hints[:30], ensure_ascii=False)
+    branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="initial")
 
     user_prompt = INITIAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
@@ -444,7 +480,7 @@ def generate_additional_tests(
     event_keys = _extract_event_key_strings(lambda_source)
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
-    branch_hints_json = json.dumps(branch_hints[:30], ensure_ascii=False)
+    branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="additional")
 
     existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
