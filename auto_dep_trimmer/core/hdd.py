@@ -218,6 +218,11 @@ class HDDController:
             "fail_nonzero": 0,
             "timeouts": 0,
         }
+        self.oracle_timeout_seconds = int(
+            (os.environ.get("AUTO_TRIMMER_HDD_ORACLE_TIMEOUT_SECONDS") or "180").strip() or "180"
+        )
+        if self.oracle_timeout_seconds <= 0:
+            self.oracle_timeout_seconds = 180
 
         self._package_roots = {}
         for lp in self.library_paths:
@@ -265,6 +270,9 @@ class HDDController:
         """Snapshot of oracle counters for this HDD run (after prune returns)."""
         return dict(self._oracle_stats)
 
+    def get_last_oracle_error(self) -> str:
+        return self._last_oracle_error or ""
+
     def _restore(self):
         for lp, bp in zip(self.library_paths, self.backup_paths):
             if not os.path.exists(bp):
@@ -289,7 +297,7 @@ class HDDController:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
-                timeout=60,
+                timeout=self.oracle_timeout_seconds,
                 cwd=script_dir,
             )
             out = (ret.stdout or b"").decode("utf-8", errors="replace")
@@ -319,7 +327,7 @@ class HDDController:
             self._last_oracle_error = "timeout"
             self.logger.error(
                 "HDD oracle run timed out (limit=%ds); treating as failure — prune trial will roll back.",
-                60,
+                self.oracle_timeout_seconds,
             )
             return False
 

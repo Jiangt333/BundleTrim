@@ -701,6 +701,43 @@ def run_llm_trim_loop(
             max_trim_passes=max_trim_passes,
         )
         if not success:
+            fail_ost = artifacts.get("oracle_stats") or {}
+            fail_att = int(fail_ost.get("attempts", 0) or 0)
+            fail_strict = int(fail_ost.get("pass_strict", 0) or 0)
+            fail_nonzero = int(fail_ost.get("fail_nonzero", 0) or 0)
+            fail_to = int(fail_ost.get("timeouts", 0) or 0)
+            fail_strict_rate = (fail_strict / fail_att) if fail_att else 0.0
+            fail_to_rate = (fail_to / fail_att) if fail_att else 0.0
+            fail_cov = artifacts.get("coverage_hint") or {}
+            fail_cov_total = _coverage_total_lines(artifacts.get("pass_covered") or {})
+            fail_cov_nz = int(fail_cov.get("num_nonzero_files") or 0)
+            fail_cov_lib = int(fail_cov.get("num_files_in_lib") or 0)
+            failure_reason = str(artifacts.get("failure_reason") or "unknown")
+
+            _log_round_separator(logger, round_idx, "本轮 trim 失败 · 指标快照")
+            logger.error(
+                "[LLM] 第 %d 轮 | HDD oracle(失败快照): attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
+                "| strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
+                round_idx,
+                fail_att,
+                fail_strict,
+                fail_nonzero,
+                fail_to,
+                fail_strict_rate * 100.0,
+                fail_to_rate * 100.0,
+            )
+            logger.error(
+                "[LLM] 第 %d 轮 | 覆盖率(失败快照): 覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
+                round_idx,
+                fail_cov_total,
+                fail_cov_nz,
+                fail_cov_lib,
+            )
+            logger.error(
+                "[LLM] 第 %d 轮 | 失败原因定位: %s",
+                round_idx,
+                failure_reason[:1500],
+            )
             logger.error("[LLM] Trim round failed; stop.")
             break
 

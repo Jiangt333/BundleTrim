@@ -169,6 +169,7 @@ def run_trim_passes(
         finally:
             hdd.cleanup()
         st = hdd.get_oracle_stats()
+        last_hdd_error = hdd.get_last_oracle_error()
         for k in oracle_stats_total:
             oracle_stats_total[k] += int(st.get(k, 0))
         logger.info("[HDD] 阶段结束")
@@ -180,7 +181,9 @@ def run_trim_passes(
             return False, {
                 "pass_idx": pass_idx,
                 "pass_covered": last_covered,
+                "coverage_hint": _compute_coverage_hint(last_covered, library_paths),
                 "oracle_stats": dict(oracle_stats_total),
+                "failure_reason": last_hdd_error,
             }
 
         _cleanup_original_backups(library_paths)
