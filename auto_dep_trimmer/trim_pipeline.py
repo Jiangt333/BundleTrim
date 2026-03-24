@@ -81,6 +81,12 @@ def run_trim_passes(
     last_covered: Dict[str, Any] = {}
     last_target_usage: Dict[str, Any] = {}
     last_hint: Dict[str, Any] = {}
+    oracle_stats_total: Dict[str, int] = {
+        "attempts": 0,
+        "pass_strict": 0,
+        "fail_nonzero": 0,
+        "timeouts": 0,
+    }
 
     for pass_idx in range(1, max_trim_passes + 1):
         logger.info(f"=== Trim pass {pass_idx}/{max_trim_passes} ===")
@@ -159,13 +165,20 @@ def run_trim_passes(
         }
         hdd = HDDController(entry_script, library_paths, protected_files=protected_files)
         success = hdd.prune(covered_lines_map)
+        st = hdd.get_oracle_stats()
+        for k in oracle_stats_total:
+            oracle_stats_total[k] += int(st.get(k, 0))
         logger.info("[HDD] 阶段结束")
 
         if not success:
             _restore_original_libraries(library_paths)
             _cleanup_original_backups(library_paths)
             logger.error("Trimming failed or broke the script. Check logs.")
-            return False, {"pass_idx": pass_idx, "pass_covered": last_covered}
+            return False, {
+                "pass_idx": pass_idx,
+                "pass_covered": last_covered,
+                "oracle_stats": dict(oracle_stats_total),
+            }
 
         hdd.cleanup()
         _cleanup_original_backups(library_paths)
@@ -185,4 +198,5 @@ def run_trim_passes(
         "last_target_usage": last_target_usage,
         "coverage_hint": last_hint,
         "pass_covered": last_covered,
+        "oracle_stats": dict(oracle_stats_total),
     }

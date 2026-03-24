@@ -211,6 +211,13 @@ class HDDController:
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._last_oracle_error = None
         self._oracle_case_list_logged = False
+        # Oracle run statistics for this HDDController instance (one inner trim pass).
+        self._oracle_stats = {
+            "attempts": 0,
+            "pass_strict": 0,
+            "fail_nonzero": 0,
+            "timeouts": 0,
+        }
 
         self._package_roots = {}
         for lp in self.library_paths:
@@ -246,6 +253,18 @@ class HDDController:
                     continue
                 shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
+    def _reset_oracle_stats(self) -> None:
+        self._oracle_stats = {
+            "attempts": 0,
+            "pass_strict": 0,
+            "fail_nonzero": 0,
+            "timeouts": 0,
+        }
+
+    def get_oracle_stats(self) -> dict:
+        """Snapshot of oracle counters for this HDD run (after prune returns)."""
+        return dict(self._oracle_stats)
+
     def _restore(self):
         for lp, bp in zip(self.library_paths, self.backup_paths):
             if not os.path.exists(bp):
@@ -262,6 +281,7 @@ class HDDController:
 
     def _test(self):
         self._last_oracle_error = None
+        self._oracle_stats["attempts"] += 1
         try:
             script_dir = os.path.dirname(self.target_script)
             ret = subprocess.run(
@@ -285,14 +305,17 @@ class HDDController:
                         break
 
             if ret.returncode != 0:
+                self._oracle_stats["fail_nonzero"] += 1
                 self._last_oracle_error = snippet[:5000]
                 # Increase truncation to preserve oracle testcase list printed by entry script.
                 self.logger.error(
                     f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:2000]}"
                 )
                 return False
+            self._oracle_stats["pass_strict"] += 1
             return True
         except subprocess.TimeoutExpired:
+            self._oracle_stats["timeouts"] += 1
             self._last_oracle_error = "timeout"
             # Treat timeout as a soft success to avoid hanging on long-running lambdas.
             self.logger.warning("HDD oracle run timed out; treating as success for this iteration.")
@@ -300,6 +323,7 @@ class HDDController:
 
     def prune(self, covered_files=None):
         self.logger.info("Starting HDD pruning (Fast + Detailed HDD)...")
+        self._reset_oracle_stats()
 
         if not self._test():
             self.logger.error("Baseline test failed BEFORE HDD started! Restoring and aborting.")

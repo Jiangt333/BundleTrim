@@ -1,10 +1,13 @@
 """
-LLM-driven outer loop: generate/expand data.json, run trim_pipeline each round, stop on bytes plateau.
+LLM-driven outer loop: generate/expand data.json, run trim_pipeline each round,
+stop on a weighted composite shrink score (AST semantic stmts / nonempty lines / package exports).
+Bytes remain logged as a reference metric.
 Invoked from main.py when --with-llm is set.
 """
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -42,13 +45,24 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _metrics_walk_skip_directory(rel_root: str) -> bool:
+    """Skip log/tmp/cache, fixture dirs, and HDD/library backup trees for net metrics."""
+    if rel_root.startswith("log") or rel_root.startswith("tmp") or rel_root.startswith("__pycache__"):
+        return True
+    if rel_root.startswith(".autotrim_fixtures"):
+        return True
+    if any(seg.endswith(".bak") or seg.endswith(".origbak") for seg in rel_root.split(os.sep)):
+        return True
+    return False
+
+
 def total_py_bytes(target_dir: str, exclude_names: Optional[set] = None) -> int:
     target_dir = os.path.abspath(target_dir)
     exclude_names = exclude_names or set()
     total = 0
     for root, _, files in os.walk(target_dir):
         rel_root = os.path.relpath(root, target_dir)
-        if rel_root.startswith("log") or rel_root.startswith("tmp") or rel_root.startswith("__pycache__"):
+        if _metrics_walk_skip_directory(rel_root):
             continue
         for fn in files:
             if not fn.endswith(".py"):
@@ -61,6 +75,180 @@ def total_py_bytes(target_dir: str, exclude_names: Optional[set] = None) -> int:
             except OSError:
                 pass
     return total
+
+
+def total_py_lines(target_dir: str, exclude_names: Optional[set] = None) -> Tuple[int, int]:
+    """
+    Return (total_lines, nonempty_lines) over `.py` files under target_dir.
+    Excludes tmp/log/__pycache__ and HDD/library backup dirs (`.bak/.origbak`).
+    """
+    target_dir = os.path.abspath(target_dir)
+    exclude_names = exclude_names or set()
+    total_lines = 0
+    nonempty_lines = 0
+    for root, _, files in os.walk(target_dir):
+        rel_root = os.path.relpath(root, target_dir)
+        if _metrics_walk_skip_directory(rel_root):
+            continue
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            if fn in exclude_names:
+                continue
+            path = os.path.join(root, fn)
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        total_lines += 1
+                        if line.strip():
+                            nonempty_lines += 1
+            except OSError:
+                pass
+    return total_lines, nonempty_lines
+
+
+def _is_module_docstring_expr(stmt: ast.stmt) -> bool:
+    return (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and isinstance(stmt.value.value, str)
+    )
+
+
+def _count_semantic_stmt(stmt: ast.stmt) -> int:
+    """Count one module/class/function body stmt; Pass -> 0; recurse into def/class/async."""
+    if isinstance(stmt, ast.Pass):
+        return 0
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return 1 + _count_semantic_stmts_in_body(stmt.body)
+    return 1
+
+
+def _count_semantic_stmts_in_body(body: List[ast.stmt]) -> int:
+    """Body statements excluding leading docstring Expr; Pass excluded inside."""
+    i = 0
+    if body and _is_module_docstring_expr(body[0]):
+        i = 1
+    total = 0
+    for stmt in body[i:]:
+        total += _count_semantic_stmt(stmt)
+    return total
+
+
+def total_ast_semantic_stmt_count(target_dir: str, exclude_names: Optional[set] = None) -> int:
+    """Sum semantic AST stmt counts over library .py files (excludes Pass; skips docstrings at block starts)."""
+    target_dir = os.path.abspath(target_dir)
+    exclude_names = exclude_names or set()
+    total = 0
+    for root, _, files in os.walk(target_dir):
+        rel_root = os.path.relpath(root, target_dir)
+        if _metrics_walk_skip_directory(rel_root):
+            continue
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            if fn in exclude_names:
+                continue
+            path = os.path.join(root, fn)
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    source = f.read()
+                tree = ast.parse(source)
+                total += _count_semantic_stmts_in_body(tree.body)
+            except (OSError, SyntaxError, ValueError):
+                pass
+    return total
+
+
+def _exported_names_from_init_tree(tree: ast.Module) -> Optional[int]:
+    """If __all__ is a literal list/tuple of strings, return its length; else None."""
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for t in node.targets:
+            if isinstance(t, ast.Name) and t.id == "__all__":
+                val = node.value
+                if isinstance(val, (ast.List, ast.Tuple, ast.Set)):
+                    strs = [
+                        elt.value
+                        for elt in val.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    ]
+                    if len(strs) == len(val.elts):
+                        return len(strs)
+                return None
+    return None
+
+
+def _public_export_fallback_count(tree: ast.Module) -> int:
+    """Fallback: count public module-level defined/exported names (non-leading-underscore)."""
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if not node.name.startswith("_"):
+                names.add(node.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                loc = alias.asname or alias.name.split(".")[0]
+                if not loc.startswith("_"):
+                    names.add(loc)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                loc = alias.asname or alias.name
+                if not loc.startswith("_"):
+                    names.add(loc)
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and not t.id.startswith("_"):
+                    names.add(t.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if not node.target.id.startswith("_"):
+                names.add(node.target.id)
+    return len(names)
+
+
+def total_exported_attributes_count(library_paths: List[str]) -> int:
+    """
+    Per library package root: prefer len(__all__) when statically known; else public export fallback.
+    """
+    total = 0
+    for lp in library_paths:
+        ap = os.path.abspath(lp)
+        if not os.path.isdir(ap):
+            continue
+        init_path = os.path.join(ap, "__init__.py")
+        if not os.path.isfile(init_path):
+            continue
+        try:
+            with open(init_path, "r", encoding="utf-8", errors="ignore") as f:
+                tree = ast.parse(f.read())
+            n = _exported_names_from_init_tree(tree)
+            if n is not None:
+                total += n
+            else:
+                total += _public_export_fallback_count(tree)
+        except (OSError, SyntaxError, ValueError):
+            pass
+    return total
+
+
+def _composite_cumulative_shrink(
+    initial_ast: int,
+    ast_after: int,
+    initial_nonempty: int,
+    nonempty_after: int,
+    initial_attrs: int,
+    attrs_after: int,
+    w_ast: float,
+    w_nonempty: float,
+    w_attrs: float,
+) -> float:
+    ra = (initial_ast - ast_after) / initial_ast if initial_ast else 0.0
+    rl = (initial_nonempty - nonempty_after) / initial_nonempty if initial_nonempty else 0.0
+    rattr = (initial_attrs - attrs_after) / initial_attrs if initial_attrs else 0.0
+    return w_ast * ra + w_nonempty * rl + w_attrs * rattr
 
 
 def _coverage_total_lines(covered_lines_map: Dict[str, set]) -> int:
@@ -253,11 +441,15 @@ def run_llm_trim_loop(
 ) -> None:
     """
     Environment (optional tuning):
-      AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 3) — stop after this many outer rounds without bytes shrink.
-      AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min relative shrink vs round-start to count as improvement.
+      AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 3) — stop after this many outer rounds without
+        improvement in weighted cumulative shrink (AST semantic stmts / nonempty lines / pkg exports).
+      AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min delta on composite_cumulative to count as improvement.
+      AUTO_TRIMMER_COMPOSITE_W_AST / _W_NONEMPTY / _W_ATTRS — weights (default 0.6 / 0.3 / 0.1), renormalized to sum 1.
       AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
       AUTO_TRIMMER_MAX_TRIM_PASSES (default 3) — inner Tracer→HDD passes per outer round.
       AUTO_TRIMMER_LLM_MAX_ROUNDS (default 50) — safety fuse on outer rounds.
+
+    Bytes (total_py_bytes) are logged for reference; stop/no_improve is driven by composite_cumulative.
     """
     no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3)
     improve_eps = _env_float("AUTO_TRIMMER_LLM_IMPROVE_EPS", 0.001)
@@ -355,10 +547,28 @@ def run_llm_trim_loop(
         raise SystemExit(1)
 
     excl = {os.path.basename(entry_script), "lambda.py", "lambda_autotrim_entry.py"}
+    w_ast = _env_float("AUTO_TRIMMER_COMPOSITE_W_AST", 0.6)
+    w_nonempty = _env_float("AUTO_TRIMMER_COMPOSITE_W_NONEMPTY", 0.3)
+    w_attrs = _env_float("AUTO_TRIMMER_COMPOSITE_W_ATTRS", 0.1)
+    w_sum = w_ast + w_nonempty + w_attrs
+    if w_sum <= 0:
+        w_ast, w_nonempty, w_attrs = 0.6, 0.3, 0.1
+    else:
+        w_ast, w_nonempty, w_attrs = w_ast / w_sum, w_nonempty / w_sum, w_attrs / w_sum
+
     bytes_before = total_py_bytes(target_dir, exclude_names=excl)
-    initial_py_bytes = bytes_before  # 累计瘦身率分母（全程不变）
+    initial_py_bytes = bytes_before  # 累计字节分母（参考）
+    lines_before, nonempty_lines_before = total_py_lines(target_dir, exclude_names=excl)
+    initial_py_lines = lines_before
+    initial_nonempty_lines = nonempty_lines_before
+    ast_before = total_ast_semantic_stmt_count(target_dir, exclude_names=excl)
+    initial_ast_stmts = ast_before
+    attrs_before_count = total_exported_attributes_count(library_paths)
+    initial_attrs = attrs_before_count
+
     no_improve = 0
     best_bytes = bytes_before
+    best_composite: Optional[float] = None  # weighted cumulative shrink vs initial (AST/lines/attrs)
     best_coverage_total_lines = 0
     prev_cov_lines: Optional[int] = None
     prev_cov_nz: Optional[int] = None
@@ -372,7 +582,17 @@ def run_llm_trim_loop(
         max_trim_passes,
         max_rounds_fuse,
     )
-    logger.info("[LLM] baseline total_py_bytes=%d (累计瘦身率将相对此值)", initial_py_bytes)
+    logger.info("[LLM] baseline total_py_bytes=%d (参考)", initial_py_bytes)
+    logger.info(
+        "[LLM] baseline metrics: nonempty_lines=%d ast_semantic_stmts=%d pkg_export_attrs=%d "
+        "| composite weights: ast=%.2f nonempty=%.2f attrs=%.2f",
+        initial_nonempty_lines,
+        initial_ast_stmts,
+        initial_attrs,
+        w_ast,
+        w_nonempty,
+        w_attrs,
+    )
 
     for round_idx in range(1, max_rounds_fuse + 1):
         n_tests, test_names = _load_tests_summary(data_path)
@@ -404,8 +624,53 @@ def run_llm_trim_loop(
             break
 
         bytes_after = total_py_bytes(target_dir, exclude_names=excl)
+        lines_after, nonempty_lines_after = total_py_lines(target_dir, exclude_names=excl)
+        ast_after = total_ast_semantic_stmt_count(target_dir, exclude_names=excl)
+        attrs_after_count = total_exported_attributes_count(library_paths)
+
         round_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
         cumulative_ratio = (initial_py_bytes - bytes_after) / initial_py_bytes if initial_py_bytes else 0.0
+        round_lines_ratio = (lines_before - lines_after) / lines_before if lines_before else 0.0
+        cumulative_lines_ratio = (
+            (initial_py_lines - lines_after) / initial_py_lines if initial_py_lines else 0.0
+        )
+        round_nonempty_ratio = (
+            (nonempty_lines_before - nonempty_lines_after) / nonempty_lines_before
+            if nonempty_lines_before
+            else 0.0
+        )
+        cumulative_nonempty_ratio = (
+            (initial_nonempty_lines - nonempty_lines_after) / initial_nonempty_lines
+            if initial_nonempty_lines
+            else 0.0
+        )
+        round_ast_ratio = (ast_before - ast_after) / ast_before if ast_before else 0.0
+        cumulative_ast_ratio = (
+            (initial_ast_stmts - ast_after) / initial_ast_stmts if initial_ast_stmts else 0.0
+        )
+        round_attr_ratio = (
+            (attrs_before_count - attrs_after_count) / attrs_before_count
+            if attrs_before_count
+            else 0.0
+        )
+        cumulative_attr_ratio = (
+            (initial_attrs - attrs_after_count) / initial_attrs if initial_attrs else 0.0
+        )
+
+        composite_cumulative = _composite_cumulative_shrink(
+            initial_ast_stmts,
+            ast_after,
+            initial_nonempty_lines,
+            nonempty_lines_after,
+            initial_attrs,
+            attrs_after_count,
+            w_ast,
+            w_nonempty,
+            w_attrs,
+        )
+        round_composite = (
+            w_ast * round_ast_ratio + w_nonempty * round_nonempty_ratio + w_attrs * round_attr_ratio
+        )
 
         coverage_hint = artifacts.get("coverage_hint") or {}
         prev_total_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
@@ -429,6 +694,70 @@ def run_llm_trim_loop(
             max(0, initial_py_bytes - bytes_after),
         )
         logger.info(
+            "[LLM] 第 %d 轮 | 行瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d lines)",
+            round_idx,
+            round_lines_ratio * 100.0,
+            lines_before,
+            lines_after,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 非空行瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d nonempty_lines)",
+            round_idx,
+            round_nonempty_ratio * 100.0,
+            nonempty_lines_before,
+            nonempty_lines_after,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | AST 语义语句瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d stmts)",
+            round_idx,
+            round_ast_ratio * 100.0,
+            ast_before,
+            ast_after,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | AST 语义语句瘦身率(相对 baseline 累计): %.4f%%",
+            round_idx,
+            cumulative_ast_ratio * 100.0,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 包导出名数瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d export_names)",
+            round_idx,
+            round_attr_ratio * 100.0,
+            attrs_before_count,
+            attrs_after_count,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 包导出名数瘦身率(相对 baseline 累计): %.4f%%",
+            round_idx,
+            cumulative_attr_ratio * 100.0,
+        )
+        logger.info(
+            "[LLM] 第 %d 轮 | 综合瘦身(本轮加权): %.6f | 综合瘦身(相对 baseline 累计加权): %.6f",
+            round_idx,
+            round_composite,
+            composite_cumulative,
+        )
+
+        ost = artifacts.get("oracle_stats") or {}
+        o_att = int(ost.get("attempts", 0) or 0)
+        o_strict = int(ost.get("pass_strict", 0) or 0)
+        o_fail = int(ost.get("fail_nonzero", 0) or 0)
+        o_to = int(ost.get("timeouts", 0) or 0)
+        strict_rate = (o_strict / o_att) if o_att else 0.0
+        lenient_rate = ((o_strict + o_to) / o_att) if o_att else 0.0
+        logger.info(
+            "[LLM] 第 %d 轮 | HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
+            "| strict_ok_rate=%.4f%% lenient_ok_rate=%.4f%% (timeouts 计入宽松成功)",
+            round_idx,
+            o_att,
+            o_strict,
+            o_fail,
+            o_to,
+            strict_rate * 100.0,
+            lenient_rate * 100.0,
+        )
+
+        logger.info(
             "[LLM] 第 %d 轮 | 覆盖率(Tracer, 当前 data.json 全量用例): "
             "覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
             round_idx,
@@ -449,51 +778,69 @@ def run_llm_trim_loop(
             logger.info("[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: (第一轮，无上一轮可比)", round_idx)
 
         logger.info(
-            "[LLM] 第 %d 轮 | 历史最佳 total_py_bytes=%d | 本 no_improve 计数将在本段后更新",
+            "[LLM] 第 %d 轮 | 参考: 历史最佳 total_py_bytes=%d | 历史最佳 composite_cumulative=%s | "
+            "本 no_improve 计数将在本段后更新",
             round_idx,
             best_bytes,
+            f"{best_composite:.6f}" if best_composite is not None else "n/a",
         )
 
-        # Improvement = new historical low on total .py bytes; optional minimum relative shrink this round
-        new_best = bytes_after < best_bytes
-        meaningful = improve_eps <= 0 or round_ratio >= improve_eps
-        if new_best and meaningful:
-            best_bytes = bytes_after
+        # Stop driver: weighted cumulative shrink vs initial (bytes 仅作参考 best_bytes)
+        meaningful_round = improve_eps <= 0 or round_composite >= improve_eps
+        if best_composite is None:
+            best_composite = composite_cumulative
+            if bytes_after < best_bytes:
+                best_bytes = bytes_after
             no_improve = 0
             logger.info(
-                "[LLM] 第 %d 轮 | 达成新的最小字节: best=%d, 本轮瘦身率=%.4f%%, no_improve 归零",
+                "[LLM] 第 %d 轮 | 初始化综合瘦身基线: composite_cumulative=%.6f (本轮加权=%.6f, meaningful_round=%s)",
                 round_idx,
+                composite_cumulative,
+                round_composite,
+                meaningful_round,
+            )
+        elif composite_cumulative > best_composite + improve_eps:
+            best_composite = composite_cumulative
+            if bytes_after < best_bytes:
+                best_bytes = bytes_after
+            no_improve = 0
+            logger.info(
+                "[LLM] 第 %d 轮 | 刷新综合瘦身最佳: composite_cumulative=%.6f (本轮加权=%.6f), "
+                "参考 best_bytes=%d, no_improve 归零",
+                round_idx,
+                best_composite,
+                round_composite,
                 best_bytes,
-                round_ratio * 100.0,
             )
         else:
             no_improve += 1
-            if not new_best:
-                logger.info(
-                    "[LLM] 第 %d 轮 | 未刷新最小字节 best=%d, no_improve=%d/%d",
-                    round_idx,
-                    best_bytes,
-                    no_improve,
-                    no_improve_rounds,
-                )
-            else:
-                logger.info(
-                    "[LLM] 第 %d 轮 | 字节低于本轮起点但未达 improve_eps, no_improve=%d/%d",
-                    round_idx,
-                    no_improve,
-                    no_improve_rounds,
-                )
+            logger.info(
+                "[LLM] 第 %d 轮 | 未刷新综合瘦身最佳 best_composite=%.6f, no_improve=%d/%d "
+                "(本轮加权=%.6f, meaningful_round=%s, 参考 bytes 本轮=%.4f%%)",
+                round_idx,
+                best_composite,
+                no_improve,
+                no_improve_rounds,
+                round_composite,
+                meaningful_round,
+                round_ratio * 100.0,
+            )
 
         prev_cov_lines = prev_total_lines
         prev_cov_nz = cov_nz
         bytes_before = bytes_after
+        lines_before = lines_after
+        nonempty_lines_before = nonempty_lines_after
+        ast_before = ast_after
+        attrs_before_count = attrs_after_count
 
         _log_round_separator(logger, round_idx, "本段结束")
 
         if no_improve >= no_improve_rounds:
             logger.info(
-                "[LLM] 停止: 连续 %d 轮未形成有效瘦身改进 (相对历史最佳).",
+                "[LLM] 停止: 连续 %d 轮未提升综合瘦身(加权累计) best_composite=%.6f.",
                 no_improve_rounds,
+                best_composite if best_composite is not None else 0.0,
             )
             break
 
@@ -575,4 +922,8 @@ def run_llm_trim_loop(
             round_idx + 1,
         )
 
-    logger.info("[LLM] Outer loop finished. Final best total_py_bytes=%d", best_bytes)
+    logger.info(
+        "[LLM] Outer loop finished. Final best total_py_bytes=%d (参考), best_composite=%s",
+        best_bytes,
+        f"{best_composite:.6f}" if best_composite is not None else "n/a",
+    )
