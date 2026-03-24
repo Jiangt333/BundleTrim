@@ -11,6 +11,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from contract_schema import repair_contract_path_semantics, repair_tests_path_field_values
+from ast_event_summary import build_summary
 
 _LLM_LOG = logging.getLogger("AutoTrimmer")
 
@@ -230,8 +231,12 @@ Constraints:
   - "context": JSON object (can be empty)
 - Ensure each test event triggers distinct branches as much as possible.
 - If handler expects certain keys in event, include them.
+- PRIORITY: branch coverage over stress/performance.
+- Do NOT generate stress/performance/extreme-volume tests (no huge files, no very large directories, no giant payloads).
+- Keep fixture intent small and representative; focus on semantic branch conditions only.
 
 Heuristic detected event keys (may be incomplete): {event_keys}
+AST branch hints (cover these conditions/branches first): {branch_hints}
 
 Current requirements (optional): {requirements}
 
@@ -256,8 +261,12 @@ Constraints:
 - Each test must contain "name", "event", "context".
 - New tests must be consistent with the lambda's expected event schema.
 - Do not duplicate existing tests (use different event values).
+- PRIORITY: improve branch coverage, not pressure testing.
+- Do NOT generate stress/performance/extreme-volume tests (no huge files, giant payloads, or mass file trees).
+- Keep each test lightweight and branch-targeted.
 
 Detected event keys (may be incomplete): {event_keys}
+AST branch hints (target these first): {branch_hints}
 Previous coverage baseline:
 - previous_total_lines={previous_total_lines}
 - previous_nonzero_files={previous_nonzero_files}
@@ -298,6 +307,7 @@ Constraints:
 - Obey path_fields: each listed event_key must use ONLY strings from "allowed" (must be @fixture:... if listed that way).
 - Never invent filesystem path strings; if you need a missing directory use @fixture:<nonexistent_id> from allowed.
 - Prefer covering branches[].id / descriptions from the contract.
+- Focus on branch-semantic coverage only; do NOT create stress/performance/extreme-size cases.
 - Negative tests: set "expect_failure": true and still use only allowed @fixture values for path fields; omit a key only when testing missing-key (no literal paths).
 
 Lambda source:
@@ -334,9 +344,13 @@ def generate_initial_tests(
             req_text = f.read().strip()
 
     event_keys = _extract_event_key_strings(lambda_source)
+    ast_summary = build_summary(lambda_path)
+    branch_hints = ast_summary.get("branch_hints") or []
+    branch_hints_json = json.dumps(branch_hints[:30], ensure_ascii=False)
 
     user_prompt = INITIAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
+        branch_hints=branch_hints_json,
         requirements=req_text,
         lambda_source=lambda_source,
     )
@@ -428,10 +442,14 @@ def generate_additional_tests(
             req_text = f.read().strip()
 
     event_keys = _extract_event_key_strings(lambda_source)
+    ast_summary = build_summary(lambda_path)
+    branch_hints = ast_summary.get("branch_hints") or []
+    branch_hints_json = json.dumps(branch_hints[:30], ensure_ascii=False)
 
     existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
+        branch_hints=branch_hints_json,
         coverage_hint=coverage_hint,
         previous_total_lines=previous_total_lines,
         previous_nonzero_files=previous_nonzero_files,

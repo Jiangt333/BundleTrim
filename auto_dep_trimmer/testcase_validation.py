@@ -1,9 +1,12 @@
 import json
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
+
+_VAL_LOG = logging.getLogger("AutoTrimmer")
 
 
 def _write_data_json(target_dir: str, tests_obj: Dict[str, Any]) -> None:
@@ -65,6 +68,78 @@ def _run_entry_script(
     stdout = proc.stdout.decode("utf-8", errors="replace")
     msg = (stderr + "\n" + stdout).strip()[:500]
     return proc.returncode, msg
+
+
+def _warn_if_stress_like_tests(
+    tests: List[Dict[str, Any]],
+    contract: Optional[Dict[str, Any]],
+    target_dir: str,
+) -> None:
+    """
+    Lightweight safety guard: detect likely stress-scale fixtures used by tests
+    and emit warnings (non-blocking).
+    """
+    if not contract or not tests:
+        return
+    path_fields = contract.get("path_fields") or []
+    if not isinstance(path_fields, list):
+        return
+    path_keys = [pf.get("event_key") for pf in path_fields if isinstance(pf, dict) and isinstance(pf.get("event_key"), str)]
+    if not path_keys:
+        return
+    max_file_mb = float((os.environ.get("AUTO_TRIMMER_FIXTURE_WARN_MAX_FILE_MB") or "64").strip() or "64")
+    max_dir_mb = float((os.environ.get("AUTO_TRIMMER_FIXTURE_WARN_MAX_DIR_MB") or "256").strip() or "256")
+
+    def _dir_size_bytes(root: str) -> int:
+        total = 0
+        for r, _d, files in os.walk(root):
+            for fn in files:
+                fp = os.path.join(r, fn)
+                try:
+                    total += os.path.getsize(fp)
+                except OSError:
+                    pass
+        return total
+
+    for t in tests:
+        if not isinstance(t, dict):
+            continue
+        ev = t.get("event")
+        if not isinstance(ev, dict):
+            continue
+        name = str(t.get("name", "<?>"))
+        for k in path_keys:
+            v = ev.get(k)
+            if not isinstance(v, str):
+                continue
+            p = v if os.path.isabs(v) else os.path.join(target_dir, v)
+            if not os.path.exists(p):
+                continue
+            try:
+                if os.path.isfile(p):
+                    mb = os.path.getsize(p) / (1024.0 * 1024.0)
+                    if mb > max_file_mb:
+                        _VAL_LOG.warning(
+                            "[LLM validate] stress-like candidate detected: test=%s key=%s file=%s size=%.2fMB (>%.2fMB)",
+                            name,
+                            k,
+                            p,
+                            mb,
+                            max_file_mb,
+                        )
+                elif os.path.isdir(p):
+                    mb = _dir_size_bytes(p) / (1024.0 * 1024.0)
+                    if mb > max_dir_mb:
+                        _VAL_LOG.warning(
+                            "[LLM validate] stress-like candidate detected: test=%s key=%s dir=%s total_size=%.2fMB (>%.2fMB)",
+                            name,
+                            k,
+                            p,
+                            mb,
+                            max_dir_mb,
+                        )
+            except OSError:
+                continue
 
 
 def validate_candidate_tests(
@@ -149,6 +224,7 @@ def validate_candidate_tests(
         )
         existing_positive_resolved = [t for t in existing_resolved if not t.get("expect_failure")]
         pos_resolved = materialize_and_resolve_tests(positive, contract, target_dir) if positive else []
+        _warn_if_stress_like_tests(pos_resolved, contract, target_dir)
         merged_obj = _merge_tests({"tests": existing_positive_resolved}, pos_resolved)
         _write_data_json(target_dir, merged_obj)
         rc, msg = _run_entry_script(entry_script_path, timeout_seconds)

@@ -1,0 +1,1538 @@
+2026-03-24 15:10:18,538 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-24 15:10:18,538 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260324_v2_20260324_151018.log
+2026-03-24 15:10:18,538 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/auto_trimmer_steps.log
+2026-03-24 15:10:18,538 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py
+2026-03-24 15:10:18,539 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['python_snappy']).
+2026-03-24 15:10:20,343 - AutoTrimmer - INFO - pip install -r requirements.txt -t . completed.
+2026-03-24 15:10:20,343 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy']
+2026-03-24 15:10:20,343 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy']
+2026-03-24 15:10:20,365 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-03-24 15:11:05,010 - AutoTrimmer - INFO - 契约草案路径: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/autotrim_test_contract.json
+2026-03-24 15:11:08,557 - AutoTrimmer - INFO - 已定稿并写入: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/autotrim_test_contract.approved.json
+2026-03-24 15:11:08,557 - AutoTrimmer - INFO - === 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===
+2026-03-24 15:11:08,560 - AutoTrimmer - INFO - [LLM] Loaded approved test contract; AST alignment OK.
+2026-03-24 15:11:08,561 - AutoTrimmer - INFO - 
+2026-03-24 15:11:08,561 - AutoTrimmer - INFO - ************************************************************************
+2026-03-24 15:11:08,561 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-03-24 15:11:08,561 - AutoTrimmer - INFO - ************************************************************************
+2026-03-24 15:11:08,561 - AutoTrimmer - INFO - [LLM] Generating initial tests from approved contract...
+2026-03-24 15:11:43,602 - AutoTrimmer - INFO - [LLM] Wrote initial data.json tests=2
+2026-03-24 15:11:43,603 - AutoTrimmer - INFO - [LLM]   [INIT] name=compress_existing_directory_with_files event_keys=['folder_name', 'local_path'] fp=c84e3cc694
+2026-03-24 15:11:43,603 - AutoTrimmer - INFO - [LLM]   [INIT] name=compress_empty_directory event_keys=['folder_name', 'local_path'] fp=24798c56b1
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - [LLM] Loop config: no_improve_rounds=3 improve_eps=0.001 max_new_tests=5 max_trim_passes=3 max_rounds_fuse=50
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - [LLM] baseline total_py_bytes=17761 (计入综合加权)
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - [LLM] baseline metrics: nonempty_lines=482 ast_semantic_stmts=156 pkg_export_attrs=12 | composite weights: ast=0.3800 nonempty=0.2700 attrs=0.1000 bytes=0.2500
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - 
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO -                                第 1 轮 · 开始
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:43,638 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 当前 data.json 用例数=2 | 用例名: compress_existing_directory_with_files, compress_empty_directory
+2026-03-24 15:11:43,669 - AutoTrimmer - INFO - === Trim pass 1/3 ===
+2026-03-24 15:11:43,669 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-24 15:11:43,669 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py  覆盖行数=4
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer]     行号: [1, 3, 4, 5]
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py  覆盖行数=3
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer]     行号: [1, 3, 17]
+2026-03-24 15:11:43,784 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py  覆盖行数=0
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py  覆盖行数=59
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - [Tracer]     行号(前20): [31, 42, 44, 46, 48, 49, 50, 51, 52, 54, 55, 58, 59, 62, 74, 75, 78, 80, 92, 94] ... (共 59 行)
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py  覆盖行数=0
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-24 15:11:43,785 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-24 15:11:43,787 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-24 15:11:43,787 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-24 15:11:43,787 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-24 15:11:43,788 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-24 15:11:43,794 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-24 15:11:43,795 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-24 15:11:43,795 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-24 15:11:43,795 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-24 15:11:43,802 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-24 15:11:43,802 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-24 15:11:43,802 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-24 15:11:43,802 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:43,803 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:43,807 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:43,808 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:43,808 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-24 15:11:43,808 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-24 15:11:43,808 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-24 15:11:43,808 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-24 15:11:43,809 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-24 15:11:43,837 - AutoTrimmer - INFO - HDD oracle testcase list: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+2026-03-24 15:11:43,837 - AutoTrimmer - INFO - HDD fast pass on 2 non-covered files.
+2026-03-24 15:11:43,864 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:43,890 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:43,890 - AutoTrimmer - INFO - HDD detailed pruning will process 3 covered files (including 3 protected).
+2026-03-24 15:11:43,890 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:43,890 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__doc__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:43,890 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=Assign(__doc__), 依赖数=0, body索引=[1], bundle内容=[Assign(__doc__)]
+2026-03-24 15:11:43,918 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:43,918 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:43,919 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:43,919 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[0], bundle内容=[ImportFrom]
+2026-03-24 15:11:43,938 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 14, in <module>
+    import cramjam
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py", line 3, in <module>
+    if hasattr(cramjam, '__all__'):
+NameError: name 'cramjam' is not defined
+2026-03-24 15:11:43,939 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:43,939 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:43,939 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:43,939 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__all__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:43,939 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=Assign(__all__), 依赖数=0, body索引=[2], bundle内容=[Assign(__all__)]
+2026-03-24 15:11:43,967 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:43,967 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:43,967 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:43,967 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:11:43,994 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+AttributeError: module 'snappy' has no attribute 'compress'
+2026-03-24 15:11:43,994 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/
+2026-03-24 15:11:43,995 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:43,995 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:43,999 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(raw_stream_compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:43,999 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(raw_stream_compress), 依赖数=0, body索引=[25], bundle内容=[FunctionDef(raw_stream_compress)]
+2026-03-24 15:11:44,036 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,036 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,039 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(raw_stream_decompress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,039 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(raw_stream_decompress), 依赖数=0, body索引=[24], bundle内容=[FunctionDef(raw_stream_decompress)]
+2026-03-24 15:11:44,075 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,075 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,078 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(hadoop_stream_compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,078 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(hadoop_stream_compress), 依赖数=0, body索引=[23], bundle内容=[FunctionDef(hadoop_stream_compress)]
+2026-03-24 15:11:44,114 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,114 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,117 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(hadoop_stream_decompress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,117 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(hadoop_stream_decompress), 依赖数=0, body索引=[22], bundle内容=[FunctionDef(hadoop_stream_decompress)]
+2026-03-24 15:11:44,152 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,152 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,155 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(stream_decompress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,156 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(stream_decompress), 依赖数=0, body索引=[21], bundle内容=[FunctionDef(stream_decompress)]
+2026-03-24 15:11:44,190 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,190 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,193 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(stream_compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,193 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(stream_compress), 依赖数=0, body索引=[20], bundle内容=[FunctionDef(stream_compress)]
+2026-03-24 15:11:44,228 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,228 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,230 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ClassDef(HadoopStreamDecompressor) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,230 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ClassDef(HadoopStreamDecompressor), 依赖数=0, body索引=[19], bundle内容=[ClassDef(HadoopStreamDecompressor)]
+2026-03-24 15:11:44,263 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,263 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,265 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ClassDef(HadoopStreamCompressor) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,265 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ClassDef(HadoopStreamCompressor), 依赖数=0, body索引=[18], bundle内容=[ClassDef(HadoopStreamCompressor)]
+2026-03-24 15:11:44,297 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,297 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,299 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ClassDef(StreamDecompressor) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,299 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ClassDef(StreamDecompressor), 依赖数=0, body索引=[17], bundle内容=[ClassDef(StreamDecompressor)]
+2026-03-24 15:11:44,330 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,330 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,331 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ClassDef(StreamCompressor) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,331 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ClassDef(StreamCompressor), 依赖数=0, body索引=[16], bundle内容=[ClassDef(StreamCompressor)]
+2026-03-24 15:11:44,360 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,360 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,361 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(decompress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,361 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(decompress), 依赖数=1, body索引=[12, 15], bundle内容=[FunctionDef(isValidCompressed), Assign(decompress)]
+2026-03-24 15:11:44,390 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 1 个依赖节点)
+2026-03-24 15:11:44,390 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 1 个依赖节点
+2026-03-24 15:11:44,391 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(uncompress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,391 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(uncompress), 依赖数=0, body索引=[14], bundle内容=[FunctionDef(uncompress)]
+2026-03-24 15:11:44,419 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,419 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,420 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,420 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,441 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,441 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,441 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ClassDef(UncompressError) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,441 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ClassDef(UncompressError), 依赖数=0, body索引=[11], bundle内容=[ClassDef(UncompressError)]
+2026-03-24 15:11:44,469 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,469 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,470 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,470 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,491 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,491 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,491 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_uncompress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,491 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_uncompress), 依赖数=0, body索引=[10], bundle内容=[Assign(_uncompress)]
+2026-03-24 15:11:44,519 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,519 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,520 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,520 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,541 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,541 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,541 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,541 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,562 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,562 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,563 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_STREAM_HEADER_BLOCK) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,563 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_STREAM_HEADER_BLOCK), 依赖数=0, body索引=[8], bundle内容=[Assign(_STREAM_HEADER_BLOCK)]
+2026-03-24 15:11:44,591 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,591 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,591 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,591 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,613 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,613 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,613 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,613 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,635 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,635 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,635 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_IDENTIFIER_CHUNK) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,636 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_IDENTIFIER_CHUNK), 依赖数=0, body索引=[7], bundle内容=[Assign(_IDENTIFIER_CHUNK)]
+2026-03-24 15:11:44,663 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,663 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,664 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,664 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,685 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,685 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,685 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,685 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,706 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,707 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,707 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_STREAM_IDENTIFIER) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,707 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_STREAM_IDENTIFIER), 依赖数=0, body索引=[6], bundle内容=[Assign(_STREAM_IDENTIFIER)]
+2026-03-24 15:11:44,735 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,735 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,735 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,735 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,756 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,756 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,756 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,756 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,777 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,777 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,778 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_STREAM_TO_STREAM_BLOCK_SIZE) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,778 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_STREAM_TO_STREAM_BLOCK_SIZE), 依赖数=0, body索引=[5], bundle内容=[Assign(_STREAM_TO_STREAM_BLOCK_SIZE)]
+2026-03-24 15:11:44,805 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,806 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,806 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,806 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,827 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,828 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,828 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,828 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,848 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,849 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,849 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_CHUNK_MAX) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,849 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_CHUNK_MAX), 依赖数=0, body索引=[4], bundle内容=[Assign(_CHUNK_MAX)]
+2026-03-24 15:11:44,877 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,878 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,878 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,878 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,899 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,899 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,899 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,899 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,921 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,921 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,921 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:11:44,921 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:44,942 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,942 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,942 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,943 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=0, body索引=[2], bundle内容=[Import]
+2026-03-24 15:11:44,971 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:44,971 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:44,972 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:44,972 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:44,992 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:44,993 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:44,993 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:44,993 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,013 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,014 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,014 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:11:45,014 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,033 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,034 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,034 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,034 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:11:45,062 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:45,062 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:45,062 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,062 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:45,082 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,083 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,083 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:45,083 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,104 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,104 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,105 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:11:45,105 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,124 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,124 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,125 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,152 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-24 15:11:45,152 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-24 15:11:45,156 - AutoTrimmer - INFO - === Trim pass 2/3 ===
+2026-03-24 15:11:45,156 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-24 15:11:45,156 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py  覆盖行数=4
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3, 4]
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py  覆盖行数=3
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3]
+2026-03-24 15:11:45,271 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py  覆盖行数=0
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py  覆盖行数=28
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - [Tracer]     行号: [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py  覆盖行数=0
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-24 15:11:45,272 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-24 15:11:45,274 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-24 15:11:45,275 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-24 15:11:45,275 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-24 15:11:45,275 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-24 15:11:45,277 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-24 15:11:45,278 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-24 15:11:45,278 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-24 15:11:45,279 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-24 15:11:45,279 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-24 15:11:45,279 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-24 15:11:45,280 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,280 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-24 15:11:45,281 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-24 15:11:45,282 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-24 15:11:45,309 - AutoTrimmer - INFO - HDD oracle testcase list: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+2026-03-24 15:11:45,309 - AutoTrimmer - INFO - HDD fast pass on 2 non-covered files.
+2026-03-24 15:11:45,335 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:45,361 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:45,361 - AutoTrimmer - INFO - HDD detailed pruning will process 3 covered files (including 3 protected).
+2026-03-24 15:11:45,361 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,361 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,361 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[0], bundle内容=[ImportFrom]
+2026-03-24 15:11:45,381 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 14, in <module>
+    import cramjam
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py", line 3, in <module>
+    if hasattr(cramjam, '__all__'):
+NameError: name 'cramjam' is not defined
+2026-03-24 15:11:45,381 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,381 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,381 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:45,382 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__all__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,382 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=Assign(__all__), 依赖数=0, body索引=[2], bundle内容=[Assign(__all__)]
+2026-03-24 15:11:45,411 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:45,411 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:45,411 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,411 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:11:45,436 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+AttributeError: module 'snappy' has no attribute 'compress'
+2026-03-24 15:11:45,436 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/
+2026-03-24 15:11:45,436 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:45,437 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,437 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,437 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:45,458 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,458 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,458 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:45,458 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,483 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,484 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,484 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:11:45,484 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,508 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,508 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,508 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,536 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-24 15:11:45,536 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-24 15:11:45,540 - AutoTrimmer - INFO - === Trim pass 3/3 ===
+2026-03-24 15:11:45,540 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-24 15:11:45,540 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-24 15:11:45,654 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py  覆盖行数=4
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3, 4]
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py  覆盖行数=3
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3]
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py  覆盖行数=0
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py  覆盖行数=28
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]     行号: [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+2026-03-24 15:11:45,655 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py  覆盖行数=0
+2026-03-24 15:11:45,656 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-24 15:11:45,656 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-24 15:11:45,656 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-24 15:11:45,656 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-24 15:11:45,658 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-24 15:11:45,658 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-24 15:11:45,658 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-24 15:11:45,658 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-24 15:11:45,660 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-24 15:11:45,661 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-24 15:11:45,661 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-24 15:11:45,661 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-24 15:11:45,662 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-24 15:11:45,662 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,662 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-24 15:11:45,663 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-24 15:11:45,664 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-24 15:11:45,690 - AutoTrimmer - INFO - HDD oracle testcase list: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+2026-03-24 15:11:45,691 - AutoTrimmer - INFO - HDD fast pass on 2 non-covered files.
+2026-03-24 15:11:45,716 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:11:45,741 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:11:45,741 - AutoTrimmer - INFO - HDD detailed pruning will process 3 covered files (including 3 protected).
+2026-03-24 15:11:45,741 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,742 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,742 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[0], bundle内容=[ImportFrom]
+2026-03-24 15:11:45,761 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 14, in <module>
+    import cramjam
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py", line 3, in <module>
+    if hasattr(cramjam, '__all__'):
+NameError: name 'cramjam' is not defined
+2026-03-24 15:11:45,761 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,761 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:11:45,761 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:45,762 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__all__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,762 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=Assign(__all__), 依赖数=0, body索引=[2], bundle内容=[Assign(__all__)]
+2026-03-24 15:11:45,790 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:11:45,790 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:11:45,790 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,790 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:11:45,815 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+AttributeError: module 'snappy' has no attribute 'compress'
+2026-03-24 15:11:45,816 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/
+2026-03-24 15:11:45,816 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:11:45,816 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,816 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:11:45,816 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:11:45,837 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,838 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,838 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:11:45,838 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,858 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,858 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,858 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:11:45,858 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:11:45,878 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:11:45,878 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:11:45,879 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:11:45,907 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-24 15:11:45,907 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-24 15:11:45,911 - AutoTrimmer - INFO - Reached a fixed point; stopping iterative trimming.
+2026-03-24 15:11:45,913 - AutoTrimmer - INFO - 
+2026-03-24 15:11:45,913 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,913 - AutoTrimmer - INFO -                       第 1 轮 · 本轮 trim 结束 · 覆盖率与瘦身率
+2026-03-24 15:11:45,913 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,913 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 瘦身率(本轮): 94.7525%  (round_start=17761 -> round_end=932 bytes)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 瘦身率(相对 baseline 累计): 94.7525%  (baseline=17761 -> now=932 bytes, 已减 16829 bytes)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 行瘦身率(本轮): 90.8475%  (round_start=590 -> round_end=54 lines)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 非空行瘦身率(本轮): 89.8340%  (round_start=482 -> round_end=49 nonempty_lines)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | AST 语义语句瘦身率(本轮): 89.1026%  (round_start=156 -> round_end=17 stmts)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | AST 语义语句瘦身率(相对 baseline 累计): 89.1026%
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 包导出名数瘦身率(本轮): 91.6667%  (round_start=12 -> round_end=1 export_names)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 包导出名数瘦身率(相对 baseline 累计): 91.6667%
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 综合瘦身(本轮加权): 0.909690 | 综合瘦身(相对 baseline 累计加权): 0.909690
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | HDD oracle: attempts=70 pass_strict=37 fail_nonzero=33 timeouts=0 | strict_ok_rate=52.8571% timeout_rate=0.0000% (timeout 视为失败，不保留剪枝)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 覆盖率(Tracer, 当前 data.json 全量用例): 覆盖行实例总数=35 | 库内有行覆盖文件数=3 / 库内统计文件数=5
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 相对上一轮覆盖率变化: (第一轮，无上一轮可比)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 历史最佳 total_py_bytes=17761 | 历史最佳 composite_cumulative=n/a | 本 no_improve 计数将在本段后更新
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - [LLM] 第 1 轮 | 初始化综合瘦身基线: composite_cumulative=0.909690 (本轮加权=0.909690, meaningful_round=True)
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - 
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO -                               第 1 轮 · 本段结束
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - 
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO -                                第 2 轮 · 开始
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - 
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO -                        第 2 轮 · LLM 生成本轮用例（trim 前）
+2026-03-24 15:11:45,914 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:11:45,915 - AutoTrimmer - INFO - [LLM] 第 2 轮 | 调用 LLM 前的覆盖基线: total_lines=35 nonzero_files=3 (将写入 prompt)
+2026-03-24 15:11:45,915 - AutoTrimmer - INFO - [LLM] 第 2 轮 | Generating additional tests (before trim)...
+2026-03-24 15:12:26,152 - AutoTrimmer - INFO - [LLM tests] Additional test path repair: tests[0] event['local_path']: '__NONEXISTENT__' -> '@fixture:dir_with_files'
+2026-03-24 15:12:26,152 - AutoTrimmer - INFO - [LLM tests] Additional test path repair: tests[1] event['local_path']: '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/.autotrim_fixtures/compress_in' -> '@fixture:dir_with_files'
+2026-03-24 15:12:26,152 - AutoTrimmer - INFO - [LLM tests] Additional test path repair: tests[2] event['local_path']: '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/.autotrim_fixtures/compress_in' -> '@fixture:dir_with_files'
+2026-03-24 15:12:26,153 - AutoTrimmer - INFO - [LLM tests] Additional test path repair: tests[3] event['local_path']: '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/.autotrim_fixtures/compress_in' -> '@fixture:dir_with_files'
+2026-03-24 15:12:26,153 - AutoTrimmer - INFO - [LLM] 第 2 轮 | LLM 候选新用例: 4 条
+2026-03-24 15:12:26,153 - AutoTrimmer - INFO - [LLM]   [CAND] name=compress_nonexistent_directory event_keys=['folder_name', 'local_path'] fp=e4f3dc215f
+2026-03-24 15:12:26,153 - AutoTrimmer - INFO - [LLM]   [CAND] name=compress_directory_with_special_characters event_keys=['folder_name', 'local_path'] fp=2b018d1ef9
+2026-03-24 15:12:26,153 - AutoTrimmer - INFO - [LLM]   [CAND] name=compress_with_long_folder_name event_keys=['folder_name', 'local_path'] fp=ee2b902017
+2026-03-24 15:12:26,154 - AutoTrimmer - INFO - [LLM]   [CAND] name=compress_warm_start event_keys=['folder_name', 'local_path'] fp=e0d91d0281
+2026-03-24 15:12:26,184 - AutoTrimmer - INFO - [LLM] 第 2 轮 | 已采纳 LLM 新用例=4 条，累计用例=6
+2026-03-24 15:12:26,184 - AutoTrimmer - INFO - [LLM] 第 2 轮 | 当前 data.json 用例数=6 | 用例名: compress_existing_directory_with_files, compress_empty_directory, compress_nonexistent_directory, compress_directory_with_special_characters, compress_with_long_folder_name, compress_warm_start
+2026-03-24 15:12:26,185 - AutoTrimmer - INFO - [LLM] 第 2 轮 | 其中本轮开头 LLM 新增并已采纳 4 条: compress_nonexistent_directory, compress_directory_with_special_characters, compress_with_long_folder_name, compress_warm_start
+2026-03-24 15:12:26,187 - AutoTrimmer - INFO - === Trim pass 1/3 ===
+2026-03-24 15:12:26,187 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-24 15:12:26,187 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py  覆盖行数=4
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3, 4]
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py  覆盖行数=3
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3]
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py  覆盖行数=0
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py  覆盖行数=28
+2026-03-24 15:12:26,302 - AutoTrimmer - INFO - [Tracer]     行号: [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py  覆盖行数=0
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-24 15:12:26,303 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-24 15:12:26,304 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-24 15:12:26,304 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-24 15:12:26,304 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-24 15:12:26,305 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-24 15:12:26,306 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-24 15:12:26,306 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-24 15:12:26,306 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-24 15:12:26,306 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-24 15:12:26,307 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-24 15:12:26,308 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-24 15:12:26,336 - AutoTrimmer - INFO - HDD oracle testcase list: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+2026-03-24 15:12:26,336 - AutoTrimmer - INFO - HDD fast pass on 2 non-covered files.
+2026-03-24 15:12:26,363 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:12:26,390 - AutoTrimmer - INFO -   Fast-pruned module to pass: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:12:26,390 - AutoTrimmer - INFO - HDD detailed pruning will process 3 covered files (including 3 protected).
+2026-03-24 15:12:26,390 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:12:26,391 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:12:26,391 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[0], bundle内容=[ImportFrom]
+2026-03-24 15:12:26,414 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 14, in <module>
+    import cramjam
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py", line 3, in <module>
+    if hasattr(cramjam, '__all__'):
+NameError: name 'cramjam' is not defined
+2026-03-24 15:12:26,414 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:12:26,414 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:12:26,414 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:12:26,414 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__all__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:12:26,415 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=Assign(__all__), 依赖数=0, body索引=[2], bundle内容=[Assign(__all__)]
+2026-03-24 15:12:26,443 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 0 个依赖节点)
+2026-03-24 15:12:26,444 - AutoTrimmer - INFO -   Bundle 剪枝成功：已移除 1 个声明及 0 个依赖节点
+2026-03-24 15:12:26,444 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:12:26,444 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:12:26,470 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+AttributeError: module 'snappy' has no attribute 'compress'
+2026-03-24 15:12:26,471 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_b
+2026-03-24 15:12:26,471 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:12:26,471 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:12:26,472 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:12:26,472 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:12:26,492 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:12:26,493 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:12:26,493 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:12:26,493 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:12:26,514 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:12:26,515 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:12:26,515 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:12:26,515 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:12:26,535 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:12:26,535 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:12:26,536 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:12:26,564 - AutoTrimmer - INFO - HDD pruning completed successfully.
+2026-03-24 15:12:26,564 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-24 15:12:26,568 - AutoTrimmer - INFO - === Trim pass 2/3 ===
+2026-03-24 15:12:26,568 - AutoTrimmer - INFO - ==== Tracer ====
+2026-03-24 15:12:26,568 - AutoTrimmer - INFO - [Tracer] 阶段开始
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer] 覆盖明细: 共 5 个路径
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py  覆盖行数=4
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3, 4]
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py  覆盖行数=3
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer]     行号: [1, 2, 3]
+2026-03-24 15:12:26,683 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py  覆盖行数=0
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py  覆盖行数=28
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - [Tracer]     行号: [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - [Tracer]   文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py  覆盖行数=0
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - Coverage collected for 5 files.
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - [Tracer] 阶段结束
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - ==== Usage ====
+2026-03-24 15:12:26,684 - AutoTrimmer - INFO - [Usage] 阶段开始
+2026-03-24 15:12:26,685 - AutoTrimmer - INFO - Detected target package usage: {'cramjam': set(), 'snappy': {'compress'}}
+2026-03-24 15:12:26,685 - AutoTrimmer - INFO - [Usage] 阶段结束
+2026-03-24 15:12:26,685 - AutoTrimmer - INFO - ==== SymbolGraph(pre) ====
+2026-03-24 15:12:26,685 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段开始
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [SymbolGraph(pre)] 阶段结束
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - ==== PackageEntrySlimmer ====
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段开始
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - Package entry slimming completed.
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [PackageEntrySlimmer] 阶段结束
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - ==== 补全 covered_lines_map ====
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段开始
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [补全 covered_lines_map] 阶段结束
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - ==== SymbolGraph(完整) ====
+2026-03-24 15:12:26,687 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段开始
+2026-03-24 15:12:26,688 - AutoTrimmer - INFO - [SymbolGraph(完整)] 阶段结束
+2026-03-24 15:12:26,688 - AutoTrimmer - INFO - ==== ASTRewriter ====
+2026-03-24 15:12:26,688 - AutoTrimmer - INFO - [ASTRewriter] 阶段开始
+2026-03-24 15:12:26,689 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:12:26,689 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__main__.py
+2026-03-24 15:12:26,689 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - ASTRewriter slimmed /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy_formats.py
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - Coverage-based rewriting completed.
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - [ASTRewriter] 阶段结束
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - ==== HDD ====
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - [HDD] 阶段开始
+2026-03-24 15:12:26,690 - AutoTrimmer - INFO - Starting HDD pruning (Fast + Detailed HDD)...
+2026-03-24 15:12:27,380 - AutoTrimmer - INFO - HDD oracle testcase list: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+2026-03-24 15:12:27,380 - AutoTrimmer - INFO - HDD fast pass on 2 non-covered files.
+2026-03-24 15:15:39,625 - AutoTrimmer - ERROR - HDD oracle run timed out (limit=180s); treating as failure — prune trial will roll back.
+2026-03-24 15:15:51,414 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 28, in compress
+    return bytes(_compress(data))
+cramjam.CompressionError: snappy: input buffer (size = 4557738659) is larger than allowed (size = 4294967295)
+2026-03-24 15:15:51,417 - AutoTrimmer - INFO - HDD detailed pruning will process 3 covered files (including 3 protected).
+2026-03-24 15:15:51,417 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:15:51,474 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:15:51,474 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[0], bundle内容=[ImportFrom]
+2026-03-24 15:15:51,560 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 14, in <module>
+    import cramjam
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py", line 3, in <module>
+    if hasattr(cramjam, '__all__'):
+NameError: name 'cramjam' is not defined
+2026-03-24 15:15:51,691 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:15:51,895 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/cramjam/__init__.py
+2026-03-24 15:15:51,896 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:15:51,896 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(__all__) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:15:51,897 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=Assign(__all__), 依赖数=0, body索引=[2], bundle内容=[Assign(__all__)]
+2026-03-24 15:15:54,968 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 28, in compress
+    return bytes(_compress(data))
+cramjam.CompressionError: snappy: input buffer (size = 4557738659) is larger than allowed (size = 4294967295)
+2026-03-24 15:15:55,046 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_b
+2026-03-24 15:15:55,046 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 ImportFrom 连同其 0 个依赖节点被打包测试
+2026-03-24 15:15:55,047 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py, 主节点=ImportFrom, 依赖数=0, body索引=[1], bundle内容=[ImportFrom]
+2026-03-24 15:15:55,342 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+AttributeError: module 'snappy' has no attribute 'compress'
+2026-03-24 15:15:55,472 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_b
+2026-03-24 15:15:55,625 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py
+2026-03-24 15:15:55,738 - AutoTrimmer - INFO - HDD detailed pruning file: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:15:55,740 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 FunctionDef(compress) 连同其 0 个依赖节点被打包测试
+2026-03-24 15:15:55,740 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=FunctionDef(compress), 依赖数=0, body索引=[13], bundle内容=[FunctionDef(compress)]
+2026-03-24 15:15:56,097 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:15:56,109 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:15:56,109 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Assign(_compress) 连同其 1 个依赖节点被打包测试
+2026-03-24 15:15:56,109 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Assign(_compress), 依赖数=1, body索引=[9, 13], bundle内容=[Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:15:56,370 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:15:56,510 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:15:56,510 - AutoTrimmer - INFO -   HDD 触发依赖感知剪枝：节点 Import 连同其 2 个依赖节点被打包测试
+2026-03-24 15:15:56,510 - AutoTrimmer - INFO -   [Detailed HDD] 尝试剪枝: 文件=/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py, 主节点=Import, 依赖数=2, body索引=[3, 9, 13], bundle内容=[Import, Assign(_compress), FunctionDef(compress)]
+2026-03-24 15:15:57,006 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 14, in _load_lambda_module
+    spec.loader.exec_module(mod)
+  File "<frozen importlib._bootstrap_external>", line 883, in exec_module
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 7, in <module>
+    import snappy  # Ensure you have installed the python-snappy package: pip install python-snappy
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/__init__.py", line 2, in <module>
+    from .snappy import compress
+ImportError: cannot import name 'compress' from 'snappy.snappy' (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py)
+2026-03-24 15:15:57,138 - AutoTrimmer - INFO -   [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 31, in main
+    mod = _load_lambda_module()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark
+2026-03-24 15:15:59,537 - AutoTrimmer - INFO - HDD detailed slimming applied to /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py
+2026-03-24 15:16:04,550 - AutoTrimmer - ERROR - HDD oracle run failed (code=1). Output snippet:
+[AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 28, in compress
+    return bytes(_compress(data))
+cramjam.CompressionError: snappy: input buffer (size = 4557738659) is larger than allowed (size = 4294967295)
+2026-03-24 15:16:04,550 - AutoTrimmer - ERROR - Final verification after HDD failed! Restoring.
+2026-03-24 15:16:09,573 - AutoTrimmer - INFO - [HDD] 阶段结束
+2026-03-24 15:16:26,971 - AutoTrimmer - ERROR - Trimming failed or broke the script. Check logs.
+2026-03-24 15:16:26,971 - AutoTrimmer - INFO - 
+2026-03-24 15:16:26,971 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:16:26,971 - AutoTrimmer - INFO -                        第 2 轮 · 本轮 trim 失败 · 指标快照
+2026-03-24 15:16:26,972 - AutoTrimmer - INFO - ========================================================================
+2026-03-24 15:16:26,972 - AutoTrimmer - ERROR - [LLM] 第 2 轮 | HDD oracle(失败快照): attempts=20 pass_strict=6 fail_nonzero=13 timeouts=1 | strict_ok_rate=30.0000% timeout_rate=5.0000%
+2026-03-24 15:16:26,972 - AutoTrimmer - ERROR - [LLM] 第 2 轮 | 覆盖率(失败快照): 覆盖行实例总数=35 | 库内有行覆盖文件数=3 / 库内统计文件数=5
+2026-03-24 15:16:26,972 - AutoTrimmer - ERROR - [LLM] 第 2 轮 | 失败原因定位: [AUTO_TRIM][CASES] 0:compress_existing_directory_with_files:expFail=0, 1:compress_empty_directory:expFail=0, 2:compress_nonexistent_directory:expFail=0, 3:compress_directory_with_special_characters:expFail=0, 4:compress_with_long_folder_name:expFail=0, 5:compress_warm_start:expFail=0
+Execution Type: Cold Start
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 69, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda_autotrim_entry.py", line 54, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/lambda.py", line 21, in compress_snappy
+    compressed_data = snappy.compress(file_data)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260324_v2/snappy/snappy.py", line 28, in compress
+    return bytes(_compress(data))
+cramjam.CompressionError: snappy: input buffer (size = 4557738659) is larger than allowed (size = 4294967295)
+2026-03-24 15:16:26,972 - AutoTrimmer - ERROR - [LLM] Trim round failed; stop.
+2026-03-24 15:16:26,972 - AutoTrimmer - INFO - [LLM] Outer loop finished. Final best total_py_bytes=932 (历史最小), best_composite=0.909690
+2026-03-24 15:16:26,972 - AutoTrimmer - INFO - Auto-Trimmer (--with-llm-contract) completed successfully.
+2026-03-24 15:16:26,972 - AutoTrimmer - INFO - ==== 总执行时间: 368.43 秒 (6.14 分钟) ====

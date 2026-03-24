@@ -50,7 +50,8 @@
 | **attempts** | 本轮所有 inner pass 中 HDD oracle **总调用次数** | 各 pass 计数**相加** | `trim_pipeline` 聚合 `get_oracle_stats()` | HDD 试探强度 | 作通过率分母 | 如 **70** |
 | **pass_strict** | **returncode == 0** 的次数 | **计数** | `subprocess.run` 成功退出 | 严格意义测试通过 | 可信成功 | 如 **37** |
 | **fail_nonzero** | **returncode ≠ 0** 的次数 | **计数** | 失败时记 snippet | 试探失败、回滚 | 看剪枝难度 | 如 **33** |
-| **timeouts** | 超过 **60s** 的 `TimeoutExpired` 次数 | **计数** | **超时视为 oracle 失败**，对应试探**回滚**（与非零退出一致） | 用例/依赖是否过慢 | 避免「未跑完却保留剪枝」 | 如 **0** |
+| **timeouts** | 超过 `AUTO_TRIMMER_HDD_ORACLE_TIMEOUT_SECONDS`（默认 **180s**）的超时次数 | **计数** | trial 级仍按失败处理并回滚该 trial；final 级按“两道门”参与判定 | 用例/依赖是否过慢 | 识别压力/规模问题 | 如 **0** |
+| **nonblocking_failures** | 被判定为 Gate B（压力/规模类）的失败次数 | **计数** | 如 `CompressionError`、超大输入、timeout 等，记录但不作为语义破坏依据 | 压力失败频度 | 避免“压力样例误阻断瘦身” | — |
 | **strict_ok_rate** | 严格通过率 | **pass_strict ÷ attempts**（attempts = 0 时记 **0**） | 日志中 ×100 为百分比 | 严格成功率 | 评估稳定性 | 如 **52.86%** |
 | **timeout_rate** | 超时占比 | **timeouts ÷ attempts** | 与日志中文说明一致 | 超时频率 | 与 strict 并列阅读 | — |
 
@@ -86,7 +87,8 @@
 ## 5. 阅读小结
 
 - **想判断「剪得狠不狠」**：看 **综合瘦身(累计加权)**（含 bytes），并辅以 AST / 非空行 / 导出名 / bytes 分项。
-- **想判断「HDD 难不难」**：看 **attempts、fail_nonzero、strict_ok_rate、timeout_rate**。
+- **想判断「HDD 难不难」**：看 **attempts、fail_nonzero、strict_ok_rate、timeout_rate、nonblocking_failures**。
 - **想判断「测试是否盖住库」**：看 **覆盖行总数** 与 **有覆盖文件数/总文件数**。
+- **两道门语义**：Gate A（语义/结构破坏）会阻断并触发回滚；Gate B（压力/规模）只告警，不作为阻断回滚依据。
 
 > **说明**：若希望「覆盖行」与**执行次数**一致，需 Tracer 改为 multiset；当前为**每文件一组已覆盖行号的 set**。

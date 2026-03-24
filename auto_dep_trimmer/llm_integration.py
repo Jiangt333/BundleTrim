@@ -706,6 +706,7 @@ def run_llm_trim_loop(
             fail_strict = int(fail_ost.get("pass_strict", 0) or 0)
             fail_nonzero = int(fail_ost.get("fail_nonzero", 0) or 0)
             fail_to = int(fail_ost.get("timeouts", 0) or 0)
+            fail_nb = int(fail_ost.get("nonblocking_failures", 0) or 0)
             fail_strict_rate = (fail_strict / fail_att) if fail_att else 0.0
             fail_to_rate = (fail_to / fail_att) if fail_att else 0.0
             fail_cov = artifacts.get("coverage_hint") or {}
@@ -713,16 +714,22 @@ def run_llm_trim_loop(
             fail_cov_nz = int(fail_cov.get("num_nonzero_files") or 0)
             fail_cov_lib = int(fail_cov.get("num_files_in_lib") or 0)
             failure_reason = str(artifacts.get("failure_reason") or "unknown")
+            failure_class = str(artifacts.get("failure_class") or "unknown")
+            failed_case = str(artifacts.get("failed_case_name") or "")
+            failed_exc = str(artifacts.get("failed_exception_type") or "")
+            failed_loc = str(artifacts.get("failed_trace_file_line") or "")
+            block_decision = str(artifacts.get("block_decision") or "rollback")
 
             _log_round_separator(logger, round_idx, "本轮 trim 失败 · 指标快照")
             logger.error(
                 "[LLM] 第 %d 轮 | HDD oracle(失败快照): attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
-                "| strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
+                "nonblocking_failures=%d | strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
                 round_idx,
                 fail_att,
                 fail_strict,
                 fail_nonzero,
                 fail_to,
+                fail_nb,
                 fail_strict_rate * 100.0,
                 fail_to_rate * 100.0,
             )
@@ -734,7 +741,17 @@ def run_llm_trim_loop(
                 fail_cov_lib,
             )
             logger.error(
-                "[LLM] 第 %d 轮 | 失败原因定位: %s",
+                "[LLM] 第 %d 轮 | 失败判定: failure_class=%s block_decision=%s failed_case=%s "
+                "failed_exception=%s failed_location=%s",
+                round_idx,
+                failure_class,
+                block_decision,
+                failed_case or "n/a",
+                failed_exc or "n/a",
+                failed_loc or "n/a",
+            )
+            logger.error(
+                "[LLM] 第 %d 轮 | 失败原因定位(原始摘要): %s",
                 round_idx,
                 failure_reason[:1500],
             )
@@ -872,16 +889,18 @@ def run_llm_trim_loop(
         o_strict = int(ost.get("pass_strict", 0) or 0)
         o_fail = int(ost.get("fail_nonzero", 0) or 0)
         o_to = int(ost.get("timeouts", 0) or 0)
+        o_nb = int(ost.get("nonblocking_failures", 0) or 0)
         strict_rate = (o_strict / o_att) if o_att else 0.0
         timeout_rate = (o_to / o_att) if o_att else 0.0
         logger.info(
-            "[LLM] 第 %d 轮 | HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
-            "| strict_ok_rate=%.4f%% timeout_rate=%.4f%% (timeout 视为失败，不保留剪枝)",
+            "[LLM] 第 %d 轮 | HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d nonblocking_failures=%d "
+            "| strict_ok_rate=%.4f%% timeout_rate=%.4f%% (timeout 不阻断整轮，但当前 trial 仍回滚)",
             round_idx,
             o_att,
             o_strict,
             o_fail,
             o_to,
+            o_nb,
             strict_rate * 100.0,
             timeout_rate * 100.0,
         )

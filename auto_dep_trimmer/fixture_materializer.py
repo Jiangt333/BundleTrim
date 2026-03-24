@@ -5,6 +5,7 @@ Create .autotrim_fixtures under target_dir and resolve @fixture:id placeholders 
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import re
 import uuid
@@ -13,6 +14,7 @@ from typing import Any, Dict, List, Mapping
 from contract_schema import merge_fixture_defs
 
 FIXTURE_REF_RE = re.compile(r"^@fixture:([a-zA-Z0-9_]+)$")
+_FX_LOG = logging.getLogger("AutoTrimmer")
 
 
 def _target_abs(target_dir: str) -> str:
@@ -124,6 +126,57 @@ def materialize_fixtures(contract: Mapping[str, Any], target_dir: str) -> Dict[s
         if not isinstance(spec, dict):
             continue
         _materialize_one_fixture(fid, spec, target_dir, cache)
+    # Lightweight observability for fixture scale; warning-only.
+    max_file = 0
+    max_file_path = ""
+    total_files = 0
+    total_bytes = 0
+    for _fid, path in cache.items():
+        if not os.path.exists(path):
+            continue
+        if os.path.isfile(path):
+            try:
+                sz = os.path.getsize(path)
+            except OSError:
+                sz = 0
+            total_files += 1
+            total_bytes += sz
+            if sz > max_file:
+                max_file = sz
+                max_file_path = path
+            continue
+        for root, _dirs, files in os.walk(path):
+            for fn in files:
+                fp = os.path.join(root, fn)
+                try:
+                    sz = os.path.getsize(fp)
+                except OSError:
+                    sz = 0
+                total_files += 1
+                total_bytes += sz
+                if sz > max_file:
+                    max_file = sz
+                    max_file_path = fp
+    total_mb = total_bytes / (1024.0 * 1024.0)
+    max_file_mb = max_file / (1024.0 * 1024.0)
+    _FX_LOG.info(
+        "[fixture] materialized fixtures: count=%d files=%d total_size=%.2fMB max_file=%.2fMB (%s)",
+        len(cache),
+        total_files,
+        total_mb,
+        max_file_mb,
+        max_file_path or "n/a",
+    )
+    warn_total_mb = float((os.environ.get("AUTO_TRIMMER_FIXTURE_WARN_TOTAL_MB") or "256").strip() or "256")
+    warn_max_file_mb = float((os.environ.get("AUTO_TRIMMER_FIXTURE_WARN_MAX_FILE_MB") or "64").strip() or "64")
+    if total_mb > warn_total_mb or max_file_mb > warn_max_file_mb:
+        _FX_LOG.warning(
+            "[fixture] stress-scale warning: total_size=%.2fMB (limit=%.2fMB), max_file=%.2fMB (limit=%.2fMB)",
+            total_mb,
+            warn_total_mb,
+            max_file_mb,
+            warn_max_file_mb,
+        )
     return cache
 
 

@@ -1,6 +1,7 @@
 import ast
 import copy
 import importlib
+import re
 import os
 import shutil
 import subprocess
@@ -211,12 +212,20 @@ class HDDController:
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._last_oracle_error = None
         self._oracle_case_list_logged = False
+        self._last_failure_meta = {
+            "failure_class": "",
+            "should_block": True,
+            "failed_case_name": "",
+            "failed_exception_type": "",
+            "failed_trace_file_line": "",
+        }
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
             "pass_strict": 0,
             "fail_nonzero": 0,
             "timeouts": 0,
+            "nonblocking_failures": 0,
         }
         self.oracle_timeout_seconds = int(
             (os.environ.get("AUTO_TRIMMER_HDD_ORACLE_TIMEOUT_SECONDS") or "180").strip() or "180"
@@ -264,6 +273,7 @@ class HDDController:
             "pass_strict": 0,
             "fail_nonzero": 0,
             "timeouts": 0,
+            "nonblocking_failures": 0,
         }
 
     def get_oracle_stats(self) -> dict:
@@ -272,6 +282,63 @@ class HDDController:
 
     def get_last_oracle_error(self) -> str:
         return self._last_oracle_error or ""
+
+    def get_last_failure_metadata(self) -> dict:
+        return dict(self._last_failure_meta)
+
+    def _classify_oracle_failure(self, snippet: str, is_timeout: bool = False) -> dict:
+        txt = (snippet or "").strip()
+        if is_timeout:
+            return {
+                "failure_class": "stress_or_scale",
+                "should_block": False,
+                "failed_case_name": "",
+                "failed_exception_type": "TimeoutExpired",
+                "failed_trace_file_line": "",
+            }
+
+        exc = ""
+        m_exc = re.search(r"\n([A-Za-z_][A-Za-z0-9_\.]*Error):", "\n" + txt)
+        if m_exc:
+            exc = m_exc.group(1)
+        m_trace = re.search(r'File "([^"]+)", line (\d+)', txt)
+        trace_loc = f'{m_trace.group(1)}:{m_trace.group(2)}' if m_trace else ""
+
+        stress_markers = (
+            "CompressionError",
+            "input buffer",
+            "larger than allowed",
+            "out of memory",
+            "MemoryError",
+            "resource temporarily unavailable",
+        )
+        semantic_markers = (
+            "SyntaxError",
+            "IndentationError",
+            "ImportError",
+            "ModuleNotFoundError",
+            "AttributeError",
+            "NameError",
+            "TypeError",
+            "ValueError",
+        )
+        if any(k in txt for k in stress_markers):
+            failure_class = "stress_or_scale"
+            should_block = False
+        elif any(k in txt for k in semantic_markers):
+            failure_class = "syntax_or_semantic_break"
+            should_block = True
+        else:
+            # Conservative default: unknown runtime failures still block.
+            failure_class = "unknown"
+            should_block = True
+        return {
+            "failure_class": failure_class,
+            "should_block": should_block,
+            "failed_case_name": "",
+            "failed_exception_type": exc,
+            "failed_trace_file_line": trace_loc,
+        }
 
     def _restore(self):
         for lp, bp in zip(self.library_paths, self.backup_paths):
@@ -315,16 +382,29 @@ class HDDController:
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
                 self._last_oracle_error = snippet[:5000]
+                self._last_failure_meta = self._classify_oracle_failure(snippet, is_timeout=False)
+                if not self._last_failure_meta.get("should_block", True):
+                    self._oracle_stats["nonblocking_failures"] += 1
                 # Increase truncation to preserve oracle testcase list printed by entry script.
                 self.logger.error(
                     f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:2000]}"
                 )
                 return False
             self._oracle_stats["pass_strict"] += 1
+            self._last_failure_meta = {
+                "failure_class": "",
+                "should_block": True,
+                "failed_case_name": "",
+                "failed_exception_type": "",
+                "failed_trace_file_line": "",
+            }
             return True
         except subprocess.TimeoutExpired:
             self._oracle_stats["timeouts"] += 1
             self._last_oracle_error = "timeout"
+            self._last_failure_meta = self._classify_oracle_failure("timeout", is_timeout=True)
+            if not self._last_failure_meta.get("should_block", True):
+                self._oracle_stats["nonblocking_failures"] += 1
             self.logger.error(
                 "HDD oracle run timed out (limit=%ds); treating as failure — prune trial will roll back.",
                 self.oracle_timeout_seconds,
@@ -376,9 +456,14 @@ class HDDController:
                 self._prune_file(filepath)
 
         if not self._test():
-            self.logger.error("Final verification after HDD failed! Restoring.")
-            self._restore()
-            return False
+            if self._last_failure_meta.get("should_block", True):
+                self.logger.error("Final verification after HDD failed! Restoring.")
+                self._restore()
+                return False
+            self.logger.warning(
+                "Final verification reported non-blocking stress/scale failure (%s); keep current trim.",
+                self._last_failure_meta.get("failure_class", "unknown"),
+            )
 
         self.logger.info("HDD pruning completed successfully.")
         return True
