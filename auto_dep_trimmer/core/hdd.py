@@ -416,9 +416,15 @@ class HDDController:
         self._reset_oracle_stats()
 
         if not self._test():
-            self.logger.error("Baseline test failed BEFORE HDD started! Restoring and aborting.")
-            self._restore()
-            return False
+            if self._last_failure_meta.get("should_block", True):
+                self.logger.error("Baseline test failed BEFORE HDD started! Restoring and aborting.")
+                self._restore()
+                return False
+            self.logger.warning(
+                "Baseline oracle reported non-blocking stress/scale failure (%s); skip HDD pruning for this pass.",
+                self._last_failure_meta.get("failure_class", "unknown"),
+            )
+            return True
 
         files_to_process = []
         uncovered_files = []
