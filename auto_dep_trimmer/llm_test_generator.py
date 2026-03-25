@@ -8,11 +8,12 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from contract_schema import repair_contract_path_semantics, repair_tests_path_field_values
 from ast_event_summary import build_summary
 from library_branch_hints import collect_library_branch_hints
+from dynamic_invocation_site_extractor import extract_dynamic_invocation_sites
 
 _LLM_LOG = logging.getLogger("AutoTrimmer")
 
@@ -131,6 +132,162 @@ def _library_branch_hints_json(lambda_path: str, library_paths: Optional[List[st
             str(h.get("snippet", ""))[:100],
         )
     return json.dumps(selected, ensure_ascii=False)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _dynamic_sites_limits() -> Tuple[int, int, int, int]:
+    max_handler = _env_int("AUTO_TRIMMER_DYNAMIC_SITES_MAX_HANDLER", 8)
+    max_library = _env_int("AUTO_TRIMMER_DYNAMIC_SITES_MAX_LIBRARY", 20)
+    max_priority = _env_int("AUTO_TRIMMER_DYNAMIC_SITES_MAX_PRIORITY", 10)
+    max_excerpt_chars = _env_int("AUTO_TRIMMER_DYNAMIC_SITE_MAX_EXCERPT_CHARS", 900)
+    return max_handler, max_library, max_priority, max_excerpt_chars
+
+
+def _uncertainty_rank(u: str) -> int:
+    u = (u or "").lower()
+    if u == "low":
+        return 0
+    if u == "medium":
+        return 1
+    if u == "high":
+        return 2
+    return 3
+
+
+def _priority_dynamic_sites_json(
+    library_sites: List[Dict[str, Any]],
+    branch_summary: Optional[Dict[str, Any]],
+    phase: str,
+    max_priority: int,
+) -> str:
+    if not branch_summary or not isinstance(branch_summary, dict):
+        return json.dumps(library_sites[:max_priority], ensure_ascii=False)
+
+    files = branch_summary.get("files") or {}
+    if not isinstance(files, dict):
+        return json.dumps(library_sites[:max_priority], ensure_ascii=False)
+
+    missing_by_file: Dict[str, Set[int]] = {}
+    for fpath, info in files.items():
+        if not isinstance(info, dict):
+            continue
+        lines = info.get("missing_branch_lines") or []
+        if not isinstance(lines, list):
+            continue
+        good: Set[int] = set()
+        for x in lines:
+            if isinstance(x, int):
+                good.add(x)
+            elif isinstance(x, str) and x.isdigit():
+                good.add(int(x))
+        if good:
+            missing_by_file[str(fpath)] = good
+
+    priority: List[Dict[str, Any]] = []
+    for s in library_sites:
+        if len(priority) >= max_priority:
+            break
+        if not isinstance(s, dict):
+            continue
+        fp = str(s.get("file") or "")
+        line = int(s.get("line") or 0)
+        miss = missing_by_file.get(fp)
+        if miss and line in miss:
+            priority.append(s)
+
+    if priority:
+        _LLM_LOG.info(
+            "[LLM tests] %s priority_dynamic_sites: matched=%d/%d (max=%d)",
+            phase,
+            len(priority),
+            len(library_sites),
+            max_priority,
+        )
+        return json.dumps(priority, ensure_ascii=False)
+
+    # Fallback: low uncertainty first.
+    ranked = sorted(library_sites, key=lambda x: _uncertainty_rank(str((x or {}).get("uncertainty_level") or "")))
+    selected = ranked[:max_priority]
+    _LLM_LOG.info(
+        "[LLM tests] %s priority_dynamic_sites fallback by uncertainty: using=%d/%d (max=%d)",
+        phase,
+        len(selected),
+        len(library_sites),
+        max_priority,
+    )
+    return json.dumps(selected, ensure_ascii=False)
+
+
+def _dynamic_sites_jsons(
+    lambda_path: str,
+    library_paths: Optional[List[str]],
+    *,
+    phase: str,
+    branch_summary: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, str]:
+    max_handler, max_library, max_priority, max_excerpt_chars = _dynamic_sites_limits()
+    extracted = extract_dynamic_invocation_sites(
+        lambda_path,
+        library_paths or [],
+        max_handler_sites=max_handler,
+        max_library_sites=max_library,
+        max_excerpt_chars=max_excerpt_chars,
+    )
+    handler_sites = extracted.get("handler_sites") or []
+    library_sites = extracted.get("library_sites") or []
+
+    handler_json = json.dumps(handler_sites, ensure_ascii=False)
+    library_json = json.dumps(library_sites, ensure_ascii=False)
+    priority_json = _priority_dynamic_sites_json(
+        library_sites,
+        branch_summary,
+        phase=phase,
+        max_priority=max_priority,
+    )
+
+    def _count_field(sites: List[Dict[str, Any]], field: str) -> Dict[str, int]:
+        out: Dict[str, int] = {}
+        for s in sites:
+            if not isinstance(s, dict):
+                continue
+            v = str(s.get(field) or "unknown")
+            out[v] = out.get(v, 0) + 1
+        return out
+
+    h_type = _count_field(handler_sites, "site_type")
+    l_type = _count_field(library_sites, "site_type")
+    l_unc = _count_field(library_sites, "uncertainty_level")
+    _LLM_LOG.info(
+        "[LLM tests] %s dynamic sites injected: handler=%d library=%d | handler_by_type=%s | library_by_type=%s | library_by_uncertainty=%s",
+        phase,
+        len(handler_sites),
+        len(library_sites),
+        h_type,
+        l_type,
+        l_unc,
+    )
+    # Keep log size bounded: print up to 2 examples per phase.
+    for site in library_sites[:2]:
+        if not isinstance(site, dict):
+            continue
+        _LLM_LOG.info(
+            "[LLM tests]   [dyn example] type=%s %s:%s snippet=%s",
+            site.get("site_type"),
+            os.path.basename(str(site.get("file") or "")),
+            site.get("line"),
+            str(site.get("site_snippet") or "")[:120].replace("\n", " "),
+        )
+
+    return handler_json, library_json, priority_json
 
 
 def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
@@ -306,8 +463,15 @@ Constraints:
 
 Heuristic detected event keys (may be incomplete): {event_keys}
 AST branch hints in the handler (cover these conditions/branches first): {branch_hints}
+Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
 Library AST branch hints (from static call resolution into vendored deps; incomplete — no dynamic calls): {library_branch_hints}
+Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
 Use event field values to drive execution into these library branches when possible.
+
+Dynamic site enumeration policy (MUST FOLLOW):
+- For each dynamic/reflective site excerpt, if the exact runtime target is uncertain, you MUST conservatively enumerate multiple candidate tests.
+- Base enumeration on `related_event_keys` / `candidate_targets` from the provided JSON.
+- Prefer covering branches, not guessing exact function identity.
 
 Current requirements (optional): {requirements}
 
@@ -340,6 +504,11 @@ Detected event keys (may be incomplete): {event_keys}
 AST branch hints in the handler (target these first): {branch_hints}
 Library AST branch hints (static; may be incomplete): {library_branch_hints}
 Runtime branch summary from last trim (library files only; set AUTO_TRIMMER_TRACE_BRANCH_COVERAGE=1 for detail): {branch_coverage_hint}
+Priority dynamic invocation sites near missing branches (best-effort; may be empty): {priority_dynamic_sites_json}
+Dynamic site enumeration policy (MUST FOLLOW):
+- For each dynamic/reflective site excerpt (even if runtime target is uncertain), you MUST conservatively enumerate multiple candidate tests.
+- Base enumeration on `related_event_keys` / `candidate_targets` from the provided JSON.
+- Prefer covering branches, not guessing exact function identity.
 Previous coverage baseline:
 - previous_total_lines={previous_total_lines}
 - previous_nonzero_files={previous_nonzero_files}
@@ -387,6 +556,11 @@ Constraints:
 
 Library AST branch hints (static resolution into vendored libraries; incomplete): {library_branch_hints}
 
+Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
+Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
+Dynamic site enumeration policy (MUST FOLLOW):
+- For each dynamic/reflective site excerpt, if the exact runtime target is uncertain, you MUST conservatively enumerate multiple candidate tests based on `related_event_keys` / `candidate_targets`.
+
 Lambda source:
 ```python
 {lambda_source}
@@ -426,11 +600,16 @@ def generate_initial_tests(
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="initial")
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="initial")
+    handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
+        lambda_path, library_paths, phase="initial", branch_summary=None
+    )
 
     user_prompt = INITIAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        handler_excerpts_json=handler_excerpts_json,
         library_branch_hints=lib_hints_json,
+        library_dynamic_sites_json=library_dynamic_sites_json,
         requirements=req_text,
         lambda_source=lambda_source,
     )
@@ -476,9 +655,14 @@ def generate_tests_from_contract(
 
     contract_json = json.dumps(approved_contract, ensure_ascii=False, indent=2)
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="contract_initial")
+    handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
+        lambda_path, library_paths, phase="contract_initial", branch_summary=None
+    )
     user_prompt = CONTRACT_TESTS_PROMPT_TEMPLATE.format(
         contract_json=contract_json,
         library_branch_hints=lib_hints_json,
+        handler_excerpts_json=handler_excerpts_json,
+        library_dynamic_sites_json=library_dynamic_sites_json,
         lambda_source=lambda_source,
         requirements=req_text or "(none)",
     )
@@ -517,6 +701,7 @@ def generate_additional_tests(
     approved_contract: Optional[Dict[str, Any]] = None,
     library_paths: Optional[List[str]] = None,
     branch_coverage_hint: Optional[Dict[str, Any]] = None,
+    branch_summary: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -531,6 +716,12 @@ def generate_additional_tests(
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="additional")
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="additional")
+    handler_excerpts_json, library_dynamic_sites_json, priority_dynamic_sites_json = _dynamic_sites_jsons(
+        lambda_path,
+        library_paths,
+        phase="additional",
+        branch_summary=branch_summary,
+    )
     bch = branch_coverage_hint if branch_coverage_hint is not None else {}
     branch_cov_json = json.dumps(bch, ensure_ascii=False)
 
@@ -538,7 +729,10 @@ def generate_additional_tests(
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        handler_excerpts_json=handler_excerpts_json,
         library_branch_hints=lib_hints_json,
+        library_dynamic_sites_json=library_dynamic_sites_json,
+        priority_dynamic_sites_json=priority_dynamic_sites_json,
         branch_coverage_hint=branch_cov_json,
         coverage_hint=coverage_hint,
         previous_total_lines=previous_total_lines,

@@ -592,6 +592,7 @@ def run_llm_trim_loop(
     last_llm_accepted: List[Dict[str, Any]] = []  # 本轮开头采纳的 LLM 新用例（round>=2，供 log）
     last_coverage_hint: Dict[str, Any] = {}
     last_branch_coverage_hint: Dict[str, Any] = {}
+    last_branch_summary: Dict[str, Any] = {}
     last_prev_total_lines = 0
 
     logger.info(
@@ -645,6 +646,7 @@ def run_llm_trim_loop(
                 approved_contract=contract_dict,
                 library_paths=library_paths,
                 branch_coverage_hint=last_branch_coverage_hint,
+                branch_summary=last_branch_summary,
             )
             if not new_tests:
                 logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
@@ -832,6 +834,7 @@ def run_llm_trim_loop(
         best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
         last_coverage_hint = dict(coverage_hint)
         last_branch_coverage_hint = build_branch_coverage_hint(artifacts.get("branch_summary"))
+        last_branch_summary = artifacts.get("branch_summary") or {}
         last_prev_total_lines = prev_total_lines
 
         _log_round_separator(logger, round_idx, "本轮 trim 结束 · 覆盖率与瘦身率")

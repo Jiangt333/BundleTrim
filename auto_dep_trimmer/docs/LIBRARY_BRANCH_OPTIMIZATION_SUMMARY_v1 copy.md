@@ -26,18 +26,15 @@
   - 定位库源码中的函数/方法
   - 提取控制流分支（`if/while/for/try/match` 等）
   - 以结构化 hints 注入 LLM 的初始/增量/契约 prompt
-
 - **Tracer 分支覆盖采集**（branch=True）
   - 在库路径范围内启用 coverage 的分支模式
   - 输出每文件缺失分支弧摘要（missing arcs）
   - 形成 `branch_summary` 提供日志和下一轮 LLM 使用
-
 - **结构化分支覆盖日志**
   - 每次 Tracer 后输出 `[Branch coverage]` 段
   - 汇总：测量文件数、缺失分支文件数、总缺失分支弧数
   - 列出部分缺失分支样本
   - 尝试将“静态库分支 hint”与“运行时缺失分支行”对照
-
 - **增量 prompt 新增 branch_coverage_hint**
   - 下一轮 LLM 生成 additional tests 时，会看到“上一轮缺失分支摘要”
   - 使 LLM 从“按文件低覆盖补齐”升级为“按分支缺口补齐”
@@ -59,15 +56,12 @@
 - `--lib-branch-hints` / `--no-lib-branch-hints`
   - 默认：开启
   - 作用：是否注入库分支静态提示到 LLM
-
 - `--trace-branch-coverage` / `--no-trace-branch-coverage`
   - 默认：开启
   - 作用：Tracer 是否采集库分支覆盖
-
 - `--lib-branch-max-call-targets N`
   - 默认：24
   - 作用：静态分析最多解析多少个库调用目标
-
 - `--lib-branch-max-hints-total N`
   - 默认：120
   - 作用：总库分支 hint 上限（进入 prompt 前）
@@ -135,17 +129,21 @@ python main.py --target-dir <YOUR_TARGET_DIR> --with-llm-contract
 ## 7. 示例（A/B 业务分支 + C/D 库分支）
 
 业务：
+
 - `value>10` -> `process_large(value)`
 - 否则 -> `process_small(value)`
 
 库：
+
 - `process_large`: `if x>100` (C) else (D)
 
 旧策略可能只生成：
+
 - `value=20`（走 A + D）
 - `value=5`（走 B）
 
 新策略会额外看到库分支 hint（`x>100`）与未覆盖分支摘要，倾向补充：
+
 - `value=200`（走 A + C）
 
 从而减少“库中分支未覆盖即被误剪”的风险。
@@ -172,18 +170,15 @@ python main.py --target-dir <YOUR_TARGET_DIR> --with-llm-contract
 ## 9. 已知限制与注意事项
 
 1. **静态解析能力有限**
-   - 对动态调用（`getattr`、反射、运行时拼接）无法精确定位
-
+  - 对动态调用（`getattr`、反射、运行时拼接）无法精确定位
 2. **Tracer 分支覆盖仅针对库路径**
-   - MVP 重点是库内分支，业务分支仍主要靠 `handler` AST hints
-
+  - MVP 重点是库内分支，业务分支仍主要靠 `handler` AST hints
 3. **suite-level，不是 per-test 归因**
-   - 目前无法直接回答“哪条测试覆盖了哪条分支”
-   - 如需该能力，需要二期实现按用例单独 tracer
-
+  - 目前无法直接回答“哪条测试覆盖了哪条分支”
+  - 如需该能力，需要二期实现按用例单独 tracer
 4. **性能权衡**
-   - 大依赖（如大型 cryptography 生态）下，分支 tracing 与静态解析都会增开销
-   - 可用 `--no-*` 或限额控制
+  - 大依赖（如大型 cryptography 生态）下，分支 tracing 与静态解析都会增开销
+  - 可用 `--no-`* 或限额控制
 
 ---
 
@@ -191,12 +186,12 @@ python main.py --target-dir <YOUR_TARGET_DIR> --with-llm-contract
 
 1. 先以默认参数跑 1~2 轮，观察 `[Branch coverage]` 指标变化
 2. 若无明显提升：
-   - 提高 `--lib-branch-max-call-targets`
-   - 提高 `--lib-branch-max-hints-total`
+  - 提高 `--lib-branch-max-call-targets`
+  - 提高 `--lib-branch-max-hints-total`
 3. 若耗时过高：
-   - 先关 `--trace-branch-coverage`，保留 `--lib-branch-hints`
+  - 先关 `--trace-branch-coverage`，保留 `--lib-branch-hints`
 4. 若仍无法覆盖关键库分支：
-   - 在契约中手工补边界值测试（比纯 prompt 依赖更稳）
+  - 在契约中手工补边界值测试（比纯 prompt 依赖更稳）
 
 ---
 
@@ -224,3 +219,4 @@ python main.py --target-dir <DIR> --with-llm --lib-branch-max-call-targets 48 --
 # 契约流程
 python main.py --target-dir <DIR> --with-llm-contract
 ```
+
