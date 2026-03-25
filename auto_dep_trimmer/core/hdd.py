@@ -1,6 +1,7 @@
 import ast
 import copy
 import importlib
+import json
 import re
 import os
 import shutil
@@ -332,10 +333,31 @@ class HDDController:
             # Conservative default: unknown runtime failures still block.
             failure_class = "unknown"
             should_block = True
+
+        failed_case_name = ""
+        last_fail_line = None
+        for line in txt.splitlines():
+            s = line.strip()
+            if s.startswith("[AUTO_TRIM][FAIL] "):
+                last_fail_line = s
+        if last_fail_line:
+            payload = last_fail_line[len("[AUTO_TRIM][FAIL] ") :].strip()
+            try:
+                o = json.loads(payload)
+                failed_case_name = "idx={} name={} exc_type={}".format(
+                    o.get("idx", ""),
+                    o.get("name", ""),
+                    o.get("exc_type", ""),
+                )
+                if o.get("exc_msg"):
+                    failed_case_name += " exc_msg=" + str(o.get("exc_msg"))[:120]
+            except (json.JSONDecodeError, TypeError, ValueError):
+                failed_case_name = payload[:240]
+
         return {
             "failure_class": failure_class,
             "should_block": should_block,
-            "failed_case_name": "",
+            "failed_case_name": failed_case_name,
             "failed_exception_type": exc,
             "failed_trace_file_line": trace_loc,
         }
@@ -386,6 +408,9 @@ class HDDController:
                 if not self._last_failure_meta.get("should_block", True):
                     self._oracle_stats["nonblocking_failures"] += 1
                 # Increase truncation to preserve oracle testcase list printed by entry script.
+                fc = (self._last_failure_meta or {}).get("failed_case_name") or ""
+                if fc:
+                    self.logger.error("HDD oracle failed at testcase: %s", fc)
                 self.logger.error(
                     f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:2000]}"
                 )
@@ -421,8 +446,9 @@ class HDDController:
                 self._restore()
                 return False
             self.logger.warning(
-                "Baseline oracle reported non-blocking stress/scale failure (%s); skip HDD pruning for this pass.",
+                "Baseline oracle reported non-blocking stress/scale failure (%s); skip HDD pruning for this pass. failed_case=%s",
                 self._last_failure_meta.get("failure_class", "unknown"),
+                self._last_failure_meta.get("failed_case_name") or "n/a",
             )
             return True
 
@@ -467,8 +493,9 @@ class HDDController:
                 self._restore()
                 return False
             self.logger.warning(
-                "Final verification reported non-blocking stress/scale failure (%s); keep current trim.",
+                "Final verification reported non-blocking stress/scale failure (%s); keep current trim. failed_case=%s",
                 self._last_failure_meta.get("failure_class", "unknown"),
+                self._last_failure_meta.get("failed_case_name") or "n/a",
             )
 
         self.logger.info("HDD pruning completed successfully.")
@@ -539,7 +566,10 @@ class HDDController:
                 else:
                     self._write_tree(current_tree, filepath)
                     err_msg = (self._last_oracle_error or "unknown")[:400]
-                    self.logger.info(f"  [Detailed HDD] Oracle 失败 -> 已回滚. 失败原因摘要: {err_msg}")
+                    fc = (self._last_failure_meta or {}).get("failed_case_name") or "n/a"
+                    self.logger.info(
+                        f"  [Detailed HDD] Oracle 失败 -> 已回滚. failed_case={fc} 失败原因摘要: {err_msg}"
+                    )
         # Write final version and mark as slimmed
         if self._write_tree(current_tree, filepath):
             _append_slimmer_marker(filepath)

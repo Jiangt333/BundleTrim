@@ -21,6 +21,7 @@ from llm_test_generator import (
     generate_initial_tests,
     generate_tests_from_contract,
 )
+from library_branch_report import build_branch_coverage_hint
 from trim_pipeline import run_trim_passes
 
 
@@ -519,10 +520,16 @@ def run_llm_trim_loop(
             contract_dict,
             requirements_path,
             max_tests=max_new_tests,
+            library_paths=library_paths,
         )
     else:
         logger.info("[LLM] Generating initial tests from scratch...")
-        initial_tests = generate_initial_tests(lambda_script, requirements_path, max_tests=max_new_tests)
+        initial_tests = generate_initial_tests(
+            lambda_script,
+            requirements_path,
+            max_tests=max_new_tests,
+            library_paths=library_paths,
+        )
 
     if use_test_contract and contract_dict is not None and not has_except_handlers:
         initial_tests = [t for t in initial_tests if not t.get("expect_failure")]
@@ -584,6 +591,7 @@ def run_llm_trim_loop(
     prev_cov_nz: Optional[int] = None
     last_llm_accepted: List[Dict[str, Any]] = []  # 本轮开头采纳的 LLM 新用例（round>=2，供 log）
     last_coverage_hint: Dict[str, Any] = {}
+    last_branch_coverage_hint: Dict[str, Any] = {}
     last_prev_total_lines = 0
 
     logger.info(
@@ -635,6 +643,8 @@ def run_llm_trim_loop(
                 best_total_lines=best_coverage_total_lines,
                 max_new_tests=max_new_tests,
                 approved_contract=contract_dict,
+                library_paths=library_paths,
+                branch_coverage_hint=last_branch_coverage_hint,
             )
             if not new_tests:
                 logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
@@ -821,6 +831,7 @@ def run_llm_trim_loop(
 
         best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
         last_coverage_hint = dict(coverage_hint)
+        last_branch_coverage_hint = build_branch_coverage_hint(artifacts.get("branch_summary"))
         last_prev_total_lines = prev_total_lines
 
         _log_round_separator(logger, round_idx, "本轮 trim 结束 · 覆盖率与瘦身率")

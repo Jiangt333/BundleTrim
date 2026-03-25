@@ -195,6 +195,14 @@ def _branch_hints_from_body(source: str, body: List[ast.stmt]) -> List[Dict[str,
     return hints
 
 
+def collect_branch_hints_from_stmts(source: str, stmts: List[ast.stmt]) -> List[Dict[str, Any]]:
+    """
+    Public API: collect branch-hint dicts (kind, snippet, line) from a statement list,
+    using the same rules as handler body scanning in build_summary.
+    """
+    return _branch_hints_from_body(source, stmts)
+
+
 def _io_hints_from_source(handler_src: str) -> List[str]:
     hints: List[str] = []
     if "os.walk" in handler_src:
@@ -234,7 +242,7 @@ def build_summary(lambda_path: str, handler_name: str = "handler") -> Dict[str, 
     except Exception:
         handler_src = ""
 
-    branch_hints = _branch_hints_from_body(source, handler.body)
+    branch_hints = collect_branch_hints_from_stmts(source, handler.body)
     io_hints = _io_hints_from_source(handler_src)
 
     return {

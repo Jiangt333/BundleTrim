@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+from typing import Any, Dict
 
 import coverage
 
@@ -21,6 +22,15 @@ def _read_pipe_to_buffer(pipe, buffer_list, encoding="utf-8", errors="replace"):
         pass
 
 
+def _trace_branch_coverage_enabled() -> bool:
+    return os.environ.get("AUTO_TRIMMER_TRACE_BRANCH_COVERAGE", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
 class Tracer:
     # Coverage instrumentation can be very slow (e.g. chdb under coverage). Use env to override.
     TRACE_TIMEOUT_SECONDS = int(os.environ.get("AUTO_TRIMMER_TRACE_TIMEOUT", "300"))
@@ -29,6 +39,7 @@ class Tracer:
         self.target_script = os.path.abspath(target_script_path)
         self.library_paths = [os.path.abspath(p) for p in library_paths]
         self.covered_lines = {}
+        self.branch_summary: Dict[str, Any] = {}
 
     def run_trace(self):
         script_dir = os.path.dirname(self.target_script)
@@ -78,7 +89,7 @@ class Tracer:
         passthrough_lines = []
         for line in stdout.splitlines():
             if line.startswith(marker):
-                coverage_payload = line[len(marker):]
+                coverage_payload = line[len(marker) :]
             else:
                 passthrough_lines.append(line)
 
@@ -86,16 +97,24 @@ class Tracer:
             rendered = "\n".join(passthrough_lines)
             print(rendered, end="" if rendered.endswith("\n") else "\n")
 
+        self.branch_summary = {}
         if coverage_payload:
             try:
                 raw = json.loads(coverage_payload)
-                self.covered_lines = {path: set(lines) for path, lines in raw.items()}
+                if isinstance(raw, dict) and "lines" in raw:
+                    lines_payload = raw["lines"]
+                    self.branch_summary = raw.get("branch_summary") or {}
+                else:
+                    lines_payload = raw
+                self.covered_lines = {path: set(lines) for path, lines in lines_payload.items()}
             except Exception as e:
                 print(f"Failed to parse tracing output: {e}")
 
 
 def _run_trace_subprocess(target_script, library_paths):
-    cov = coverage.Coverage(source=library_paths)
+    lib_abs = [os.path.abspath(p) for p in library_paths]
+    branch_on = _trace_branch_coverage_enabled()
+    cov = coverage.Coverage(source=lib_abs, branch=branch_on)
     covered_lines = {}
     cov.start()
 
@@ -116,18 +135,58 @@ def _run_trace_subprocess(target_script, library_paths):
         cov.save()
 
     cov.load()
-    for filename in cov.get_data().measured_files():
-        if any(filename.startswith(lp) for lp in library_paths):
-            lines = cov.get_data().lines(filename)
+    data = cov.get_data()
+    for filename in data.measured_files():
+        if any(filename.startswith(lp) for lp in lib_abs):
+            lines = data.lines(filename)
             covered_lines[filename] = sorted(lines or [])
 
     for _, module in sys.modules.items():
         if hasattr(module, "__file__") and module.__file__:
             filepath = os.path.abspath(module.__file__)
-            if filepath.endswith(".py") and any(filepath.startswith(lp) for lp in library_paths):
+            if filepath.endswith(".py") and any(filepath.startswith(lp) for lp in lib_abs):
                 covered_lines.setdefault(filepath, [])
 
-    print("__AUTOTRIMMER_COVERAGE__=" + json.dumps(covered_lines, sort_keys=True))
+    branch_summary: dict = {"enabled": branch_on, "files": {}, "totals": {}}
+    if branch_on and data.has_arcs():
+        total_missing_arcs = 0
+        files_with_missing = 0
+        for filename in sorted(data.measured_files()):
+            if not any(filename.startswith(lp) for lp in lib_abs):
+                continue
+            try:
+                analysis = cov._analyze(filename)
+            except Exception:
+                continue
+            if not analysis.has_arcs():
+                continue
+            missing_arcs = analysis.arcs_missing()
+            total_missing_arcs += len(missing_arcs)
+            nm = int(analysis.numbers.n_missing_branches)
+            if nm > 0:
+                files_with_missing += 1
+            mba = analysis.missing_branch_arcs()
+            missing_branch_lines = sorted(mba.keys())[:80]
+            branch_summary["files"][filename] = {
+                "n_branches": int(analysis.numbers.n_branches),
+                "n_missing_branches": nm,
+                "missing_arcs_sample": [list(pair) for pair in missing_arcs[:25]],
+                "missing_branch_lines": missing_branch_lines,
+            }
+        branch_summary["totals"] = {
+            "files_measured": len(branch_summary["files"]),
+            "files_with_missing_branches": files_with_missing,
+            "missing_arcs": total_missing_arcs,
+        }
+    else:
+        branch_summary["totals"] = {
+            "files_measured": 0,
+            "files_with_missing_branches": 0,
+            "missing_arcs": 0,
+        }
+
+    payload = {"lines": covered_lines, "branch_summary": branch_summary}
+    print("__AUTOTRIMMER_COVERAGE__=" + json.dumps(payload, sort_keys=True))
 
 
 if __name__ == "__main__":

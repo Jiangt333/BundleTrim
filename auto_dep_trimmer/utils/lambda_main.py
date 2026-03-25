@@ -58,16 +58,30 @@ def _load_lambda_module():
 
 def _iter_tests(data):
     if isinstance(data, dict) and "tests" in data and isinstance(data["tests"], list):
-        for entry in data["tests"]:
+        for i, entry in enumerate(data["tests"]):
             if not isinstance(entry, dict):
-                yield entry, {{}}, False
+                yield i, "<non-dict>", entry, {{}}, False
                 continue
-            yield entry.get("event", entry), entry.get("context", {{}}), bool(entry.get("expect_failure", False))
+            nm = entry.get("name")
+            case_name = str(nm) if nm is not None else "<?>"
+            yield (
+                i,
+                case_name,
+                entry.get("event", entry),
+                entry.get("context", {{}}),
+                bool(entry.get("expect_failure", False)),
+            )
     else:
         if isinstance(data, dict):
-            yield data.get("event", data), data.get("context", {{}}), bool(data.get("expect_failure", False))
+            yield (
+                0,
+                "<single>",
+                data.get("event", data),
+                data.get("context", {{}}),
+                bool(data.get("expect_failure", False)),
+            )
         else:
-            yield data, {{}}, bool(getattr(data, "expect_failure", False))
+            yield 0, "<single>", data, {{}}, bool(getattr(data, "expect_failure", False))
 
 def main():
     mod = _load_lambda_module()
@@ -90,7 +104,8 @@ def main():
     else:
         case_summaries.append("<single>")
     print("[AUTO_TRIM][CASES] " + ", ".join(case_summaries))
-    for event, context, expect_failure in _iter_tests(data):
+    for idx, case_name, event, context, expect_failure in _iter_tests(data):
+        print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False))
         try:
             try:
                 handler(event, context)
@@ -100,11 +115,23 @@ def main():
             # Handler succeeded.
             if expect_failure:
                 raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")
-        except Exception:
+        except Exception as _e:
             # Handler failed (or raised above due to unexpected success).
             if expect_failure:
                 # Expected failure; continue to next testcase.
                 continue
+            print(
+                "[AUTO_TRIM][FAIL] "
+                + json.dumps(
+                    {{
+                        "idx": idx,
+                        "name": case_name,
+                        "exc_type": type(_e).__name__,
+                        "exc_msg": str(_e)[:500],
+                    }},
+                    ensure_ascii=False,
+                )
+            )
             raise
 
 if __name__ == "__main__":

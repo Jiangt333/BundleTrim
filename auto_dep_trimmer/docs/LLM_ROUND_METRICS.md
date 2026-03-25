@@ -92,3 +92,9 @@
 - **两道门语义**：Gate A（语义/结构破坏）会阻断并触发回滚；Gate B（压力/规模）只告警，不作为阻断回滚依据。
 
 > **说明**：若希望「覆盖行」与**执行次数**一致，需 Tracer 改为 multiset；当前为**每文件一组已覆盖行号的 set**。
+
+---
+
+## 6. 库内分支提示与分支级 Tracer（可选）
+
+若开启 CLI 默认的库分支功能（`--lib-branch-hints` + `--trace-branch-coverage`，可用 `--no-*` 关闭），日志中会出现 **`[Branch coverage]`** 段，且下一轮 LLM 增量提示会携带压缩后的 **`branch_coverage_hint`**。详见 [LIBRARY_BRANCH_COVERAGE.md](./LIBRARY_BRANCH_COVERAGE.md)。

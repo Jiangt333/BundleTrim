@@ -10,6 +10,9 @@ import logging
 import os
 from typing import Any, Dict, List, Tuple
 
+from library_branch_hints import collect_library_branch_hints
+from library_branch_report import log_branch_coverage_report
+
 
 def _log_tracer_coverage_detail(
     log: logging.Logger, covered_lines_map: Dict[str, Any], label: str = "[Tracer]"
@@ -81,6 +84,7 @@ def run_trim_passes(
     last_covered: Dict[str, Any] = {}
     last_target_usage: Dict[str, Any] = {}
     last_hint: Dict[str, Any] = {}
+    last_branch_summary: Dict[str, Any] = {}
     oracle_stats_total: Dict[str, int] = {
         "attempts": 0,
         "pass_strict": 0,
@@ -96,6 +100,9 @@ def run_trim_passes(
         logger.info("[Tracer] 阶段开始")
         tracer = Tracer(entry_script, library_paths)
         covered_lines_map = tracer.run_trace() or {}
+        last_branch_summary = getattr(tracer, "branch_summary", None) or {}
+        lib_hints = collect_library_branch_hints(lambda_script, library_paths)
+        log_branch_coverage_report(logger, lib_hints, last_branch_summary)
         _log_tracer_coverage_detail(logger, covered_lines_map)
         last_covered = covered_lines_map
         if not covered_lines_map:
@@ -183,6 +190,7 @@ def run_trim_passes(
             return False, {
                 "pass_idx": pass_idx,
                 "pass_covered": last_covered,
+                "branch_summary": last_branch_summary,
                 "coverage_hint": _compute_coverage_hint(last_covered, library_paths),
                 "oracle_stats": dict(oracle_stats_total),
                 "failure_reason": last_hdd_error,
@@ -209,6 +217,7 @@ def run_trim_passes(
     return True, {
         "last_target_usage": last_target_usage,
         "coverage_hint": last_hint,
+        "branch_summary": last_branch_summary,
         "pass_covered": last_covered,
         "oracle_stats": dict(oracle_stats_total),
     }

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from contract_schema import repair_contract_path_semantics, repair_tests_path_field_values
 from ast_event_summary import build_summary
+from library_branch_hints import collect_library_branch_hints
 
 _LLM_LOG = logging.getLogger("AutoTrimmer")
 
@@ -96,6 +97,38 @@ def _select_and_log_branch_hints(branch_hints: List[Dict[str, Any]], phase: str)
             kind,
             line,
             snippet[:160],
+        )
+    return json.dumps(selected, ensure_ascii=False)
+
+
+def _library_branch_hints_json(lambda_path: str, library_paths: Optional[List[str]], phase: str) -> str:
+    if not library_paths:
+        return "[]"
+    hints = collect_library_branch_hints(lambda_path, library_paths)
+    if not hints:
+        _LLM_LOG.info("[LLM tests] %s library_branch_hints: (none or feature off)", phase)
+        return "[]"
+    lim = _branch_hint_limit()
+    selected = hints[:lim]
+    _LLM_LOG.info(
+        "[LLM tests] %s library_branch_hints injected: %d/%d (limit=%d)",
+        phase,
+        len(selected),
+        len(hints),
+        lim,
+    )
+    for i, h in enumerate(selected[:15], start=1):
+        if not isinstance(h, dict):
+            continue
+        fn = os.path.basename(str(h.get("file", "")))
+        _LLM_LOG.info(
+            "[LLM tests]   [%s lib hint %d] %s:%s kind=%s %s",
+            phase,
+            i,
+            fn,
+            h.get("line", 0),
+            h.get("kind"),
+            str(h.get("snippet", ""))[:100],
         )
     return json.dumps(selected, ensure_ascii=False)
 
@@ -272,7 +305,9 @@ Constraints:
 - Keep fixture intent small and representative; focus on semantic branch conditions only.
 
 Heuristic detected event keys (may be incomplete): {event_keys}
-AST branch hints (cover these conditions/branches first): {branch_hints}
+AST branch hints in the handler (cover these conditions/branches first): {branch_hints}
+Library AST branch hints (from static call resolution into vendored deps; incomplete — no dynamic calls): {library_branch_hints}
+Use event field values to drive execution into these library branches when possible.
 
 Current requirements (optional): {requirements}
 
@@ -302,7 +337,9 @@ Constraints:
 - Keep each test lightweight and branch-targeted.
 
 Detected event keys (may be incomplete): {event_keys}
-AST branch hints (target these first): {branch_hints}
+AST branch hints in the handler (target these first): {branch_hints}
+Library AST branch hints (static; may be incomplete): {library_branch_hints}
+Runtime branch summary from last trim (library files only; set AUTO_TRIMMER_TRACE_BRANCH_COVERAGE=1 for detail): {branch_coverage_hint}
 Previous coverage baseline:
 - previous_total_lines={previous_total_lines}
 - previous_nonzero_files={previous_nonzero_files}
@@ -328,6 +365,8 @@ CONTRACT_TESTS_SYSTEM_PROMPT = (
     "Never use bare paths like /nonexistent/..., /tmp/..., or Windows paths — only @fixture:... from allowed. "
     "For negative tests set expect_failure true and use the nonexistent-path @fixture id from allowed if present. "
     "Cover branch ids from the contract when possible (you may set context._autotrim_branch_ids). "
+    "When library AST branch hints are provided, prefer event values that can reach those library branches "
+    "(static hints only; stay within path_fields and fixtures). "
     "Do not include explanations."
 )
 
@@ -345,6 +384,8 @@ Constraints:
 - Prefer covering branches[].id / descriptions from the contract.
 - Focus on branch-semantic coverage only; do NOT create stress/performance/extreme-size cases.
 - Negative tests: set "expect_failure": true and still use only allowed @fixture values for path fields; omit a key only when testing missing-key (no literal paths).
+
+Library AST branch hints (static resolution into vendored libraries; incomplete): {library_branch_hints}
 
 Lambda source:
 ```python
@@ -370,6 +411,7 @@ def generate_initial_tests(
     lambda_path: str,
     requirements_path: Optional[str],
     max_tests: int,
+    library_paths: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -383,10 +425,12 @@ def generate_initial_tests(
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="initial")
+    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="initial")
 
     user_prompt = INITIAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        library_branch_hints=lib_hints_json,
         requirements=req_text,
         lambda_source=lambda_source,
     )
@@ -417,6 +461,7 @@ def generate_tests_from_contract(
     approved_contract: Dict[str, Any],
     requirements_path: Optional[str],
     max_tests: int,
+    library_paths: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     for line in repair_contract_path_semantics(approved_contract):
         _LLM_LOG.info("[LLM tests] Contract path repair: %s", line)
@@ -430,8 +475,10 @@ def generate_tests_from_contract(
             req_text = f.read().strip()
 
     contract_json = json.dumps(approved_contract, ensure_ascii=False, indent=2)
+    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="contract_initial")
     user_prompt = CONTRACT_TESTS_PROMPT_TEMPLATE.format(
         contract_json=contract_json,
+        library_branch_hints=lib_hints_json,
         lambda_source=lambda_source,
         requirements=req_text or "(none)",
     )
@@ -468,6 +515,8 @@ def generate_additional_tests(
     best_total_lines: int,
     max_new_tests: int,
     approved_contract: Optional[Dict[str, Any]] = None,
+    library_paths: Optional[List[str]] = None,
+    branch_coverage_hint: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -481,11 +530,16 @@ def generate_additional_tests(
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="additional")
+    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="additional")
+    bch = branch_coverage_hint if branch_coverage_hint is not None else {}
+    branch_cov_json = json.dumps(bch, ensure_ascii=False)
 
     existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        library_branch_hints=lib_hints_json,
+        branch_coverage_hint=branch_cov_json,
         coverage_hint=coverage_hint,
         previous_total_lines=previous_total_lines,
         previous_nonzero_files=previous_nonzero_files,
