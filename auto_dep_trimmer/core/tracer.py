@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import time
 import subprocess
 import sys
 import threading
@@ -133,6 +134,28 @@ def _run_trace_subprocess(target_script, library_paths):
     finally:
         cov.stop()
         cov.save()
+
+    # Always export a JSON snapshot next to target lambda for post-run inspection.
+    # This keeps `.coverage` (raw DB) and `coverage.json` (readable artifact) in sync.
+    # Also archive every trace snapshot under one project-local directory.
+    try:
+        proj_dir = os.path.dirname(target_script)
+        out_json = os.path.join(proj_dir, "coverage.json")
+        cov.json_report(outfile=out_json)
+
+        archive_dirname = (os.environ.get("AUTO_TRIMMER_COVERAGE_ARCHIVE_DIR") or ".autotrim_coverage_reports").strip()
+        if not archive_dirname:
+            archive_dirname = ".autotrim_coverage_reports"
+        archive_dir = os.path.join(proj_dir, archive_dirname)
+        os.makedirs(archive_dir, exist_ok=True)
+
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        ms = int((time.time() % 1) * 1000)
+        snap_name = f"coverage_{ts}_{ms:03d}.json"
+        snap_path = os.path.join(archive_dir, snap_name)
+        cov.json_report(outfile=snap_path)
+    except Exception as e:
+        print(f"Warning: failed to write coverage.json: {e}")
 
     cov.load()
     data = cov.get_data()
