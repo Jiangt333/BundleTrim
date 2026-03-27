@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from contract_schema import repair_contract_path_semantics, repair_tests_path_field_values
 from ast_event_summary import build_summary
-from library_branch_hints import collect_library_branch_hints
+from library_branch_hints import collect_library_branch_hints, collect_library_function_catalog
 from dynamic_invocation_site_extractor import extract_dynamic_invocation_sites
 
 _LLM_LOG = logging.getLogger("AutoTrimmer")
@@ -342,6 +342,172 @@ def _maybe_save_prompt(
         _LLM_LOG.warning("[LLM tests] failed to save prompt: %s", e)
 
 
+def _handler_source_context_json(lambda_path: str) -> str:
+    try:
+        with open(lambda_path, "r", encoding="utf-8") as f:
+            src = f.read()
+        tree = ast.parse(src, filename=lambda_path)
+    except Exception:
+        return "[]"
+    out: List[Dict[str, Any]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "handler":
+            s = int(getattr(node, "lineno", 0) or 0)
+            e = int(getattr(node, "end_lineno", 0) or s)
+            lines = src.splitlines()
+            block = []
+            for ln in range(max(1, s), min(len(lines), e) + 1):
+                block.append(f"{ln}: {lines[ln - 1]}")
+            out.append(
+                {
+                    "file": lambda_path,
+                    "qualname": "handler",
+                    "start_line": s,
+                    "end_line": e,
+                    "source_excerpt": "\n".join(block),
+                }
+            )
+            break
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _existing_tests_summary_json(target_dir: Optional[str]) -> str:
+    if not target_dir:
+        return json.dumps({"status": "no_target_dir", "message": "尚无测试，请从零生成", "tests": []}, ensure_ascii=False)
+    data_path = os.path.join(target_dir, "data.json")
+    if not os.path.isfile(data_path):
+        return json.dumps({"status": "no_data_json", "message": "尚无测试，请从零生成", "tests": []}, ensure_ascii=False)
+    try:
+        with open(data_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return json.dumps({"status": "invalid_data_json", "message": "data.json 无法解析，按尚无测试处理", "tests": []}, ensure_ascii=False)
+    tests = data.get("tests", []) if isinstance(data, dict) else []
+    if not isinstance(tests, list) or not tests:
+        return json.dumps({"status": "empty", "message": "尚无测试，请从零生成", "tests": []}, ensure_ascii=False)
+    out: List[Dict[str, Any]] = []
+    for t in tests[:200]:
+        if not isinstance(t, dict):
+            continue
+        ev = t.get("event")
+        out.append(
+            {
+                "name": str(t.get("name", "")),
+                "event_keys": sorted(list(ev.keys())) if isinstance(ev, dict) else [],
+                "expect_failure": bool(t.get("expect_failure")),
+                "fingerprint": _event_hash({"event": t.get("event", {}), "context": t.get("context", {})}),
+            }
+        )
+    return json.dumps({"status": "ok", "tests": out}, ensure_ascii=False)
+
+
+def _target_missing_branches_json(
+    branch_summary: Optional[Dict[str, Any]],
+    library_catalog: List[Dict[str, Any]],
+) -> str:
+    if not branch_summary or not isinstance(branch_summary, dict):
+        return "[]"
+    files = branch_summary.get("files") or {}
+    if not isinstance(files, dict):
+        return "[]"
+    hints_by_file: Dict[str, List[Dict[str, Any]]] = {}
+    for fn in library_catalog:
+        if not isinstance(fn, dict):
+            continue
+        f = str(fn.get("file") or "")
+        bh = fn.get("branch_hints") or []
+        if f and isinstance(bh, list):
+            hints_by_file.setdefault(f, []).extend([x for x in bh if isinstance(x, dict)])
+    out: List[Dict[str, Any]] = []
+    for fpath, info in files.items():
+        if not isinstance(info, dict):
+            continue
+        mlines = info.get("missing_branch_lines") or []
+        if not isinstance(mlines, list) or not mlines:
+            continue
+        line_set = set()
+        for x in mlines:
+            if isinstance(x, int):
+                line_set.add(x)
+        mapped = []
+        for h in hints_by_file.get(str(fpath), []):
+            line = int(h.get("line") or 0)
+            if line in line_set:
+                mapped.append(h)
+        out.append(
+            {
+                "file": str(fpath),
+                "missing_branch_lines": sorted(list(line_set)),
+                "missing_arcs_sample": info.get("missing_arcs_sample") or [],
+                "target_branch_conditions": mapped[:40],
+            }
+        )
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _dynamic_clues_summary_json(
+    handler_sites_json: str,
+    library_sites_json: str,
+    target_missing_branches_json: str,
+) -> str:
+    try:
+        hs = json.loads(handler_sites_json)
+    except Exception:
+        hs = []
+    try:
+        ls = json.loads(library_sites_json)
+    except Exception:
+        ls = []
+    try:
+        tm = json.loads(target_missing_branches_json)
+    except Exception:
+        tm = []
+    return json.dumps(
+        {
+            "handler_dynamic_sites": hs if isinstance(hs, list) else [],
+            "library_dynamic_sites": ls if isinstance(ls, list) else [],
+            "missing_branches_view": tm if isinstance(tm, list) else [],
+        },
+        ensure_ascii=False,
+    )
+
+
+def _maybe_save_prompt_inputs(
+    *,
+    target_dir: Optional[str],
+    round_idx: Optional[int],
+    phase: str,
+    source_context_json: str,
+    ast_branches_json: str,
+    target_missing_branches_json: str,
+    dynamic_reflection_clues_json: str,
+) -> None:
+    if not target_dir:
+        return
+    try:
+        td = os.path.abspath(target_dir)
+        if not os.path.isdir(td):
+            return
+        out_dir = os.path.join(td, ".autotrim_prompt_inputs")
+        os.makedirs(out_dir, exist_ok=True)
+        r = int(round_idx or 0)
+        safe_phase = "".join(c if c.isalnum() or c in "._-" else "_" for c in (phase or "unknown"))
+        out_path = os.path.join(out_dir, f"round{r:02d}_{safe_phase}.inputs.json")
+        payload = {
+            "round": r,
+            "phase": safe_phase,
+            "source_context": json.loads(source_context_json or "[]"),
+            "ast_branches": json.loads(ast_branches_json or "[]"),
+            "target_missing_branches": json.loads(target_missing_branches_json or "[]"),
+            "dynamic_reflection_clues": json.loads(dynamic_reflection_clues_json or "{}"),
+        }
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        _LLM_LOG.info("[LLM tests] prompt inputs saved: %s", out_path)
+    except Exception as e:
+        _LLM_LOG.warning("[LLM tests] failed to save prompt inputs: %s", e)
+
+
 def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     """
     Extract the first top-level JSON object from model output.
@@ -512,9 +678,16 @@ Constraints:
 - PRIORITY: branch coverage over stress/performance.
 - Do NOT generate stress/performance/extreme-volume tests (no huge files, no very large directories, no giant payloads).
 - Keep fixture intent small and representative; focus on semantic branch conditions only.
+- Only generate NEW test cases; never modify existing tests.
+- Generated tests must be runnable/valid; invalid tests are useless.
+- If test setup needs files/directories, create them in test workflow.
+- Unless exception-checking branches exist, avoid negative/stress cases that intentionally trigger runtime errors.
 
 Heuristic detected event keys (may be incomplete): {event_keys}
 AST branch hints in the handler (cover these conditions/branches first): {branch_hints}
+Business code source context (with line numbers): {business_source_context_json}
+Reachable direct-call library function source context (with line numbers): {library_function_source_context_json}
+Business + reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
 Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
 Library AST branch hints (from static call resolution into vendored deps; incomplete — no dynamic calls): {library_branch_hints}
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
@@ -526,6 +699,8 @@ Dynamic site enumeration policy (MUST FOLLOW):
 - Prefer covering branches, not guessing exact function identity.
 
 Current requirements (optional): {requirements}
+Existing tests summary (from data.json): {existing_tests_summary_json}
+Previous round failure info (if any): {previous_round_failure_json}
 
 Lambda source:
 ```python
@@ -551,11 +726,20 @@ Constraints:
 - PRIORITY: improve branch coverage, not pressure testing.
 - Do NOT generate stress/performance/extreme-volume tests (no huge files, giant payloads, or mass file trees).
 - Keep each test lightweight and branch-targeted.
+- Only generate NEW test cases; never modify existing tests.
+- Generated tests must compile/run in project context.
+- If setup requires files/directories, create them.
+- Unless exception-checking branches exist, do not add negative/stress tests just to trigger runtime errors.
 
 Detected event keys (may be incomplete): {event_keys}
 AST branch hints in the handler (target these first): {branch_hints}
+Business code source context (with line numbers): {business_source_context_json}
+Reachable direct-call library function source context (with line numbers): {library_function_source_context_json}
+Business + reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
 Library AST branch hints (static; may be incomplete): {library_branch_hints}
 Runtime branch summary from last trim (library files only; set AUTO_TRIMMER_TRACE_BRANCH_COVERAGE=1 for detail): {branch_coverage_hint}
+Target missing branches to cover this round (precise targets): {target_missing_branches_json}
+Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
 Priority dynamic invocation sites near missing branches (best-effort; may be empty): {priority_dynamic_sites_json}
 Dynamic site enumeration policy (MUST FOLLOW):
 - For each dynamic/reflective site excerpt (even if runtime target is uncertain), you MUST conservatively enumerate multiple candidate tests.
@@ -571,6 +755,8 @@ Coverage hint (best-effort, focus on lowest-covered files first): {coverage_hint
 
 Existing tests:
 {existing_tests_json}
+Existing tests summary (from data.json): {existing_tests_summary_json}
+Previous round failure info: {previous_round_failure_json}
 
 Lambda source:
 ```python
@@ -605,11 +791,20 @@ Constraints:
 - Prefer covering branches[].id / descriptions from the contract.
 - Focus on branch-semantic coverage only; do NOT create stress/performance/extreme-size cases.
 - Negative tests: set "expect_failure": true and still use only allowed @fixture values for path fields; omit a key only when testing missing-key (no literal paths).
+- Only generate NEW tests, do not modify existing tests.
+- Generated tests must be runnable/valid.
+- If setup needs files/directories, create them.
+- Unless exception-checking branches exist, avoid extra negative/stress tests that intentionally crash.
 
 Library AST branch hints (static resolution into vendored libraries; incomplete): {library_branch_hints}
+Business code source context (with line numbers): {business_source_context_json}
+Reachable direct-call library function source context (with line numbers): {library_function_source_context_json}
+Business + reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
 
 Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
+Target missing branches to cover this round (precise targets): {target_missing_branches_json}
+Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
 Dynamic site enumeration policy (MUST FOLLOW):
 - For each dynamic/reflective site excerpt, if the exact runtime target is uncertain, you MUST conservatively enumerate multiple candidate tests based on `related_event_keys` / `candidate_targets`.
 
@@ -622,6 +817,8 @@ Optional requirements:
 ```
 {requirements}
 ```
+Existing tests summary (from data.json): {existing_tests_summary_json}
+Previous round failure info (if any): {previous_round_failure_json}
 """
 
 ADDITIONAL_WITH_CONTRACT_BLOCK = """
@@ -641,6 +838,7 @@ def generate_initial_tests(
     *,
     target_dir: Optional[str] = None,
     round_idx: int = 1,
+    previous_round_failure: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -655,18 +853,59 @@ def generate_initial_tests(
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="initial")
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="initial")
+    library_catalog = collect_library_function_catalog(lambda_path, library_paths or [])
+    business_source_context_json = _handler_source_context_json(lambda_path)
+    library_function_source_context_json = json.dumps(library_catalog, ensure_ascii=False)
+    ast_branch_catalog_json = json.dumps(
+        {
+            "business_handler_branches": branch_hints,
+            "reachable_library_function_branches": [
+                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
+                for x in library_catalog
+            ],
+        },
+        ensure_ascii=False,
+    )
+    target_missing_branches_json = "[]"
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="initial", branch_summary=None
     )
+    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
+        handler_excerpts_json,
+        library_dynamic_sites_json,
+        target_missing_branches_json,
+    )
+    existing_tests_summary_json = _existing_tests_summary_json(target_dir)
+    previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
 
     user_prompt = INITIAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        business_source_context_json=business_source_context_json,
+        library_function_source_context_json=library_function_source_context_json,
+        ast_branch_catalog_json=ast_branch_catalog_json,
         handler_excerpts_json=handler_excerpts_json,
         library_branch_hints=lib_hints_json,
         library_dynamic_sites_json=library_dynamic_sites_json,
         requirements=req_text,
+        existing_tests_summary_json=existing_tests_summary_json,
+        previous_round_failure_json=previous_round_failure_json,
         lambda_source=lambda_source,
+    )
+    _maybe_save_prompt_inputs(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="initial",
+        source_context_json=json.dumps(
+            {
+                "business_source_context": json.loads(business_source_context_json),
+                "library_function_source_context": json.loads(library_function_source_context_json),
+            },
+            ensure_ascii=False,
+        ),
+        ast_branches_json=ast_branch_catalog_json,
+        target_missing_branches_json=target_missing_branches_json,
+        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
     )
     _maybe_save_prompt(
         target_dir=target_dir,
@@ -706,6 +945,7 @@ def generate_tests_from_contract(
     *,
     target_dir: Optional[str] = None,
     round_idx: int = 1,
+    previous_round_failure: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     for line in repair_contract_path_semantics(approved_contract):
         _LLM_LOG.info("[LLM tests] Contract path repair: %s", line)
@@ -720,16 +960,58 @@ def generate_tests_from_contract(
 
     contract_json = json.dumps(approved_contract, ensure_ascii=False, indent=2)
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="contract_initial")
+    library_catalog = collect_library_function_catalog(lambda_path, library_paths or [])
+    business_source_context_json = _handler_source_context_json(lambda_path)
+    library_function_source_context_json = json.dumps(library_catalog, ensure_ascii=False)
+    ast_summary = build_summary(lambda_path)
+    ast_branch_catalog_json = json.dumps(
+        {
+            "business_handler_branches": ast_summary.get("branch_hints") or [],
+            "reachable_library_function_branches": [
+                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
+                for x in library_catalog
+            ],
+        },
+        ensure_ascii=False,
+    )
+    target_missing_branches_json = "[]"
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="contract_initial", branch_summary=None
     )
+    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
+        handler_excerpts_json, library_dynamic_sites_json, target_missing_branches_json
+    )
+    existing_tests_summary_json = _existing_tests_summary_json(target_dir)
+    previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
     user_prompt = CONTRACT_TESTS_PROMPT_TEMPLATE.format(
         contract_json=contract_json,
         library_branch_hints=lib_hints_json,
+        business_source_context_json=business_source_context_json,
+        library_function_source_context_json=library_function_source_context_json,
+        ast_branch_catalog_json=ast_branch_catalog_json,
         handler_excerpts_json=handler_excerpts_json,
         library_dynamic_sites_json=library_dynamic_sites_json,
+        target_missing_branches_json=target_missing_branches_json,
+        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
         lambda_source=lambda_source,
         requirements=req_text or "(none)",
+        existing_tests_summary_json=existing_tests_summary_json,
+        previous_round_failure_json=previous_round_failure_json,
+    )
+    _maybe_save_prompt_inputs(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="contract_initial",
+        source_context_json=json.dumps(
+            {
+                "business_source_context": json.loads(business_source_context_json),
+                "library_function_source_context": json.loads(library_function_source_context_json),
+            },
+            ensure_ascii=False,
+        ),
+        ast_branches_json=ast_branch_catalog_json,
+        target_missing_branches_json=target_missing_branches_json,
+        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
     )
     _maybe_save_prompt(
         target_dir=target_dir,
@@ -777,6 +1059,7 @@ def generate_additional_tests(
     *,
     target_dir: Optional[str] = None,
     round_idx: int = 0,
+    previous_round_failure: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -791,22 +1074,46 @@ def generate_additional_tests(
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="additional")
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="additional")
+    library_catalog = collect_library_function_catalog(lambda_path, library_paths or [])
+    business_source_context_json = _handler_source_context_json(lambda_path)
+    library_function_source_context_json = json.dumps(library_catalog, ensure_ascii=False)
+    ast_branch_catalog_json = json.dumps(
+        {
+            "business_handler_branches": branch_hints,
+            "reachable_library_function_branches": [
+                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
+                for x in library_catalog
+            ],
+        },
+        ensure_ascii=False,
+    )
     handler_excerpts_json, library_dynamic_sites_json, priority_dynamic_sites_json = _dynamic_sites_jsons(
         lambda_path,
         library_paths,
         phase="additional",
         branch_summary=branch_summary,
     )
+    target_missing_branches_json = _target_missing_branches_json(branch_summary, library_catalog)
+    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
+        handler_excerpts_json, library_dynamic_sites_json, target_missing_branches_json
+    )
     bch = branch_coverage_hint if branch_coverage_hint is not None else {}
     branch_cov_json = json.dumps(bch, ensure_ascii=False)
+    existing_tests_summary_json = _existing_tests_summary_json(target_dir)
+    previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
 
     existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
         branch_hints=branch_hints_json,
+        business_source_context_json=business_source_context_json,
+        library_function_source_context_json=library_function_source_context_json,
+        ast_branch_catalog_json=ast_branch_catalog_json,
         handler_excerpts_json=handler_excerpts_json,
         library_branch_hints=lib_hints_json,
         library_dynamic_sites_json=library_dynamic_sites_json,
+        target_missing_branches_json=target_missing_branches_json,
+        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
         priority_dynamic_sites_json=priority_dynamic_sites_json,
         branch_coverage_hint=branch_cov_json,
         coverage_hint=coverage_hint,
@@ -814,7 +1121,24 @@ def generate_additional_tests(
         previous_nonzero_files=previous_nonzero_files,
         best_total_lines=best_total_lines,
         existing_tests_json=existing_tests_json,
+        existing_tests_summary_json=existing_tests_summary_json,
+        previous_round_failure_json=previous_round_failure_json,
         lambda_source=lambda_source,
+    )
+    _maybe_save_prompt_inputs(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="additional",
+        source_context_json=json.dumps(
+            {
+                "business_source_context": json.loads(business_source_context_json),
+                "library_function_source_context": json.loads(library_function_source_context_json),
+            },
+            ensure_ascii=False,
+        ),
+        ast_branches_json=ast_branch_catalog_json,
+        target_missing_branches_json=target_missing_branches_json,
+        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
     )
     if approved_contract is not None:
         user_prompt += ADDITIONAL_WITH_CONTRACT_BLOCK.format(

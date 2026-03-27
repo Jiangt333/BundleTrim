@@ -523,6 +523,7 @@ def run_llm_trim_loop(
             library_paths=library_paths,
             target_dir=target_dir,
             round_idx=1,
+            previous_round_failure=last_round_failure_meta,
         )
     else:
         logger.info("[LLM] Generating initial tests from scratch...")
@@ -533,6 +534,7 @@ def run_llm_trim_loop(
             library_paths=library_paths,
             target_dir=target_dir,
             round_idx=1,
+            previous_round_failure=last_round_failure_meta,
         )
 
     if use_test_contract and contract_dict is not None and not has_except_handlers:
@@ -597,6 +599,7 @@ def run_llm_trim_loop(
     last_coverage_hint: Dict[str, Any] = {}
     last_branch_coverage_hint: Dict[str, Any] = {}
     last_branch_summary: Dict[str, Any] = {}
+    last_round_failure_meta: Dict[str, Any] = {}
     last_prev_total_lines = 0
 
     logger.info(
@@ -653,6 +656,7 @@ def run_llm_trim_loop(
                 branch_summary=last_branch_summary,
                 target_dir=target_dir,
                 round_idx=round_idx,
+                previous_round_failure=last_round_failure_meta,
             )
             if not new_tests:
                 logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
@@ -773,6 +777,14 @@ def run_llm_trim_loop(
                 round_idx,
                 failure_reason[:1500],
             )
+            last_round_failure_meta = {
+                "failure_reason": failure_reason,
+                "failure_class": failure_class,
+                "failed_case_name": failed_case,
+                "failed_exception_type": failed_exc,
+                "failed_trace_file_line": failed_loc,
+                "block_decision": block_decision,
+            }
             logger.error("[LLM] Trim round failed; stop.")
             break
 
@@ -841,6 +853,7 @@ def run_llm_trim_loop(
         last_coverage_hint = dict(coverage_hint)
         last_branch_coverage_hint = build_branch_coverage_hint(artifacts.get("branch_summary"))
         last_branch_summary = artifacts.get("branch_summary") or {}
+        last_round_failure_meta = {}
         last_prev_total_lines = prev_total_lines
 
         _log_round_separator(logger, round_idx, "本轮 trim 结束 · 覆盖率与瘦身率")

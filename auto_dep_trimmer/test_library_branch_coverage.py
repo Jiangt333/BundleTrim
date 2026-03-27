@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from ast_event_summary import collect_branch_hints_from_stmts, build_summary
-from library_branch_hints import collect_library_branch_hints
+from library_branch_hints import collect_library_branch_hints, collect_library_function_catalog
 from library_branch_report import build_branch_coverage_hint
 
 
@@ -62,6 +62,41 @@ class TestLibraryBranchHints(unittest.TestCase):
             if_snippets = [h["snippet"] for h in hints if h.get("kind") == "if"]
             self.assertTrue(any("100" in s for s in if_snippets), if_snippets)
 
+    def test_function_catalog_scope_and_source_excerpt(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = os.path.join(td, "mylib")
+            os.makedirs(pkg, exist_ok=True)
+            with open(os.path.join(pkg, "tools.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "def direct(v):\n"
+                    "    if v > 0:\n"
+                    "        return 1\n"
+                    "    return 0\n"
+                    "\n"
+                    "def not_called(x):\n"
+                    "    if x == 9:\n"
+                    "        return 9\n"
+                    "    return x\n"
+                )
+            with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8") as f:
+                f.write("from .tools import direct, not_called\n")
+            lam = os.path.join(td, "lambda.py")
+            with open(lam, "w", encoding="utf-8") as f:
+                f.write(
+                    "from mylib import direct\n"
+                    "def handler(event, context=None):\n"
+                    "    return direct(event.get('v', 0))\n"
+                )
+            catalog = collect_library_function_catalog(lam, [pkg])
+            self.assertTrue(catalog)
+            quals = [x.get("qualname") for x in catalog]
+            self.assertTrue(any("direct" in str(q) for q in quals), quals)
+            self.assertFalse(any("not_called" in str(q) for q in quals), quals)
+            first = catalog[0]
+            self.assertIn("source_excerpt", first)
+            self.assertIn("1:", first.get("source_excerpt", ""))
+            self.assertTrue(first.get("branch_hints"))
+
 
 class TestBranchCoverageHint(unittest.TestCase):
     def test_empty(self):
@@ -100,6 +135,23 @@ class TestBuildSummaryUnchanged(unittest.TestCase):
             s = build_summary(path, handler_name="handler")
             self.assertEqual(s.get("error"), None)
             self.assertTrue(any(h.get("kind") == "if" for h in s.get("branch_hints") or []))
+        finally:
+            os.unlink(path)
+
+    def test_short_circuit_hint(self):
+        src = (
+            "def handler(event):\n"
+            "    if event.get('a') and event.get('b'):\n"
+            "        return 1\n"
+            "    return 0\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(src)
+            path = f.name
+        try:
+            s = build_summary(path, handler_name="handler")
+            kinds = [h.get("kind") for h in s.get("branch_hints") or []]
+            self.assertIn("short_circuit", kinds)
         finally:
             os.unlink(path)
 

@@ -116,6 +116,14 @@ def _walk_stmts_for_branch_hints(source: str, stmts: List[ast.stmt], hints: List
                     "line": getattr(stmt, "lineno", 0) or 0,
                 }
             )
+            if isinstance(stmt.test, ast.BoolOp) and isinstance(stmt.test.op, (ast.And, ast.Or)):
+                hints.append(
+                    {
+                        "kind": "short_circuit",
+                        "snippet": _snippet_from_node(source, stmt.test),
+                        "line": getattr(stmt.test, "lineno", 0) or getattr(stmt, "lineno", 0) or 0,
+                    }
+                )
             _walk_stmts_for_branch_hints(source, stmt.body, hints)
             _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
         elif isinstance(stmt, ast.While):
@@ -126,6 +134,14 @@ def _walk_stmts_for_branch_hints(source: str, stmts: List[ast.stmt], hints: List
                     "line": getattr(stmt, "lineno", 0) or 0,
                 }
             )
+            if isinstance(stmt.test, ast.BoolOp) and isinstance(stmt.test.op, (ast.And, ast.Or)):
+                hints.append(
+                    {
+                        "kind": "short_circuit",
+                        "snippet": _snippet_from_node(source, stmt.test),
+                        "line": getattr(stmt.test, "lineno", 0) or getattr(stmt, "lineno", 0) or 0,
+                    }
+                )
             _walk_stmts_for_branch_hints(source, stmt.body, hints)
             _walk_stmts_for_branch_hints(source, stmt.orelse, hints)
         elif isinstance(stmt, (ast.For, ast.AsyncFor)):

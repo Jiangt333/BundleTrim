@@ -226,6 +226,118 @@ def _collect_calls_from_body(body: List[ast.stmt], maps: _ImportMaps, out: Set[T
     V().visit(ast.Module(body=body, type_ignores=[]))  # type: ignore[arg-type]
 
 
+def _format_excerpt_with_lines(
+    source: str,
+    start_line: int,
+    end_line: int,
+    *,
+    max_lines: int = 80,
+) -> str:
+    lines = source.splitlines()
+    if start_line <= 0:
+        start_line = 1
+    if end_line < start_line:
+        end_line = start_line
+    s = max(1, start_line)
+    e = min(len(lines), end_line)
+    picked = lines[s - 1 : e]
+    if len(picked) > max_lines:
+        picked = picked[:max_lines]
+    rendered: List[str] = []
+    ln = s
+    for line in picked:
+        rendered.append(f"{ln}: {line}")
+        ln += 1
+    if e < end_line:
+        rendered.append("... (truncated)")
+    return "\n".join(rendered)
+
+
+def _collect_direct_library_function_catalog(
+    lambda_path: str,
+    library_paths: List[str],
+    handler_name: str = "handler",
+) -> List[Dict[str, Any]]:
+    roots = _library_roots(library_paths)
+    if not roots:
+        return []
+
+    max_targets = _env_int("AUTO_TRIMMER_LIB_BRANCH_MAX_CALL_TARGETS", 24)
+    max_excerpt_lines = _env_int("AUTO_TRIMMER_LIB_FUNC_EXCERPT_MAX_LINES", 80)
+
+    try:
+        with open(lambda_path, "r", encoding="utf-8") as f:
+            source = f.read()
+    except OSError:
+        return []
+    try:
+        tree = ast.parse(source, filename=lambda_path)
+    except SyntaxError:
+        return []
+
+    handler = _find_handler(tree, handler_name)
+    if handler is None:
+        return []
+
+    maps = _build_import_maps(tree, set(roots.keys()))
+    call_targets: Set[Tuple[str, str]] = set()
+    _collect_calls_from_body(handler.body, maps, call_targets)
+
+    cache: Dict[str, ast.Module] = {}
+    seen_fn: Set[Tuple[str, str]] = set()
+    out: List[Dict[str, Any]] = []
+
+    for lib_pkg, symbol in sorted(call_targets):
+        if lib_pkg not in roots:
+            continue
+        if len(out) >= max_targets:
+            break
+        resolved = _resolve_symbol_to_function(roots[lib_pkg], symbol, cache)
+        if not resolved:
+            continue
+        fpath, func_node = resolved
+        key = (fpath, func_node.name)
+        if key in seen_fn:
+            continue
+        seen_fn.add(key)
+        try:
+            with open(fpath, "r", encoding="utf-8") as ff:
+                fsrc = ff.read()
+        except OSError:
+            continue
+
+        start_line = int(getattr(func_node, "lineno", 0) or 0)
+        end_line = int(getattr(func_node, "end_lineno", 0) or start_line)
+        raw_hints = collect_branch_hints_from_stmts(fsrc, func_node.body)
+        branch_hints: List[Dict[str, Any]] = []
+        qual = symbol if "." in symbol else func_node.name
+        for h in raw_hints:
+            branch_hints.append(
+                {
+                    "kind": h.get("kind"),
+                    "line": int(h.get("line") or 0),
+                    "condition_snippet": str(h.get("snippet") or ""),
+                    "file": fpath,
+                    "qualname": qual,
+                }
+            )
+        out.append(
+            {
+                "library": lib_pkg,
+                "symbol": symbol,
+                "qualname": qual,
+                "file": fpath,
+                "start_line": start_line,
+                "end_line": end_line,
+                "source_excerpt": _format_excerpt_with_lines(
+                    fsrc, start_line, end_line, max_lines=max_excerpt_lines
+                ),
+                "branch_hints": branch_hints,
+            }
+        )
+    return out
+
+
 def collect_library_branch_hints(
     lambda_path: str,
     library_paths: List[str],
@@ -302,6 +414,21 @@ def collect_library_branch_hints(
             entry["qualname"] = qual
             hints.append(entry)
     return hints
+
+
+def collect_library_function_catalog(
+    lambda_path: str,
+    library_paths: List[str],
+    handler_name: str = "handler",
+) -> List[Dict[str, Any]]:
+    """
+    Return direct-call reachable library function catalog from handler:
+    - function source excerpt with line numbers
+    - function-scoped branch hints
+    """
+    if not _env_flag("AUTO_TRIMMER_LIB_BRANCH_HINTS"):
+        return []
+    return _collect_direct_library_function_catalog(lambda_path, library_paths, handler_name=handler_name)
 
 
 def library_branch_hints_enabled() -> bool:
