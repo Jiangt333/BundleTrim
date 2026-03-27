@@ -469,6 +469,9 @@ def run_llm_trim_loop(
         raise SystemExit(1)
 
     contract_dict: Optional[Dict[str, Any]] = None
+    # Carries previous-round failure snapshot into next LLM prompt.
+    # Must be initialized before the initial generation call.
+    last_round_failure_meta: Dict[str, Any] = {}
     if use_test_contract:
         from ast_event_summary import build_summary
         from contract_schema import (
@@ -599,7 +602,6 @@ def run_llm_trim_loop(
     last_coverage_hint: Dict[str, Any] = {}
     last_branch_coverage_hint: Dict[str, Any] = {}
     last_branch_summary: Dict[str, Any] = {}
-    last_round_failure_meta: Dict[str, Any] = {}
     last_prev_total_lines = 0
 
     logger.info(

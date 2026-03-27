@@ -1,0 +1,19 @@
+2026-03-27 16:21:25,426 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-27 16:21:25,426 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260327_20260327_162125.log
+2026-03-27 16:21:25,426 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/auto_trimmer_steps.log
+2026-03-27 16:21:25,426 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/lambda_autotrim_entry.py
+2026-03-27 16:21:25,427 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['python_snappy']).
+2026-03-27 16:21:27,457 - AutoTrimmer - INFO - pip install -r requirements.txt -t . completed.
+2026-03-27 16:21:27,458 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/snappy']
+2026-03-27 16:21:27,458 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/snappy']
+2026-03-27 16:21:27,481 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-03-27 16:23:08,986 - AutoTrimmer - INFO - 契约草案路径: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/autotrim_test_contract.json
+2026-03-27 16:23:23,612 - AutoTrimmer - INFO - 已定稿并写入: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/autotrim_test_contract.approved.json
+2026-03-27 16:23:23,612 - AutoTrimmer - INFO - === 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===
+2026-03-27 16:23:23,615 - AutoTrimmer - INFO - [LLM] Loaded approved test contract; AST alignment OK.
+2026-03-27 16:23:23,615 - AutoTrimmer - INFO - 
+2026-03-27 16:23:23,615 - AutoTrimmer - INFO - ************************************************************************
+2026-03-27 16:23:23,616 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-03-27 16:23:23,616 - AutoTrimmer - INFO - ************************************************************************
+2026-03-27 16:23:23,616 - AutoTrimmer - INFO - [LLM] Generating initial tests from approved contract...
+2026-03-27 16:23:23,616 - AutoTrimmer - INFO - ==== 总执行时间: 118.19 秒 (1.97 分钟) ====
