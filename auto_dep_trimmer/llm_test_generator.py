@@ -290,6 +290,58 @@ def _dynamic_sites_jsons(
     return handler_json, library_json, priority_json
 
 
+def _env_flag(name: str, default: str = "0") -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _maybe_save_prompt(
+    *,
+    target_dir: Optional[str],
+    round_idx: Optional[int],
+    phase: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> None:
+    """
+    Save prompts for post-run audit.
+    Controlled by AUTO_TRIMMER_SAVE_PROMPTS=1.
+    Output dir (under target_dir): AUTO_TRIMMER_PROMPT_DIRNAME (default .autotrim_prompts)
+    """
+    if not _env_flag("AUTO_TRIMMER_SAVE_PROMPTS", "0"):
+        return
+    if not target_dir:
+        return
+    try:
+        td = os.path.abspath(target_dir)
+        if not os.path.isdir(td):
+            return
+        dirname = (os.environ.get("AUTO_TRIMMER_PROMPT_DIRNAME") or ".autotrim_prompts").strip()
+        if not dirname:
+            dirname = ".autotrim_prompts"
+        out_dir = os.path.join(td, dirname)
+        os.makedirs(out_dir, exist_ok=True)
+
+        r = int(round_idx or 0)
+        safe_phase = "".join(c if c.isalnum() or c in "._-" else "_" for c in (phase or "unknown"))
+        fname = f"round{r:02d}_{safe_phase}.prompt.md"
+        out_path = os.path.join(out_dir, fname)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("# AutoTrimmer LLM Prompt\n\n")
+            f.write(f"- round: {r}\n")
+            f.write(f"- phase: {safe_phase}\n\n")
+            f.write("## system\n\n")
+            f.write("```text\n")
+            f.write(system_prompt.rstrip() + "\n")
+            f.write("```\n\n")
+            f.write("## user\n\n")
+            f.write("```text\n")
+            f.write(user_prompt.rstrip() + "\n")
+            f.write("```\n")
+        _LLM_LOG.info("[LLM tests] prompt saved: %s", out_path)
+    except Exception as e:
+        _LLM_LOG.warning("[LLM tests] failed to save prompt: %s", e)
+
+
 def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     """
     Extract the first top-level JSON object from model output.
@@ -586,6 +638,9 @@ def generate_initial_tests(
     requirements_path: Optional[str],
     max_tests: int,
     library_paths: Optional[List[str]] = None,
+    *,
+    target_dir: Optional[str] = None,
+    round_idx: int = 1,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -612,6 +667,13 @@ def generate_initial_tests(
         library_dynamic_sites_json=library_dynamic_sites_json,
         requirements=req_text,
         lambda_source=lambda_source,
+    )
+    _maybe_save_prompt(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="initial",
+        system_prompt=SYSTEM_PROMPT,
+        user_prompt=user_prompt,
     )
 
     messages = [
@@ -641,6 +703,9 @@ def generate_tests_from_contract(
     requirements_path: Optional[str],
     max_tests: int,
     library_paths: Optional[List[str]] = None,
+    *,
+    target_dir: Optional[str] = None,
+    round_idx: int = 1,
 ) -> List[Dict[str, Any]]:
     for line in repair_contract_path_semantics(approved_contract):
         _LLM_LOG.info("[LLM tests] Contract path repair: %s", line)
@@ -665,6 +730,13 @@ def generate_tests_from_contract(
         library_dynamic_sites_json=library_dynamic_sites_json,
         lambda_source=lambda_source,
         requirements=req_text or "(none)",
+    )
+    _maybe_save_prompt(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="contract_initial",
+        system_prompt=CONTRACT_TESTS_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
     )
     messages = [
         {"role": "system", "content": CONTRACT_TESTS_SYSTEM_PROMPT},
@@ -702,6 +774,9 @@ def generate_additional_tests(
     library_paths: Optional[List[str]] = None,
     branch_coverage_hint: Optional[Dict[str, Any]] = None,
     branch_summary: Optional[Dict[str, Any]] = None,
+    *,
+    target_dir: Optional[str] = None,
+    round_idx: int = 0,
 ) -> List[Dict[str, Any]]:
     with open(lambda_path, "r", encoding="utf-8") as f:
         lambda_source = f.read()
@@ -745,6 +820,13 @@ def generate_additional_tests(
         user_prompt += ADDITIONAL_WITH_CONTRACT_BLOCK.format(
             contract_json=json.dumps(approved_contract, ensure_ascii=False, indent=2)
         )
+    _maybe_save_prompt(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="additional",
+        system_prompt=SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+    )
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},

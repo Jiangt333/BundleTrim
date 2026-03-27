@@ -521,6 +521,8 @@ def run_llm_trim_loop(
             requirements_path,
             max_tests=max_new_tests,
             library_paths=library_paths,
+            target_dir=target_dir,
+            round_idx=1,
         )
     else:
         logger.info("[LLM] Generating initial tests from scratch...")
@@ -529,6 +531,8 @@ def run_llm_trim_loop(
             requirements_path,
             max_tests=max_new_tests,
             library_paths=library_paths,
+            target_dir=target_dir,
+            round_idx=1,
         )
 
     if use_test_contract and contract_dict is not None and not has_except_handlers:
@@ -647,6 +651,8 @@ def run_llm_trim_loop(
                 library_paths=library_paths,
                 branch_coverage_hint=last_branch_coverage_hint,
                 branch_summary=last_branch_summary,
+                target_dir=target_dir,
+                round_idx=round_idx,
             )
             if not new_tests:
                 logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
