@@ -191,7 +191,7 @@ def _priority_dynamic_sites_json(
             elif isinstance(x, str) and x.isdigit():
                 good.add(int(x))
         if good:
-            missing_by_file[str(fpath)] = good
+            missing_by_file[_canonical_file_path(str(fpath))] = good
 
     priority: List[Dict[str, Any]] = []
     for s in library_sites:
@@ -201,7 +201,9 @@ def _priority_dynamic_sites_json(
             continue
         fp = str(s.get("file") or "")
         line = int(s.get("line") or 0)
-        miss = missing_by_file.get(fp)
+        miss = missing_by_file.get(_canonical_file_path(fp))
+        if miss is None and fp:
+            miss = missing_by_file.get(fp)
         if miss and line in miss:
             priority.append(s)
 
@@ -437,48 +439,375 @@ def _existing_tests_summary_json(target_dir: Optional[str]) -> str:
     return json.dumps({"status": "ok", "tests": out}, ensure_ascii=False)
 
 
+def _goal_for_branch_kind(kind: str) -> str:
+    k = (kind or "").lower()
+    if k in {"if", "elif", "else"}:
+        return "cover_true_false_paths"
+    if k in {"for", "while"}:
+        return "cover_enter_skip_exit_paths"
+    if k in {"try", "except", "finally"}:
+        return "cover_exception_and_finally_paths"
+    if k == "short_circuit":
+        return "cover_short_circuit_paths"
+    return "cover_branch_paths"
+
+
+def _canonical_file_path(path: str) -> str:
+    """Stable path key for matching coverage file paths to AST branch file paths."""
+    if not path:
+        return ""
+    try:
+        return os.path.normcase(os.path.realpath(os.path.abspath(os.path.normpath(path))))
+    except Exception:
+        return os.path.normcase(os.path.abspath(os.path.normpath(path)))
+
+
+def _lookup_branch_nodes_for_coverage_file(
+    file_index: Dict[str, List[Tuple[str, Dict[str, Any]]]],
+    coverage_path: str,
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """
+    Match tracer/coverage absolute path to AST records (also absolute or project-relative).
+    """
+    can = _canonical_file_path(coverage_path)
+    if can and can in file_index:
+        return list(file_index[can])
+    base = os.path.basename(coverage_path)
+    matches: List[str] = []
+    for k in file_index:
+        if os.path.basename(k) == base:
+            matches.append(k)
+    if len(matches) == 1:
+        return list(file_index[matches[0]])
+    return []
+
+
+def _flatten_file_branch_index(reachable_ctx: Optional[Dict[str, Any]]) -> Dict[str, List[Tuple[str, Dict[str, Any]]]]:
+    """
+    canonical_file_path -> [(bidx_key, node), ...]
+    """
+    index: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
+    bidx = _normalize_branch_index(reachable_ctx)
+    seen: Set[Tuple[str, str]] = set()
+    for key, node in bidx.items():
+        fp = str(node.get("file") or "")
+        can = _canonical_file_path(fp)
+        if not can:
+            continue
+        pair = (can, key)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        index.setdefault(can, []).append((key, node))
+    return index
+
+
+def _arc_distance_to_line(arc: Any, line: int) -> int:
+    if not isinstance(arc, (list, tuple)) or len(arc) != 2:
+        return 10**9
+    try:
+        a = int(arc[0])
+        b = int(arc[1])
+    except (TypeError, ValueError):
+        return 10**9
+    # coverage may use negative endpoints for synthetic branch ids — use abs for distance
+    a0 = abs(a) if a < 0 else a
+    b0 = abs(b) if b < 0 else b
+    return min(abs(a0 - line), abs(b0 - line))
+
+
+def _normalize_branch_index(reachable_ctx: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """
+    Flatten recursive ast branch catalog into:
+      key=f"{file}::{function}::{depth}" -> {"file","function","depth","branches":[...]}
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(reachable_ctx, dict):
+        return out
+    ast_br = reachable_ctx.get("ast_branches")
+    if not isinstance(ast_br, dict):
+        return out
+
+    biz = ast_br.get("business_branches") or []
+    if isinstance(biz, list):
+        for b in biz:
+            if not isinstance(b, dict):
+                continue
+            fp = str(b.get("file") or "")
+            fn = str(b.get("function") or "handler")
+            dp = int(b.get("depth") or 0)
+            key = f"{fp}::{fn}::{dp}"
+            out.setdefault(key, {"file": fp, "function": fn, "depth": dp, "branches": []})
+            out[key]["branches"].append(
+                {
+                    "line": int(b.get("line") or 0),
+                    "kind": str(b.get("kind") or ""),
+                    "condition_snippet": str(b.get("condition_snippet") or ""),
+                }
+            )
+
+    rec = ast_br.get("reachable_library_function_branches_recursive") or []
+    if isinstance(rec, list):
+        for node in rec:
+            if not isinstance(node, dict):
+                continue
+            fp = str(node.get("file") or "")
+            fn = str(node.get("function") or "")
+            dp = int(node.get("depth") or 0)
+            if not fp or not fn:
+                continue
+            key = f"{fp}::{fn}::{dp}"
+            out.setdefault(key, {"file": fp, "function": fn, "depth": dp, "branches": []})
+            branches = node.get("branches") or []
+            if isinstance(branches, list):
+                for b in branches:
+                    if not isinstance(b, dict):
+                        continue
+                    out[key]["branches"].append(
+                        {
+                            "line": int(b.get("line") or 0),
+                            "kind": str(b.get("kind") or ""),
+                            "condition_snippet": str(b.get("condition_snippet") or ""),
+                        }
+                    )
+    return out
+
+
 def _target_missing_branches_json(
+    *,
     branch_summary: Optional[Dict[str, Any]],
-    library_catalog: List[Dict[str, Any]],
+    reachable_ctx: Optional[Dict[str, Any]],
+    round_idx: int,
 ) -> str:
-    if not branch_summary or not isinstance(branch_summary, dict):
-        return "[]"
+    """
+    Map coverage.py missing branch arcs / missing_branch_lines onto recursively extracted
+    AST branch hints (function-scoped only). Used in additional-test generation (round>=2).
+    """
+    payload: Dict[str, Any] = {
+        "round": int(round_idx),
+        "totals": {
+            "missing_arcs": 0,
+            "mapped_targets": 0,
+            "unmapped_arcs": 0,
+            "missing_arcs_reported_total": 0,
+        },
+        "targets": [],
+        "unmapped": [],
+        "priority": [],
+        "meta": {
+            "branch_trace_enabled": False,
+            "mapping_policy": "missing_branch_lines_primary_arc_proximity_secondary",
+        },
+    }
+    if not isinstance(branch_summary, dict):
+        return json.dumps(payload, ensure_ascii=False)
+
+    enabled = bool(branch_summary.get("enabled"))
+    payload["meta"]["branch_trace_enabled"] = enabled
     files = branch_summary.get("files") or {}
     if not isinstance(files, dict):
-        return "[]"
-    hints_by_file: Dict[str, List[Dict[str, Any]]] = {}
-    for fn in library_catalog:
-        if not isinstance(fn, dict):
-            continue
-        f = str(fn.get("file") or "")
-        bh = fn.get("branch_hints") or []
-        if f and isinstance(bh, list):
-            hints_by_file.setdefault(f, []).extend([x for x in bh if isinstance(x, dict)])
-    out: List[Dict[str, Any]] = []
+        return json.dumps(payload, ensure_ascii=False)
+
+    totals_meta = branch_summary.get("totals") or {}
+    reported_missing = 0
+    if isinstance(totals_meta, dict):
+        try:
+            reported_missing = int(totals_meta.get("missing_arcs") or 0)
+        except (TypeError, ValueError):
+            reported_missing = 0
+
+    file_index = _flatten_file_branch_index(reachable_ctx)
+    # (key, branch_line) -> {line, kind, snippet, arcs}
+    branch_arc_map: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    unmapped_list: List[Dict[str, Any]] = []
+    proximity_limit = _env_int("AUTO_TRIMMER_MISSING_BRANCH_ARC_PROXIMITY", 4)
+
+    per_file_arc_count = 0
     for fpath, info in files.items():
         if not isinstance(info, dict):
             continue
+        arcs = info.get("missing_arcs_sample") or []
+        if not isinstance(arcs, list):
+            arcs = []
         mlines = info.get("missing_branch_lines") or []
-        if not isinstance(mlines, list) or not mlines:
-            continue
-        line_set = set()
+        line_set: Set[int] = set()
         for x in mlines:
             if isinstance(x, int):
                 line_set.add(x)
-        mapped = []
-        for h in hints_by_file.get(str(fpath), []):
-            line = int(h.get("line") or 0)
-            if line in line_set:
-                mapped.append(h)
-        out.append(
+            elif isinstance(x, str) and x.isdigit():
+                line_set.add(int(x))
+
+        per_file_arc_count += len(arcs)
+
+        candidates = _lookup_branch_nodes_for_coverage_file(file_index, str(fpath))
+        # Flatten (key, node) -> rows with branch dicts
+        rows: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
+        for key, node in candidates:
+            branches = node.get("branches") or []
+            if not isinstance(branches, list):
+                continue
+            for b in branches:
+                if not isinstance(b, dict):
+                    continue
+                ln = int(b.get("line") or 0)
+                if ln <= 0:
+                    continue
+                rows.append((key, node, b))
+
+        if not rows:
+            for arc in arcs:
+                if isinstance(arc, (list, tuple)) and len(arc) == 2:
+                    try:
+                        unmapped_list.append(
+                            {
+                                "file": str(fpath),
+                                "missing_arc": [int(arc[0]), int(arc[1])],
+                                "reason": "no_ast_branches_for_file",
+                            }
+                        )
+                    except (TypeError, ValueError):
+                        pass
+            continue
+
+        # Prefer AST branches on missing_branch_lines when provided; else use all rows for arc matching.
+        if line_set:
+            primary_rows = [r for r in rows if int(r[2].get("line") or 0) in line_set]
+            if not primary_rows:
+                primary_rows = list(rows)
+        else:
+            primary_rows = list(rows)
+
+        # Greedy: assign each missing arc to the nearest AST branch line (within proximity_limit).
+        for arc in arcs:
+            if not isinstance(arc, (list, tuple)) or len(arc) != 2:
+                continue
+            try:
+                a0 = int(arc[0])
+                a1 = int(arc[1])
+            except (TypeError, ValueError):
+                continue
+
+            best: Optional[Tuple[str, Dict[str, Any], Dict[str, Any]]] = None
+            best_d = 10**9
+            for key, node, br in primary_rows:
+                ln = int(br.get("line") or 0)
+                if ln <= 0:
+                    continue
+                d = _arc_distance_to_line(arc, ln)
+                if d < best_d:
+                    best_d = d
+                    best = (key, node, br)
+
+            if best is None or best_d > proximity_limit:
+                unmapped_list.append(
+                    {
+                        "file": str(fpath),
+                        "missing_arc": [a0, a1],
+                        "reason": "ast_mapping_not_found" if best is None else "arc_too_far_from_branch_line",
+                    }
+                )
+                continue
+
+            key, node, br = best
+            ln = int(br.get("line") or 0)
+            bk = (key, ln)
+            if bk not in branch_arc_map:
+                branch_arc_map[bk] = {
+                    "line": ln,
+                    "kind": str(br.get("kind") or ""),
+                    "condition_snippet": str(br.get("condition_snippet") or ""),
+                    "missing_arcs": [],
+                    "arc_hint": [],
+                    "goal": _goal_for_branch_kind(str(br.get("kind") or "")),
+                    "_file": node.get("file"),
+                    "_function": node.get("function"),
+                    "_depth": int(node.get("depth") or 0),
+                    "_key": key,
+                }
+            ent = branch_arc_map[bk]
+            pair = [a0, a1]
+            if pair not in ent["missing_arcs"]:
+                ent["missing_arcs"].append(pair)
+                ent["arc_hint"].append(pair)
+
+        # missing_branch_lines with no arc in missing_arcs_sample (sample capped) — still surface as targets.
+        if line_set:
+            for key, node, br in primary_rows:
+                ln = int(br.get("line") or 0)
+                if ln <= 0 or ln not in line_set:
+                    continue
+                bk = (key, ln)
+                if bk in branch_arc_map:
+                    continue
+                branch_arc_map[bk] = {
+                    "line": ln,
+                    "kind": str(br.get("kind") or ""),
+                    "condition_snippet": str(br.get("condition_snippet") or ""),
+                    "missing_arcs": [],
+                    "arc_hint": [],
+                    "goal": _goal_for_branch_kind(str(br.get("kind") or "")),
+                    "_file": node.get("file"),
+                    "_function": node.get("function"),
+                    "_depth": int(node.get("depth") or 0),
+                    "_key": key,
+                }
+
+    # Group branch_arc_map entries into targets per bidx key
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for bk, ent in branch_arc_map.items():
+        key = str(ent.get("_key") or bk[0])
+        if key not in grouped:
+            grouped[key] = {
+                "file": ent.get("_file"),
+                "function": ent.get("_function"),
+                "depth": int(ent.get("_depth") or 0),
+                "branches": [],
+            }
+        grouped[key]["branches"].append(
             {
-                "file": str(fpath),
-                "missing_branch_lines": sorted(list(line_set)),
-                "missing_arcs_sample": info.get("missing_arcs_sample") or [],
-                "target_branch_conditions": mapped[:40],
+                "line": int(ent.get("line") or 0),
+                "kind": str(ent.get("kind") or ""),
+                "condition_snippet": str(ent.get("condition_snippet") or ""),
+                "missing_arcs": ent.get("missing_arcs") or [],
+                "arc_hint": ent.get("arc_hint") or [],
+                "goal": str(ent.get("goal") or ""),
             }
         )
-    return json.dumps(out, ensure_ascii=False)
+
+    targets = list(grouped.values())
+
+    def _prio_score(t: Dict[str, Any]) -> Tuple[int, int, int]:
+        branches = t.get("branches") or []
+        n = len(branches) if isinstance(branches, list) else 0
+        special = 0
+        if isinstance(branches, list):
+            for b in branches:
+                k = str((b or {}).get("kind") or "")
+                if k in {"short_circuit", "except", "finally"}:
+                    special += 1
+        return (int(t.get("depth") or 0), n, special)
+
+    targets_sorted = sorted(targets, key=_prio_score, reverse=True)
+    mapped_count = sum(len(t.get("branches") or []) for t in targets_sorted if isinstance(t.get("branches"), list))
+
+    payload["targets"] = targets_sorted
+    payload["priority"] = [
+        {
+            "file": str(t.get("file") or ""),
+            "function": str(t.get("function") or ""),
+            "depth": int(t.get("depth") or 0),
+            "branch_count": len(t.get("branches") or []),
+        }
+        for t in targets_sorted[:20]
+    ]
+    payload["unmapped"] = unmapped_list
+    payload["totals"] = {
+        "missing_arcs": reported_missing if reported_missing > 0 else per_file_arc_count,
+        "mapped_targets": int(mapped_count),
+        "unmapped_arcs": len(unmapped_list),
+        "missing_arcs_reported_total": reported_missing,
+    }
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def _ast_branch_catalog_json_from_reachable(
@@ -528,11 +857,16 @@ def _dynamic_clues_summary_json(
         ex = json.loads(extra_dynamic_calls_json)
     except Exception:
         ex = []
+    missing_view: Any
+    if isinstance(tm, (list, dict)):
+        missing_view = tm
+    else:
+        missing_view = []
     return json.dumps(
         {
             "handler_dynamic_sites": hs if isinstance(hs, list) else [],
             "library_dynamic_sites": ls if isinstance(ls, list) else [],
-            "missing_branches_view": tm if isinstance(tm, list) else [],
+            "missing_branches_view": missing_view,
             "dynamic_calls": ex if isinstance(ex, list) else [],
         },
         ensure_ascii=False,
@@ -561,14 +895,20 @@ def _maybe_save_prompt_inputs(
         r = int(round_idx or 0)
         safe_phase = "".join(c if c.isalnum() or c in "._-" else "_" for c in (phase or "unknown"))
         out_path = os.path.join(out_dir, f"round{r:02d}_{safe_phase}.inputs.json")
+        def _loads(s: str, default: str) -> Any:
+            try:
+                return json.loads(s or default)
+            except Exception:
+                return json.loads(default)
+
         payload = {
             "round": r,
             "phase": safe_phase,
-            "source_context": json.loads(source_context_json or "[]"),
-            "ast_branches": json.loads(ast_branches_json or "[]"),
-            "target_missing_branches": json.loads(target_missing_branches_json or "[]"),
-            "dynamic_reflection_clues": json.loads(dynamic_reflection_clues_json or "{}"),
-            "recursive_extractor_meta": json.loads(recursive_extractor_meta_json or "{}"),
+            "source_context": _loads(source_context_json, "{}"),
+            "ast_branches": _loads(ast_branches_json, "{}"),
+            "target_missing_branches": _loads(target_missing_branches_json, "{}"),
+            "dynamic_reflection_clues": _loads(dynamic_reflection_clues_json, "{}"),
+            "recursive_extractor_meta": _loads(recursive_extractor_meta_json, "{}"),
         }
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -788,6 +1128,12 @@ You are given:
 - The goal: produce additional tests that achieve higher coverage than the previous tests.
 - Treat the previous achieved coverage as the baseline; your new tests should aim to increase the coverage metric as much as possible.
 
+MUST — target missing branches (highest priority):
+- Read JSON `target_missing_branches` (field `targets`, `unmapped`, `totals`, `priority`).
+- You MUST design tests to cover the listed concrete branches first: each entry has file, function, line, kind, condition_snippet, and optional missing_arcs / goal.
+- Respond with tests that map to those targets one-by-one where possible; do NOT answer with vague instructions like "improve coverage" without tying tests to those targets.
+- If `unmapped` arcs exist, still try to cover nearby control flow in the same file when you can infer intent from source context; otherwise focus on `targets`.
+
 Constraints:
 - Output JSON with key "tests": an array of test objects.
 - Each test must contain "name", "event", "context".
@@ -938,7 +1284,11 @@ def generate_initial_tests(
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
     ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(branch_hints, reachable_ctx)
-    target_missing_branches_json = "[]"
+    target_missing_branches_json = _target_missing_branches_json(
+        branch_summary=None,
+        reachable_ctx=reachable_ctx,
+        round_idx=round_idx,
+    )
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="initial", branch_summary=None
     )
@@ -1053,7 +1403,11 @@ def generate_tests_from_contract(
         ast_summary.get("branch_hints") or [],
         reachable_ctx,
     )
-    target_missing_branches_json = "[]"
+    target_missing_branches_json = _target_missing_branches_json(
+        branch_summary=None,
+        reachable_ctx=reachable_ctx,
+        round_idx=round_idx,
+    )
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="contract_initial", branch_summary=None
     )
@@ -1178,7 +1532,11 @@ def generate_additional_tests(
         phase="additional",
         branch_summary=branch_summary,
     )
-    target_missing_branches_json = _target_missing_branches_json(branch_summary, library_catalog)
+    target_missing_branches_json = _target_missing_branches_json(
+        branch_summary=branch_summary,
+        reachable_ctx=reachable_ctx,
+        round_idx=round_idx,
+    )
     dynamic_reflection_clues_json = _dynamic_clues_summary_json(
         handler_excerpts_json,
         library_dynamic_sites_json,
