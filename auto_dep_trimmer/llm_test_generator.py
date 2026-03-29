@@ -14,7 +14,7 @@ from contract_schema import repair_contract_path_semantics, repair_tests_path_fi
 from ast_event_summary import build_summary
 from library_branch_hints import collect_library_branch_hints
 from dynamic_invocation_site_extractor import extract_dynamic_invocation_sites
-from reachable_library_extractor import extract_reachable_library_context
+from reachable_library_extractor import extract_reachable_library_context_cached
 
 _LLM_LOG = logging.getLogger("AutoTrimmer")
 
@@ -383,13 +383,18 @@ def _recursive_reachable_context(lambda_path: str, library_paths: Optional[List[
     exclude = [x.strip() for x in raw_exclude.split(",") if x.strip()]
     include_stdlib = _env_flag("AUTO_TRIMMER_REACHABLE_INCLUDE_STDLIB", "0")
     try:
-        return extract_reachable_library_context(
+        cache_path = os.path.join(project_root, "reachable_library_context.json")
+        use_cache = not _env_flag("AUTO_TRIMMER_REACHABLE_NO_CACHE", "0")
+        return extract_reachable_library_context_cached(
             project_root=project_root,
             business_file=lambda_path,
+            entry_function="handler",
             max_depth=md,
             exclude_modules=exclude,
             include_stdlib=include_stdlib,
             library_paths=library_paths or [],
+            cache_path=cache_path,
+            use_cache=use_cache,
         )
     except Exception as e:
         _LLM_LOG.warning("[LLM tests] recursive reachable extractor failed: %s", e)
@@ -474,6 +479,31 @@ def _target_missing_branches_json(
             }
         )
     return json.dumps(out, ensure_ascii=False)
+
+
+def _ast_branch_catalog_json_from_reachable(
+    business_branch_hints: List[Dict[str, Any]],
+    reachable_ctx: Dict[str, Any],
+) -> str:
+    ast_br = reachable_ctx.get("ast_branches") if isinstance(reachable_ctx, dict) else {}
+    if not isinstance(ast_br, dict):
+        ast_br = {}
+    biz = ast_br.get("business_branches")
+    rec = ast_br.get("reachable_library_function_branches_recursive")
+    if not isinstance(biz, list):
+        biz = []
+    if not isinstance(rec, list):
+        rec = []
+    # Backward-compat fields + explicit recursive fields.
+    return json.dumps(
+        {
+            "business_handler_branches": business_branch_hints,
+            "reachable_library_function_branches": rec,
+            "business_branches": biz,
+            "reachable_library_function_branches_recursive": rec,
+        },
+        ensure_ascii=False,
+    )
 
 
 def _dynamic_clues_summary_json(
@@ -907,16 +937,7 @@ def generate_initial_tests(
     ]
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
-    ast_branch_catalog_json = json.dumps(
-        {
-            "business_handler_branches": branch_hints,
-            "reachable_library_function_branches": [
-                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
-                for x in library_catalog
-            ],
-        },
-        ensure_ascii=False,
-    )
+    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(branch_hints, reachable_ctx)
     target_missing_branches_json = "[]"
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="initial", branch_summary=None
@@ -1028,15 +1049,9 @@ def generate_tests_from_contract(
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
     ast_summary = build_summary(lambda_path)
-    ast_branch_catalog_json = json.dumps(
-        {
-            "business_handler_branches": ast_summary.get("branch_hints") or [],
-            "reachable_library_function_branches": [
-                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
-                for x in library_catalog
-            ],
-        },
-        ensure_ascii=False,
+    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(
+        ast_summary.get("branch_hints") or [],
+        reachable_ctx,
     )
     target_missing_branches_json = "[]"
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
@@ -1156,16 +1171,7 @@ def generate_additional_tests(
     ]
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
-    ast_branch_catalog_json = json.dumps(
-        {
-            "business_handler_branches": branch_hints,
-            "reachable_library_function_branches": [
-                {"file": x.get("file"), "qualname": x.get("qualname"), "branch_hints": x.get("branch_hints", [])}
-                for x in library_catalog
-            ],
-        },
-        ensure_ascii=False,
-    )
+    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(branch_hints, reachable_ctx)
     handler_excerpts_json, library_dynamic_sites_json, priority_dynamic_sites_json = _dynamic_sites_jsons(
         lambda_path,
         library_paths,

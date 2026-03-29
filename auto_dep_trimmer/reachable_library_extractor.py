@@ -1,12 +1,104 @@
 import argparse
 import ast
+import hashlib
 import importlib.util
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ast_event_summary import collect_branch_hints_from_stmts
+
+
+def _sha256_text(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return "sha256:" + h.hexdigest()
+
+
+def _iter_python_files(root: str) -> List[str]:
+    out: List[str] = []
+    if os.path.isfile(root) and root.endswith(".py"):
+        return [os.path.abspath(root)]
+    if not os.path.isdir(root):
+        return []
+    for d, _, files in os.walk(root):
+        for fn in files:
+            if fn.endswith(".py"):
+                out.append(os.path.abspath(os.path.join(d, fn)))
+    return sorted(out)
+
+
+def _dependency_fingerprint(project_root: str) -> str:
+    parts: List[str] = []
+    req = os.path.join(project_root, "requirements.txt")
+    if os.path.isfile(req):
+        try:
+            with open(req, "r", encoding="utf-8") as f:
+                parts.append("requirements:" + f.read())
+        except OSError:
+            pass
+    try:
+        dist = sorted([x for x in os.listdir(project_root) if x.endswith(".dist-info")])
+        parts.append("dist-info:" + "\n".join(dist))
+    except OSError:
+        pass
+    return _sha256_text("\n".join(parts))
+
+
+def _fingerprint_parts(
+    *,
+    project_root: str,
+    business_file: str,
+    library_paths: List[str],
+    max_depth: Optional[int],
+    exclude_modules: List[str],
+    include_stdlib: bool,
+    entry_function: str,
+) -> Dict[str, str]:
+    biz_hash = _sha256_file(business_file) if os.path.isfile(business_file) else _sha256_text("")
+    lib_file_hashes: List[str] = []
+    for lp in sorted(library_paths):
+        for pyf in _iter_python_files(lp):
+            try:
+                lib_file_hashes.append(f"{pyf}:{_sha256_file(pyf)}")
+            except OSError:
+                continue
+    library_files_hash = _sha256_text("\n".join(lib_file_hashes))
+    params_obj = {
+        "max_depth": max_depth,
+        "exclude_modules": sorted(exclude_modules),
+        "include_stdlib": bool(include_stdlib),
+        "entry_file": os.path.abspath(business_file),
+        "entry_function": entry_function,
+    }
+    params_hash = _sha256_text(json.dumps(params_obj, sort_keys=True, ensure_ascii=False))
+    dep_hash = _dependency_fingerprint(project_root)
+    return {
+        "business_files_hash": biz_hash,
+        "library_files_hash": library_files_hash,
+        "params_hash": params_hash,
+        "dependency_fingerprint": dep_hash,
+    }
+
+
+def _combine_fingerprint(parts: Dict[str, str]) -> str:
+    txt = "\n".join(
+        [
+            parts.get("business_files_hash", ""),
+            parts.get("library_files_hash", ""),
+            parts.get("params_hash", ""),
+            parts.get("dependency_fingerprint", ""),
+        ]
+    )
+    return _sha256_text(txt)
 
 
 def _numbered_text_from_lines(lines: List[str], start_line: int = 1) -> str:
@@ -383,10 +475,18 @@ def _extract_numbered_function_code(source: str, fn_node: ast.AST) -> Tuple[int,
     return s, e, _numbered_text_from_lines(block, s)
 
 
+def _find_module_level_function(tree: ast.Module, name: str) -> Optional[ast.AST]:
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name:
+            return n
+    return None
+
+
 def extract_reachable_library_context(
     *,
     project_root: str,
     business_file: str,
+    entry_function: str = "handler",
     max_depth: Optional[int] = 10,
     exclude_modules: Optional[List[str]] = None,
     include_stdlib: bool = False,
@@ -413,7 +513,28 @@ def extract_reachable_library_context(
     for d in dynamic0:
         d["file"] = business_file
 
+    business_fn = _find_module_level_function(tree0, entry_function)
+    if business_fn is None:
+        business_fn = _find_module_level_function(tree0, "handler")
+    business_branch_hints: List[Dict[str, Any]] = []
+    if business_fn is not None:
+        raw_bh = collect_branch_hints_from_stmts(src0, getattr(business_fn, "body", []))
+        for h in raw_bh:
+            if not isinstance(h, dict):
+                continue
+            business_branch_hints.append(
+                {
+                    "file": business_file,
+                    "function": entry_function if business_fn is not None else "handler",
+                    "line": int(h.get("line") or 0),
+                    "kind": str(h.get("kind") or ""),
+                    "condition_snippet": str(h.get("snippet") or ""),
+                    "depth": 0,
+                }
+            )
+
     out_libs: List[Dict[str, Any]] = []
+    recursive_branch_nodes: List[Dict[str, Any]] = []
     out_dynamic: List[Dict[str, Any]] = list(dynamic0)
     visited: Set[Tuple[str, str]] = set()
     # queue items: (module_name, symbol, depth, caller)
@@ -530,6 +651,22 @@ def extract_reachable_library_context(
                     "called_from": caller,
                 }
             )
+            recursive_branch_nodes.append(
+                {
+                    "module": cand_mod,
+                    "function": cand_qual,
+                    "file": mpath,
+                    "depth": depth,
+                    "branches": [
+                        {
+                            "line": int(b.get("line") or 0),
+                            "kind": str(b.get("kind") or ""),
+                            "condition_snippet": str(b.get("condition_snippet") or ""),
+                        }
+                        for b in branch_hints
+                    ],
+                }
+            )
             visited.add(key)
             resolved = True
             nodes += 1
@@ -547,10 +684,16 @@ def extract_reachable_library_context(
             "numbered_code": _numbered_full_file(business_file),
         },
         "libraries": out_libs,
+        "ast_branches": {
+            "business_branches": business_branch_hints,
+            "reachable_library_function_branches_recursive": recursive_branch_nodes,
+        },
         "dynamic_calls": out_dynamic,
         "errors": errors,
         "meta": {
             "project_root": project_root,
+            "entry_file": business_file,
+            "entry_function": entry_function,
             "max_depth": max_depth,
             "include_stdlib": include_stdlib,
             "exclude_modules": sorted(list(exclude_set)),
@@ -559,13 +702,83 @@ def extract_reachable_library_context(
     }
 
 
+def extract_reachable_library_context_cached(
+    *,
+    project_root: str,
+    business_file: str,
+    entry_function: str = "handler",
+    max_depth: Optional[int] = 10,
+    exclude_modules: Optional[List[str]] = None,
+    include_stdlib: bool = False,
+    library_paths: Optional[List[str]] = None,
+    cache_path: Optional[str] = None,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
+    root = os.path.abspath(project_root)
+    bf = os.path.abspath(business_file)
+    libs = [os.path.abspath(p) for p in (library_paths or _discover_library_paths(root))]
+    ex = list(exclude_modules or [])
+    parts = _fingerprint_parts(
+        project_root=root,
+        business_file=bf,
+        library_paths=libs,
+        max_depth=max_depth,
+        exclude_modules=ex,
+        include_stdlib=include_stdlib,
+        entry_function=entry_function,
+    )
+    fp = _combine_fingerprint(parts)
+    out = cache_path or os.path.join(root, "reachable_library_context.json")
+
+    if use_cache and os.path.isfile(out):
+        try:
+            with open(out, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            meta = cached.get("meta") if isinstance(cached, dict) else {}
+            if isinstance(meta, dict) and meta.get("fingerprint") == fp:
+                meta["cache_status"] = "hit"
+                meta["cache_reason"] = "fingerprint_matched"
+                cached["meta"] = meta
+                return cached
+        except Exception:
+            pass
+
+    payload = extract_reachable_library_context(
+        project_root=root,
+        business_file=bf,
+        entry_function=entry_function,
+        max_depth=max_depth,
+        exclude_modules=ex,
+        include_stdlib=include_stdlib,
+        library_paths=libs,
+    )
+    meta = payload.get("meta") if isinstance(payload, dict) else {}
+    if not isinstance(meta, dict):
+        meta = {}
+    meta["generated_at"] = datetime.now(timezone.utc).isoformat()
+    meta["fingerprint"] = fp
+    meta["fingerprint_parts"] = parts
+    meta["dependency_fingerprint"] = parts.get("dependency_fingerprint")
+    meta["cache_status"] = "miss"
+    meta["cache_reason"] = "fingerprint_mismatch_or_cache_absent"
+    payload["meta"] = meta
+    try:
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return payload
+
+
 def _parse_args(argv: List[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Recursive reachable library extractor for lambda.py")
     p.add_argument("--target-dir", required=True, help="Project root containing lambda.py")
     p.add_argument("--business-file", default="", help="Optional business file path; defaults to <target-dir>/lambda.py")
+    p.add_argument("--entry-function", default="handler", help="Entry function name in business file")
     p.add_argument("--max-depth", type=int, default=10, help="Max recursive depth; <=0 means unlimited")
     p.add_argument("--exclude-modules", nargs="*", default=["builtins", "sys"], help="Modules to exclude")
     p.add_argument("--include-stdlib", action="store_true", help="Include stdlib source when available")
+    p.add_argument("--no-cache", action="store_true", help="Disable cache reuse and force rebuild")
     p.add_argument("--output", default="", help="Output JSON path")
     return p.parse_args(argv)
 
@@ -578,16 +791,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"business file not found: {business_file}", file=sys.stderr)
         return 2
     max_depth = None if int(ns.max_depth) <= 0 else int(ns.max_depth)
-    payload = extract_reachable_library_context(
+    payload = extract_reachable_library_context_cached(
         project_root=target_dir,
         business_file=business_file,
+        entry_function=str(ns.entry_function or "handler"),
         max_depth=max_depth,
         exclude_modules=list(ns.exclude_modules or []),
         include_stdlib=bool(ns.include_stdlib),
+        cache_path=(ns.output.strip() if isinstance(ns.output, str) and ns.output.strip() else os.path.join(target_dir, "reachable_library_context.json")),
+        use_cache=not bool(ns.no_cache),
     )
     out_path = ns.output.strip() if isinstance(ns.output, str) else ""
     if not out_path:
         out_path = os.path.join(target_dir, "reachable_library_context.json")
+    # Ensure final output path is updated even when cache path differs.
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
     print(out_path)
