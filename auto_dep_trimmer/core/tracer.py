@@ -4,7 +4,7 @@ import os
 import time
 import subprocess
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import coverage
 
@@ -26,6 +26,8 @@ class Tracer:
             sys.executable,
             os.path.abspath(__file__),
             "--trace-subprocess",
+            "--branch-coverage",
+            "1",
             "--target-script",
             self.target_script,
             "--library-paths",
@@ -55,6 +57,11 @@ class Tracer:
                 return self.covered_lines
             if stdout_text:
                 self._parse_subprocess_output(stdout_text)
+
+            # Fallback: if marker payload was incomplete/malformed, but
+            # the subprocess wrote `coverage.json`, rebuild branch_summary + covered_lines.
+            if _needs_coverage_fallback(self.branch_summary, self.covered_lines):
+                self._maybe_rebuild_from_coverage_json(script_dir)
         except Exception as e:
             print(f"Error during tracing execution: {e}")
 
@@ -87,11 +94,143 @@ class Tracer:
             except Exception as e:
                 print(f"Failed to parse tracing output: {e}")
 
+    def _maybe_rebuild_from_coverage_json(self, script_dir: str) -> None:
+        cov_json_path = os.path.join(script_dir, "coverage.json")
+        if not os.path.exists(cov_json_path):
+            return
+        try:
+            with open(cov_json_path, "r", encoding="utf-8") as f:
+                cov_json = json.load(f)
+            self.covered_lines, self.branch_summary = build_branch_summary_and_covered_lines_from_coverage_json(
+                cov_json,
+                library_paths=self.library_paths,
+                script_dir=script_dir,
+            )
+            print(f"[Tracer] Rebuilt branch_summary/covered_lines from {cov_json_path}")
+        except Exception as e:
+            print(f"[Tracer] Fallback rebuild from coverage.json failed: {e}")
 
-def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
-    """Library tracing subprocess: branch coverage is always enabled (coverage branch=True)."""
+
+def _needs_coverage_fallback(
+    branch_summary: Optional[Dict[str, Any]], covered_lines: Dict[str, set]
+) -> bool:
+    # If enabled missing, treat payload as malformed and rebuild.
+    if not isinstance(branch_summary, dict) or not branch_summary:
+        return True
+    if "enabled" not in branch_summary:
+        return True
+    # If there are no covered lines, payload may be truncated.
+    if not covered_lines:
+        return True
+    return False
+
+
+def build_branch_summary_and_covered_lines_from_coverage_json(
+    coverage_json: Dict[str, Any],
+    library_paths: List[str],
+    script_dir: str,
+) -> Tuple[Dict[str, set], Dict[str, Any]]:
+    """
+    Convert a `coverage.json` snapshot into the internal `branch_summary` shape
+    used by downstream logging/prompt injection.
+
+    Note: coverage.json typically uses file keys relative to the trace script dir;
+    we normalize to absolute paths to match `library_paths`.
+    """
     lib_abs = [os.path.abspath(p) for p in library_paths]
-    branch_on = True
+    files = coverage_json.get("files") or {}
+
+    covered_lines: Dict[str, set] = {}
+    branch_summary: Dict[str, Any] = {"enabled": True, "files": {}, "totals": {}}
+
+    total_missing_arcs = 0
+    files_with_missing = 0
+
+    for rel_key, info in files.items():
+        if not isinstance(info, dict):
+            continue
+        if not isinstance(rel_key, str):
+            continue
+        abs_path = rel_key if os.path.isabs(rel_key) else os.path.abspath(os.path.join(script_dir, rel_key))
+        if not any(abs_path.startswith(lp) for lp in lib_abs):
+            continue
+
+        executed_lines = info.get("executed_lines") or []
+        covered_lines[abs_path] = {int(x) for x in executed_lines if isinstance(x, int)}
+
+        summary = info.get("summary") or {}
+        n_branches = int(summary.get("num_branches") or 0)
+
+        missing_branches = info.get("missing_branches") or []
+        missing_arcs_sample: List[List[int]] = []
+        missing_branch_lines_set = set()
+        if isinstance(missing_branches, list):
+            for pair in missing_branches[:25]:
+                if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+                    continue
+                try:
+                    a_i = int(pair[0])
+                    b_i = int(pair[1])
+                except Exception:
+                    continue
+                missing_arcs_sample.append([a_i, b_i])
+                if a_i > 0:
+                    missing_branch_lines_set.add(a_i)
+
+        n_missing_branches = int(summary.get("missing_branches") or 0)
+        if isinstance(missing_branches, list):
+            total_missing_arcs += len(missing_branches)
+        else:
+            total_missing_arcs += n_missing_branches
+        if n_missing_branches > 0:
+            files_with_missing += 1
+
+        branch_summary["files"][abs_path] = {
+            "n_branches": n_branches,
+            "n_missing_branches": n_missing_branches,
+            "missing_arcs_sample": missing_arcs_sample,
+            "missing_branch_lines": sorted(missing_branch_lines_set),
+        }
+
+    branch_summary["totals"] = {
+        "files_measured": len(branch_summary["files"]),
+        "files_with_missing_branches": files_with_missing,
+        "missing_arcs": int(total_missing_arcs),
+    }
+    return covered_lines, branch_summary
+
+
+def _normalize_coverage_json_files_keys_to_abs(
+    coverage_json: Dict[str, Any],
+    script_dir: str,
+) -> Dict[str, Any]:
+    """
+    Normalize only `coverage_json["files"]` keys to absolute paths.
+    (files_only normalization keeps schema stable.)
+    """
+    if not isinstance(coverage_json, dict):
+        return coverage_json
+    files = coverage_json.get("files")
+    if not isinstance(files, dict):
+        return coverage_json
+
+    new_files: Dict[str, Any] = {}
+    for key, info in files.items():
+        if not isinstance(key, str):
+            continue
+        abs_path = key if os.path.isabs(key) else os.path.abspath(os.path.join(script_dir, key))
+        new_files[abs_path] = info
+    coverage_json["files"] = new_files
+    return coverage_json
+
+
+def _run_trace_subprocess(
+    target_script: str,
+    library_paths: List[str],
+    branch_on: bool,
+) -> None:
+    """Library tracing subprocess: branch coverage enabled/disabled via argv."""
+    lib_abs = [os.path.abspath(p) for p in library_paths]
     cov = coverage.Coverage(source=lib_abs, branch=branch_on)
     covered_lines = {}
     cov.start()
@@ -119,6 +258,14 @@ def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
         proj_dir = os.path.dirname(target_script)
         out_json = os.path.join(proj_dir, "coverage.json")
         cov.json_report(outfile=out_json)
+        try:
+            with open(out_json, "r", encoding="utf-8") as f:
+                cov_json = json.load(f)
+            cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
+            with open(out_json, "w", encoding="utf-8") as f:
+                json.dump(cov_json, f, ensure_ascii=False)
+        except Exception:
+            pass
 
         archive_dirname = (os.environ.get("AUTO_TRIMMER_COVERAGE_ARCHIVE_DIR") or ".autotrim_coverage_reports").strip()
         if not archive_dirname:
@@ -131,15 +278,24 @@ def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
         snap_name = f"coverage_{ts}_{ms:03d}.json"
         snap_path = os.path.join(archive_dir, snap_name)
         cov.json_report(outfile=snap_path)
+        try:
+            with open(snap_path, "r", encoding="utf-8") as f:
+                cov_json = json.load(f)
+            cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
+            with open(snap_path, "w", encoding="utf-8") as f:
+                json.dump(cov_json, f, ensure_ascii=False)
+        except Exception:
+            pass
     except Exception as e:
         print(f"Warning: failed to write coverage.json: {e}")
 
     cov.load()
     data = cov.get_data()
     for filename in data.measured_files():
-        if any(filename.startswith(lp) for lp in lib_abs):
+        filename_abs = os.path.abspath(filename)
+        if any(filename_abs.startswith(lp) for lp in lib_abs):
             lines = data.lines(filename)
-            covered_lines[filename] = sorted(lines or [])
+            covered_lines[filename_abs] = sorted(lines or [])
 
     for _, module in sys.modules.items():
         if hasattr(module, "__file__") and module.__file__:
@@ -152,7 +308,8 @@ def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
         total_missing_arcs = 0
         files_with_missing = 0
         for filename in sorted(data.measured_files()):
-            if not any(filename.startswith(lp) for lp in lib_abs):
+            filename_abs = os.path.abspath(filename)
+            if not any(filename_abs.startswith(lp) for lp in lib_abs):
                 continue
             try:
                 analysis = cov._analyze(filename)
@@ -167,7 +324,7 @@ def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
                 files_with_missing += 1
             mba = analysis.missing_branch_arcs()
             missing_branch_lines = sorted(mba.keys())[:80]
-            branch_summary["files"][filename] = {
+            branch_summary["files"][filename_abs] = {
                 "n_branches": int(analysis.numbers.n_branches),
                 "n_missing_branches": nm,
                 "missing_arcs_sample": [list(pair) for pair in missing_arcs[:25]],
@@ -195,4 +352,12 @@ if __name__ == "__main__":
         target_script = args[args.index("--target-script") + 1]
         lib_index = args.index("--library-paths") + 1
         library_paths = args[lib_index:]
-        _run_trace_subprocess(target_script, library_paths)
+        branch_on = True
+        if "--branch-coverage" in args:
+            bc_idx = args.index("--branch-coverage") + 1
+            if bc_idx < len(args):
+                try:
+                    branch_on = bool(int(args[bc_idx]))
+                except Exception:
+                    branch_on = True
+        _run_trace_subprocess(target_script, library_paths, branch_on)
