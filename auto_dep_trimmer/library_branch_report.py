@@ -51,8 +51,24 @@ def log_branch_coverage_report(
     branch_summary: Optional[Dict[str, Any]],
 ) -> None:
     """Emit [Branch coverage] lines after Tracer (suite-level, library only)."""
-    if not branch_summary or not branch_summary.get("enabled"):
-        logger.info("[Branch coverage] trace branch coverage disabled (use --trace-branch-coverage or set AUTO_TRIMMER_TRACE_BRANCH_COVERAGE=1).")
+    if branch_summary is None:
+        logger.info(
+            "[Branch coverage] no branch_summary (tracer did not return parsed __AUTOTRIMMER_COVERAGE__ payload)."
+        )
+        return
+    if not isinstance(branch_summary, dict):
+        logger.info("[Branch coverage] branch_summary is not a dict; skipping report.")
+        return
+    if "enabled" not in branch_summary:
+        logger.info(
+            "[Branch coverage] branch_summary missing 'enabled' key (empty or malformed payload) — "
+            "cannot report branch gaps; check tracer subprocess output / JSON parse."
+        )
+        return
+    if not branch_summary.get("enabled"):
+        logger.info(
+            "[Branch coverage] branch_summary reports enabled=false (unexpected; tracer should always use branch coverage)."
+        )
         return
 
     totals = branch_summary.get("totals") or {}

@@ -1,0 +1,37 @@
+2026-03-30 15:01:10,881 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-03-30 15:01:10,881 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260327_20260330_150110.log
+2026-03-30 15:01:10,881 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/auto_trimmer_steps.log
+2026-03-30 15:01:10,881 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/lambda_autotrim_entry.py
+2026-03-30 15:01:10,881 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['python_snappy']).
+2026-03-30 15:01:12,260 - AutoTrimmer - INFO - pip install -r requirements.txt -t . completed.
+2026-03-30 15:01:12,261 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/snappy']
+2026-03-30 15:01:12,261 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/snappy']
+2026-03-30 15:01:12,292 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-03-30 15:02:58,538 - AutoTrimmer - INFO - 契约草案路径: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/autotrim_test_contract.json
+2026-03-30 15:03:02,808 - AutoTrimmer - INFO - 已定稿并写入: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/autotrim_test_contract.approved.json
+2026-03-30 15:03:02,808 - AutoTrimmer - INFO - === 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===
+2026-03-30 15:03:02,811 - AutoTrimmer - INFO - [LLM] Loaded approved test contract; AST alignment OK.
+2026-03-30 15:03:02,811 - AutoTrimmer - INFO - 
+2026-03-30 15:03:02,811 - AutoTrimmer - INFO - ************************************************************************
+2026-03-30 15:03:02,812 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-03-30 15:03:02,812 - AutoTrimmer - INFO - ************************************************************************
+2026-03-30 15:03:02,812 - AutoTrimmer - INFO - [LLM] Generating initial tests from approved contract...
+2026-03-30 15:03:02,814 - AutoTrimmer - INFO - [LLM tests] contract_initial library_branch_hints: (none or feature off)
+2026-03-30 15:03:02,835 - AutoTrimmer - INFO - [LLM tests] contract_initial dynamic sites injected: handler=0 library=0 | handler_by_type={} | library_by_type={} | library_by_uncertainty={}
+2026-03-30 15:03:02,836 - AutoTrimmer - INFO - [LLM tests] prompt inputs saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_prompt_inputs/round01_contract_initial.inputs.json
+2026-03-30 15:04:53,296 - AutoTrimmer - INFO - [fixture] materialized fixtures: count=2 files=1 total_size=0.00MB max_file=0.00MB (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_fixtures/compress_in/sample.txt)
+2026-03-30 15:04:53,297 - AutoTrimmer - INFO - [fixture] materialized fixtures: count=2 files=1 total_size=0.00MB max_file=0.00MB (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_fixtures/compress_in/sample.txt)
+2026-03-30 15:04:53,298 - AutoTrimmer - INFO - [LLM] Wrote initial data.json tests=2
+2026-03-30 15:04:53,298 - AutoTrimmer - INFO - [LLM]   [INIT] name=main_branch_valid_input event_keys=['folder_name', 'local_path'] fp=6a2ecbe09c
+2026-03-30 15:04:53,298 - AutoTrimmer - INFO - [LLM]   [INIT] name=error_path_nonexistent event_keys=['folder_name', 'local_path'] fp=dd1a4aeef5
+2026-03-30 15:04:53,299 - AutoTrimmer - INFO - [fixture] materialized fixtures: count=2 files=1 total_size=0.00MB max_file=0.00MB (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_fixtures/compress_in/sample.txt)
+2026-03-30 15:04:53,299 - AutoTrimmer - INFO - [fixture] materialized fixtures: count=2 files=1 total_size=0.00MB max_file=0.00MB (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_fixtures/compress_in/sample.txt)
+2026-03-30 15:04:53,299 - AutoTrimmer - INFO - [fixture] materialized fixtures: count=2 files=1 total_size=0.00MB max_file=0.00MB (/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/.autotrim_fixtures/compress_in/sample.txt)
+2026-03-30 15:04:53,328 - AutoTrimmer - ERROR - [LLM] Initial tests validation failed: positive batch failed (rc=1): Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/lambda_autotrim_entry.py", line 96, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/lambda_autotrim_entry.py", line 69, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260327/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_p
+2026-03-30 15:04:53,328 - AutoTrimmer - INFO - ==== 总执行时间: 222.45 秒 (3.71 分钟) ====

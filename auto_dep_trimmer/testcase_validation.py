@@ -209,8 +209,18 @@ def validate_candidate_tests(
         if not ok_pf:
             return False, err_pf
 
-        positive = [t for t in candidate_tests if isinstance(t, dict) and not t.get("expect_failure")]
-        negative = [t for t in candidate_tests if isinstance(t, dict) and t.get("expect_failure")]
+        def _expect_failure(t: Dict[str, Any]) -> bool:
+            if not isinstance(t, dict):
+                return False
+            if t.get("expect_failure"):
+                return True
+            ctx = t.get("context") or {}
+            if isinstance(ctx, dict) and ctx.get("expect_failure"):
+                return True
+            return False
+
+        positive = [t for t in candidate_tests if isinstance(t, dict) and not _expect_failure(t)]
+        negative = [t for t in candidate_tests if isinstance(t, dict) and _expect_failure(t)]
 
         existing_tests = []
         if isinstance(existing, dict):
@@ -222,7 +232,7 @@ def validate_candidate_tests(
         existing_resolved = (
             materialize_and_resolve_tests(existing_tests, contract, target_dir) if existing_tests else []
         )
-        existing_positive_resolved = [t for t in existing_resolved if not t.get("expect_failure")]
+        existing_positive_resolved = [t for t in existing_resolved if not _expect_failure(t)]
         pos_resolved = materialize_and_resolve_tests(positive, contract, target_dir) if positive else []
         _warn_if_stress_like_tests(pos_resolved, contract, target_dir)
         merged_obj = _merge_tests({"tests": existing_positive_resolved}, pos_resolved)

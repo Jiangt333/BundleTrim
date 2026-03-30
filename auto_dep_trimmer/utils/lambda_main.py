@@ -69,7 +69,10 @@ def _iter_tests(data):
                 case_name,
                 entry.get("event", entry),
                 entry.get("context", {{}}),
-                bool(entry.get("expect_failure", False)),
+                bool(
+                    entry.get("expect_failure", False)
+                    or (entry.get("context") or {{}}).get("expect_failure", False)
+                ),
             )
     else:
         if isinstance(data, dict):
@@ -78,7 +81,10 @@ def _iter_tests(data):
                 "<single>",
                 data.get("event", data),
                 data.get("context", {{}}),
-                bool(data.get("expect_failure", False)),
+                bool(
+                    data.get("expect_failure", False)
+                    or (data.get("context") or {{}}).get("expect_failure", False)
+                ),
             )
         else:
             yield 0, "<single>", data, {{}}, bool(getattr(data, "expect_failure", False))
@@ -95,7 +101,10 @@ def main():
         for i, entry in enumerate(data["tests"]):
             if isinstance(entry, dict):
                 n = entry.get("name", "<?>")
-                ef = bool(entry.get("expect_failure", False))
+                ef = bool(
+                    entry.get("expect_failure", False)
+                    or (entry.get("context") or {{}}).get("expect_failure", False)
+                )
             else:
                 n = "<non-dict>"
                 ef = False

@@ -67,7 +67,6 @@ def _env_int(name: str, default: int) -> int:
 def _apply_branch_feature_args(args) -> None:
     """Bridge CLI feature switches to runtime env knobs."""
     os.environ["AUTO_TRIMMER_LIB_BRANCH_HINTS"] = "1" if bool(args.lib_branch_hints) else "0"
-    os.environ["AUTO_TRIMMER_TRACE_BRANCH_COVERAGE"] = "1" if bool(args.trace_branch_coverage) else "0"
     os.environ["AUTO_TRIMMER_LIB_BRANCH_MAX_CALL_TARGETS"] = str(int(args.lib_branch_max_call_targets))
     os.environ["AUTO_TRIMMER_LIB_BRANCH_MAX_HINTS_TOTAL"] = str(int(args.lib_branch_max_hints_total))
 
@@ -353,19 +352,6 @@ def main():
         help="Disable static library branch-hints injection.",
     )
     parser.add_argument(
-        "--trace-branch-coverage",
-        dest="trace_branch_coverage",
-        action="store_true",
-        default=True,
-        help="Enable tracer branch coverage (coverage branch=True) for library files (default: enabled).",
-    )
-    parser.add_argument(
-        "--no-trace-branch-coverage",
-        dest="trace_branch_coverage",
-        action="store_false",
-        help="Disable tracer branch coverage.",
-    )
-    parser.add_argument(
         "--lib-branch-max-call-targets",
         type=int,
         default=_env_int("AUTO_TRIMMER_LIB_BRANCH_MAX_CALL_TARGETS", 24),
@@ -399,9 +385,8 @@ def _main_run(args, target_dir, lambda_script):
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     _apply_branch_feature_args(args)
     logger.info(
-        "Branch feature switches: lib_branch_hints=%s trace_branch_coverage=%s max_call_targets=%s max_hints=%s",
+        "Branch feature switches: lib_branch_hints=%s trace_branch_coverage=always_on max_call_targets=%s max_hints=%s",
         bool(args.lib_branch_hints),
-        bool(args.trace_branch_coverage),
         int(args.lib_branch_max_call_targets),
         int(args.lib_branch_max_hints_total),
     )

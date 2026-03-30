@@ -1153,7 +1153,7 @@ Business code source context (with line numbers): {business_source_context_json}
 Recursively reachable library function source context (with line numbers): {library_function_source_context_json}
 Business + recursively reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
 Library AST branch hints (static; may be incomplete): {library_branch_hints}
-Runtime branch summary from last trim (library files only; set AUTO_TRIMMER_TRACE_BRANCH_COVERAGE=1 for detail): {branch_coverage_hint}
+Runtime branch summary from last trim (library files only; branch tracing is always on): {branch_coverage_hint}
 Target missing branches to cover this round (precise targets): {target_missing_branches_json}
 Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
 Priority dynamic invocation sites near missing branches (best-effort; may be empty): {priority_dynamic_sites_json}

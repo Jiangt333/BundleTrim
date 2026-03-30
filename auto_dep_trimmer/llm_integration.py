@@ -507,6 +507,18 @@ def run_llm_trim_loop(
             # User intent: only generate/keep negative tests when we actually have exception-catching branches.
             contract_dict["negative_tests"] = []
 
+    # Match validate_candidate_tests/testcase_validation semantics:
+    # allow negative/expect_failure tests only when the handler has exception-catching branches.
+    def _is_expect_failure_test(t: Any) -> bool:
+        if not isinstance(t, dict):
+            return False
+        if bool(t.get("expect_failure", False)):
+            return True
+        ctx = t.get("context")
+        if isinstance(ctx, dict) and bool(ctx.get("expect_failure", False)):
+            return True
+        return False
+
     data_path = os.path.join(target_dir, "data.json")
     if os.path.isfile(data_path):
         os.remove(data_path)
@@ -541,7 +553,7 @@ def run_llm_trim_loop(
         )
 
     if use_test_contract and contract_dict is not None and not has_except_handlers:
-        initial_tests = [t for t in initial_tests if not t.get("expect_failure")]
+        initial_tests = [t for t in initial_tests if not _is_expect_failure_test(t)]
     tests_for_data = initial_tests
     if contract_dict is not None:
         from fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
@@ -688,7 +700,7 @@ def run_llm_trim_loop(
                         next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
 
                     if use_test_contract and contract_dict is not None and not has_except_handlers:
-                        next_tests = [t for t in next_tests if not t.get("expect_failure")]
+                        next_tests = [t for t in next_tests if not _is_expect_failure_test(t)]
 
                     current_data["tests"] = next_tests
                     with open(data_path, "w", encoding="utf-8") as f:

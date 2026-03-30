@@ -4,32 +4,9 @@ import os
 import time
 import subprocess
 import sys
-import threading
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import coverage
-
-
-def _read_pipe_to_buffer(pipe, buffer_list, encoding="utf-8", errors="replace"):
-    """Read from pipe into buffer_list in a thread so the pipe never blocks the child."""
-    try:
-        with pipe:
-            for line in iter(pipe.readline, ""):
-                buffer_list.append(line)
-            # readline returns '' when pipe is closed; decode if we read bytes
-            if buffer_list and isinstance(buffer_list[0], bytes):
-                buffer_list[:] = [line.decode(encoding, errors=errors) for line in buffer_list]
-    except Exception:
-        pass
-
-
-def _trace_branch_coverage_enabled() -> bool:
-    return os.environ.get("AUTO_TRIMMER_TRACE_BRANCH_COVERAGE", "0").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
 
 
 class Tracer:
@@ -61,22 +38,21 @@ class Tracer:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                bufsize=1,
                 cwd=script_dir,
+                env=os.environ.copy(),
             )
-            out_lines = []
-            reader = threading.Thread(target=_read_pipe_to_buffer, args=(proc.stdout, out_lines))
-            reader.daemon = True
-            reader.start()
             try:
-                proc.wait(timeout=self.TRACE_TIMEOUT_SECONDS)
+                stdout_text, _ = proc.communicate(timeout=self.TRACE_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.wait()
+                try:
+                    stdout_text, _ = proc.communicate(timeout=10)
+                except Exception:
+                    stdout_text = ""
                 print("Error during tracing execution: tracing subprocess timed out")
+                if stdout_text:
+                    self._parse_subprocess_output(stdout_text)
                 return self.covered_lines
-            reader.join(timeout=2.0)
-            stdout_text = "".join(out_lines) if out_lines else ""
             if stdout_text:
                 self._parse_subprocess_output(stdout_text)
         except Exception as e:
@@ -112,9 +88,10 @@ class Tracer:
                 print(f"Failed to parse tracing output: {e}")
 
 
-def _run_trace_subprocess(target_script, library_paths):
+def _run_trace_subprocess(target_script: str, library_paths: List[str]) -> None:
+    """Library tracing subprocess: branch coverage is always enabled (coverage branch=True)."""
     lib_abs = [os.path.abspath(p) for p in library_paths]
-    branch_on = _trace_branch_coverage_enabled()
+    branch_on = True
     cov = coverage.Coverage(source=lib_abs, branch=branch_on)
     covered_lines = {}
     cov.start()
