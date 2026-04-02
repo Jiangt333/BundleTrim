@@ -175,6 +175,224 @@ def _apply_bundle_replacement(module_tree, bundle_indices):
     ast.fix_missing_locations(module_tree)
 
 
+# ---------------------------------------------------------------------------
+# HDD Phase B: function / class-suite body pruning (after Detailed HDD).
+# L1: remove fully-uncovered If / For / While / Try / With with dependency bundle
+#     in the same stmt list (siblings after the candidate).
+# ---------------------------------------------------------------------------
+
+MAX_PHASE_B_TRIALS_PER_FILE = 40
+
+
+def _phase_b_covered_set_for_file(covered_files, filepath):
+    """Resolve covered line numbers for filepath; None means skip Phase B for this file."""
+    if not isinstance(covered_files, dict):
+        return None
+    ap = os.path.abspath(filepath)
+    for k, lines in covered_files.items():
+        if os.path.abspath(k) == ap:
+            if not lines:
+                return None
+            return set(int(x) for x in lines if isinstance(x, int))
+    return None
+
+
+def _phase_b_line_set_for_node(subtree):
+    """All source lines touched by nodes in subtree (best-effort)."""
+    lines = set()
+    for n in ast.walk(subtree):
+        ln = getattr(n, "lineno", None)
+        if ln is None:
+            continue
+        try:
+            lo = int(ln)
+        except (TypeError, ValueError):
+            continue
+        hi = getattr(n, "end_lineno", None) or lo
+        try:
+            hi = int(hi)
+        except (TypeError, ValueError):
+            hi = lo
+        if lo > hi:
+            lo, hi = hi, lo
+        lines.update(range(lo, hi + 1))
+    return lines
+
+
+def _phase_b_stmt_fully_uncovered(stmt, covered_set):
+    if not covered_set:
+        return False
+    hit = _phase_b_line_set_for_node(stmt) & covered_set
+    return not hit
+
+
+class _PhaseBDefCollector(ast.NodeVisitor):
+    """Names bound at the suite's scope inside stmt (skip nested class/function bodies)."""
+
+    def __init__(self):
+        self.defs = set()
+
+    def visit_NamedExpr(self, node):
+        if isinstance(node.target, ast.Name):
+            self.defs.add(node.target.id)
+        self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        for t in node.targets:
+            self._store_target(t)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node):
+        self._store_target(node.target)
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node):
+        self._store_target(node.target)
+        self.generic_visit(node)
+
+    def visit_Import(self, node):
+        for a in node.names:
+            self.defs.add(a.asname or a.name.split(".")[0])
+
+    def visit_ImportFrom(self, node):
+        for a in node.names:
+            self.defs.add(a.asname or a.name)
+
+    def visit_FunctionDef(self, node):
+        self.defs.add(node.name)
+
+    def visit_AsyncFunctionDef(self, node):
+        self.defs.add(node.name)
+
+    def visit_ClassDef(self, node):
+        self.defs.add(node.name)
+
+    def visit_For(self, node):
+        self._store_target(node.target)
+        self.generic_visit(node)
+
+    def visit_AsyncFor(self, node):
+        self._store_target(node.target)
+        self.generic_visit(node)
+
+    def visit_With(self, node):
+        for item in node.items:
+            if item.optional_vars is not None:
+                self._store_target(item.optional_vars)
+        self.generic_visit(node)
+
+    def visit_AsyncWith(self, node):
+        for item in node.items:
+            if item.optional_vars is not None:
+                self._store_target(item.optional_vars)
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node):
+        if getattr(node, "name", None):
+            self.defs.add(node.name)
+        self.generic_visit(node)
+
+    def _store_target(self, t):
+        if isinstance(t, ast.Name):
+            self.defs.add(t.id)
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for elt in t.elts:
+                self._store_target(elt)
+        elif isinstance(t, ast.Subscript) or isinstance(t, ast.Attribute):
+            pass
+
+
+def _phase_b_defs_in_stmt_for_bundle(stmt):
+    c = _PhaseBDefCollector()
+    c.visit(stmt)
+    return c.defs
+
+
+def _phase_b_uses_in_stmt(stmt):
+    uses = set()
+    for n in ast.walk(stmt):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            uses.add(n.id)
+    return uses
+
+
+def _phase_b_compute_bundle_indices(body_list, start_idx):
+    """
+    Transitive bundle: start stmt + later siblings in body_list that Load any name
+    defined in the bundle (same idea as module-level HDD bundle, scoped to one suite).
+    """
+    n = len(body_list)
+    if start_idx < 0 or start_idx >= n:
+        return set()
+    bundle = {start_idx}
+    names = set(_phase_b_defs_in_stmt_for_bundle(body_list[start_idx]))
+    changed = True
+    while changed:
+        changed = False
+        for j in range(start_idx + 1, n):
+            if j in bundle:
+                continue
+            uses = _phase_b_uses_in_stmt(body_list[j])
+            if uses & names:
+                bundle.add(j)
+                names |= _phase_b_defs_in_stmt_for_bundle(body_list[j])
+                changed = True
+    return bundle
+
+
+def _phase_b_replace_suite_indices_with_pass(suite, indices):
+    for i in indices:
+        if 0 <= i < len(suite):
+            ph = ast.Pass()
+            ast.copy_location(ph, suite[i])
+            suite[i] = ph
+
+
+def _phase_b_compile_ok(tree, filepath):
+    try:
+        ast.fix_missing_locations(tree)
+        src = ast.unparse(tree)
+        compile(src, filepath, "exec", dont_inherit=True)
+        return True
+    except Exception:
+        return False
+
+
+def _phase_b_walk_pairs(orig, trial):
+    """Parallel DFS; raises ValueError on structural mismatch."""
+    if type(orig) is not type(trial):
+        raise ValueError("Phase B: AST type mismatch in deepcopy mirror")
+    yield orig, trial
+    fo = list(ast.iter_fields(orig))
+    ft = list(ast.iter_fields(trial))
+    if len(fo) != len(ft):
+        raise ValueError("Phase B: AST field count mismatch")
+    for (no, vo), (nt, vt) in zip(fo, ft):
+        if no != nt:
+            raise ValueError("Phase B: AST field name mismatch")
+        if isinstance(vo, ast.AST) and isinstance(vt, ast.AST):
+            yield from _phase_b_walk_pairs(vo, vt)
+        elif isinstance(vo, list) and isinstance(vt, list):
+            if len(vo) != len(vt):
+                raise ValueError("Phase B: AST list length mismatch")
+            for a, b in zip(vo, vt):
+                if isinstance(a, ast.AST) and isinstance(b, ast.AST):
+                    yield from _phase_b_walk_pairs(a, b)
+
+
+def _phase_b_trial_counterpart(orig_root, trial_root, target_node):
+    for o, t in _phase_b_walk_pairs(orig_root, trial_root):
+        if o is target_node:
+            return t
+    return None
+
+
+def _phase_b_short_desc(stmt):
+    if isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        return f"{type(stmt).__name__}({stmt.name})"
+    return type(stmt).__name__
+
+
 def _append_slimmer_marker(filepath):
     """Append a '#slimmer' marker as the last meaningful line if not already present."""
     try:
@@ -437,7 +655,7 @@ class HDDController:
             return False
 
     def prune(self, covered_files=None):
-        self.logger.info("Starting HDD pruning (Fast + Detailed HDD)...")
+        self.logger.info("Starting HDD pruning (Fast + Detailed HDD + Phase B body)...")
         self._reset_oracle_stats()
 
         if not self._test():
@@ -486,6 +704,12 @@ class HDDController:
                     continue
                 # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
                 self._prune_file(filepath)
+
+        self.logger.info("HDD Phase B: function/class-suite body pruning (dependency-aware)...")
+        for filepath in files_to_process:
+            if not os.path.exists(filepath):
+                continue
+            self._phase_b_prune_file(filepath, covered_files)
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
@@ -574,6 +798,131 @@ class HDDController:
         if self._write_tree(current_tree, filepath):
             _append_slimmer_marker(filepath)
             self.logger.info(f"HDD detailed slimming applied to {filepath}")
+
+    def _phase_b_prepare_nested(self, stmt, filepath, covered_set, trials_dict, module_tree):
+        if isinstance(stmt, ast.ClassDef):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, ast.If):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+            self._phase_b_visit_suite(stmt, "orelse", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, ast.For):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+            self._phase_b_visit_suite(stmt, "orelse", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, ast.While):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+            self._phase_b_visit_suite(stmt, "orelse", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, ast.Try):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+            for h in stmt.handlers:
+                self._phase_b_visit_suite(h, "body", filepath, covered_set, trials_dict, module_tree)
+            self._phase_b_visit_suite(stmt, "orelse", filepath, covered_set, trials_dict, module_tree)
+            self._phase_b_visit_suite(stmt, "finalbody", filepath, covered_set, trials_dict, module_tree)
+        elif isinstance(stmt, ast.With):
+            self._phase_b_visit_suite(stmt, "body", filepath, covered_set, trials_dict, module_tree)
+        else:
+            match_cls = getattr(ast, "Match", None)
+            if match_cls is not None and isinstance(stmt, match_cls):
+                for c in stmt.cases:
+                    self._phase_b_visit_suite(c, "body", filepath, covered_set, trials_dict, module_tree)
+
+    def _phase_b_visit_suite(self, suite_parent, field_name, filepath, covered_set, trials_dict, module_tree):
+        suite = getattr(suite_parent, field_name, None)
+        if not isinstance(suite, list) or not suite:
+            return
+        for stmt in suite:
+            self._phase_b_prepare_nested(stmt, filepath, covered_set, trials_dict, module_tree)
+
+        i = len(suite) - 1
+        while i >= 0:
+            if trials_dict["count"] >= MAX_PHASE_B_TRIALS_PER_FILE:
+                break
+            stmt = suite[i]
+            if isinstance(stmt, ast.Pass):
+                i -= 1
+                continue
+            if isinstance(stmt, (ast.If, ast.For, ast.While, ast.Try, ast.With)):
+                if _phase_b_stmt_fully_uncovered(stmt, covered_set):
+                    bundle_idx = _phase_b_compute_bundle_indices(suite, i)
+                    descs = [_phase_b_short_desc(suite[k]) for k in sorted(bundle_idx)]
+                    self.logger.info(
+                        "  [HDD Phase B] 尝试剪枝: 文件=%s 字段=%s 索引=%s 节点=[%s]",
+                        filepath,
+                        field_name,
+                        sorted(bundle_idx),
+                        ", ".join(descs),
+                    )
+                    try:
+                        trial_root = copy.deepcopy(module_tree)
+                        trial_parent = _phase_b_trial_counterpart(module_tree, trial_root, suite_parent)
+                        if trial_parent is None:
+                            self.logger.info("  [HDD Phase B] trial mirror failed, skip bundle")
+                            i -= 1
+                            continue
+                        trial_suite = getattr(trial_parent, field_name)
+                        if not isinstance(trial_suite, list):
+                            i -= 1
+                            continue
+                        _phase_b_replace_suite_indices_with_pass(trial_suite, bundle_idx)
+                        if not _phase_b_compile_ok(trial_root, filepath):
+                            self.logger.info("  [HDD Phase B] compile 检查未通过 -> 跳过")
+                            i -= 1
+                            continue
+                        if not self._write_tree(trial_root, filepath):
+                            self.logger.info("  [HDD Phase B] 写入 trial 失败 -> 跳过")
+                            i -= 1
+                            continue
+                        if self._test():
+                            _phase_b_replace_suite_indices_with_pass(suite, bundle_idx)
+                            trials_dict["count"] += 1
+                            self.logger.info(
+                                "  [HDD Phase B] Oracle 通过 -> 已应用 (字段=%s 索引=%s)",
+                                field_name,
+                                sorted(bundle_idx),
+                            )
+                            if not self._write_tree(module_tree, filepath):
+                                self.logger.warning("  [HDD Phase B] 写回主 AST 失败")
+                            i = len(suite) - 1
+                            continue
+                        self._write_tree(module_tree, filepath)
+                        err_msg = (self._last_oracle_error or "unknown")[:400]
+                        fc = (self._last_failure_meta or {}).get("failed_case_name") or "n/a"
+                        self.logger.info(
+                            "  [HDD Phase B] Oracle 失败 -> 已回滚 failed_case=%s 摘要: %s",
+                            fc,
+                            err_msg,
+                        )
+                    except ValueError as e:
+                        self.logger.warning("  [HDD Phase B] AST 镜像异常: %s", e)
+            i -= 1
+
+    def _phase_b_prune_file(self, filepath, covered_files):
+        covered_set = _phase_b_covered_set_for_file(covered_files, filepath)
+        if covered_set is None:
+            self.logger.info("HDD Phase B skipped (no usable line coverage): %s", filepath)
+            return
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                source = f.read()
+            tree = ast.parse(source)
+        except Exception as e:
+            self.logger.warning("HDD Phase B parse failed for %s: %s", filepath, e)
+            return
+        trials_dict = {"count": 0}
+        try:
+            self._phase_b_visit_suite(tree, "body", filepath, covered_set, trials_dict, tree)
+        except ValueError as e:
+            self.logger.warning("HDD Phase B aborted for %s: %s", filepath, e)
+            return
+        if self._write_tree(tree, filepath):
+            _append_slimmer_marker(filepath)
+            if trials_dict["count"] > 0:
+                self.logger.info(
+                    "HDD Phase B slimming applied to %s (%d accepted bundle(s))",
+                    filepath,
+                    trials_dict["count"],
+                )
 
     def _fast_prune_file(self, filepath):
         if not os.path.exists(filepath):
