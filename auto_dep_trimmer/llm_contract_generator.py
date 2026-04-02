@@ -18,7 +18,12 @@ from contract_schema import (
     repair_fixture_specs_in_contract,
     validate_contract,
 )
-from llm_test_generator import _call_openai_chat, _safe_extract_first_json_object, contract_phase_model
+from llm_test_generator import (
+    _call_openai_chat,
+    _safe_extract_first_json_object,
+    _save_llm_messages_json,
+    contract_phase_model,
+)
 
 STAGE1_SYSTEM = (
     "You output exactly one JSON object: an autotrim test contract for AWS Lambda-style Python handlers. "
@@ -69,6 +74,8 @@ def generate_contract_dict(
     lambda_path: str,
     requirements_path: Optional[str],
     logger: Optional[logging.Logger] = None,
+    *,
+    target_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     log = logger or logging.getLogger("AutoTrimmer")
     ast_summary = build_summary(lambda_path)
@@ -85,6 +92,13 @@ def generate_contract_dict(
         {"role": "system", "content": STAGE1_SYSTEM},
         {"role": "user", "content": user},
     ]
+    _save_llm_messages_json(
+        target_dir=target_dir,
+        round_idx=0,
+        phase="contract_draft",
+        messages=messages,
+        model=model,
+    )
     content = _call_openai_chat(messages, model=model)
     parsed = _safe_extract_first_json_object(content)
     if not isinstance(parsed, dict):
@@ -110,6 +124,13 @@ def generate_contract_dict(
             {"role": "system", "content": STAGE1_SYSTEM},
             {"role": "user", "content": retry_user},
         ]
+        _save_llm_messages_json(
+            target_dir=target_dir,
+            round_idx=0,
+            phase="contract_retry",
+            messages=messages2,
+            model=model,
+        )
         content2 = _call_openai_chat(messages2, model=model)
         parsed = _safe_extract_first_json_object(content2)
         if not isinstance(parsed, dict):

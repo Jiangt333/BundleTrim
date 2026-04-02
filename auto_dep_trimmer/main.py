@@ -438,7 +438,7 @@ def _main_run(args, target_dir, lambda_script):
         rp = os.path.join(target_dir, "requirements.txt")
         requirements_path = rp if os.path.isfile(rp) else None
         logger.info("Stage 1: generating test contract draft (LLM + AST)...")
-        contract = generate_contract_dict(lambda_script, requirements_path, logger)
+        contract = generate_contract_dict(lambda_script, requirements_path, logger, target_dir=target_dir)
         out_path = write_draft_contract(target_dir, contract)
         logger.info("Contract draft written: %s — review/copy to autotrim_test_contract.approved.json for stage 2.", out_path)
         return

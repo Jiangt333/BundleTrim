@@ -1,8 +1,0 @@
-2026-03-18 15:44:27,441 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-03-18 15:44:27,441 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_encrypt_20260318_154427.log
-2026-03-18 15:44:27,441 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/encrypt/auto_trimmer_steps.log
-2026-03-18 15:44:27,442 - AutoTrimmer - INFO - Lambda had no 'if __name__ == "__main__":' block; injected one (data.json -> handler).
-2026-03-18 15:44:27,442 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['cryptography']).
-2026-03-18 15:45:05,339 - AutoTrimmer - ERROR - 依赖安装失败: WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/cryptography/
-WARNING: Retrying (Retry(total=3, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/cr
-2026-03-18 15:45:05,339 - AutoTrimmer - ERROR - 请手动将依赖安装到当前工程目录下，例如在工程目录下执行: pip install -r requirements.txt -t .

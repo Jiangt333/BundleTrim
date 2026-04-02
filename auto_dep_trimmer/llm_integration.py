@@ -345,7 +345,7 @@ def run_llm_contract_interactive_pipeline(
 
     target_dir = os.path.abspath(target_dir)
     logger.info("=== 阶段 1：生成测试契约草案 (LLM + AST) ===")
-    contract = generate_contract_dict(lambda_script, requirements_path, logger)
+    contract = generate_contract_dict(lambda_script, requirements_path, logger, target_dir=target_dir)
     draft_path = write_draft_contract(target_dir, contract)
     draft_abs = os.path.abspath(draft_path)
     approved_abs = approved_contract_path(target_dir)

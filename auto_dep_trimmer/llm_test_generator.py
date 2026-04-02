@@ -917,6 +917,56 @@ def _maybe_save_prompt_inputs(
         _LLM_LOG.warning("[LLM tests] failed to save prompt inputs: %s", e)
 
 
+def _save_llm_messages_json(
+    *,
+    target_dir: Optional[str],
+    round_idx: Optional[int],
+    phase: str,
+    messages: List[Dict[str, Any]],
+    model: Optional[str] = None,
+    call_tag: str = "",
+) -> None:
+    """
+    Persist the exact chat ``messages`` (and request metadata) sent to the LLM, for inspection.
+    Written next to structured inputs under ``<target_dir>/.autotrim_prompt_inputs/``.
+
+    Filename: ``round{NN}_{phase}[_{call_tag}].messages.json`` — no API key is stored.
+    """
+    if not target_dir:
+        return
+    try:
+        td = os.path.abspath(target_dir)
+        if not os.path.isdir(td):
+            return
+        out_dir = os.path.join(td, ".autotrim_prompt_inputs")
+        os.makedirs(out_dir, exist_ok=True)
+        r = int(round_idx or 0)
+        safe_phase = "".join(c if c.isalnum() or c in "._-" else "_" for c in (phase or "unknown"))
+        raw_tag = (call_tag or "").strip()
+        safe_tag = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_tag) if raw_tag else ""
+        base = f"round{r:02d}_{safe_phase}"
+        if safe_tag:
+            base = f"{base}_{safe_tag}"
+        out_path = os.path.join(out_dir, f"{base}.messages.json")
+        use_model = (model or "").strip() or DEFAULT_MODEL
+        doc: Dict[str, Any] = {
+            "round": r,
+            "phase": safe_phase,
+            "model": use_model,
+            "api_base_url": DEFAULT_BASE_URL,
+            "temperature": 0.4,
+            "response_format": {"type": "json_object"},
+            "messages": messages,
+        }
+        if safe_tag:
+            doc["call_tag"] = safe_tag
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=2)
+        _LLM_LOG.info("[LLM tests] full prompt messages saved: %s", out_path)
+    except Exception as e:
+        _LLM_LOG.warning("[LLM tests] failed to save prompt messages json: %s", e)
+
+
 def _safe_extract_first_json_object(text: str) -> Dict[str, Any]:
     """
     Extract the first top-level JSON object from model output.
@@ -1333,6 +1383,10 @@ def generate_initial_tests(
         dynamic_reflection_clues_json=dynamic_reflection_clues_json,
         recursive_extractor_meta_json=recursive_extractor_meta_json,
     )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
     _maybe_save_prompt(
         target_dir=target_dir,
         round_idx=round_idx,
@@ -1340,11 +1394,13 @@ def generate_initial_tests(
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
     )
-
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt},
-    ]
+    _save_llm_messages_json(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="initial",
+        messages=messages,
+        model=None,
+    )
     content = _call_openai_chat(messages, model=None)
     parsed = _safe_extract_first_json_object(content)
     tests = parsed.get("tests", [])
@@ -1452,6 +1508,10 @@ def generate_tests_from_contract(
         dynamic_reflection_clues_json=dynamic_reflection_clues_json,
         recursive_extractor_meta_json=recursive_extractor_meta_json,
     )
+    messages = [
+        {"role": "system", "content": CONTRACT_TESTS_SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
     _maybe_save_prompt(
         target_dir=target_dir,
         round_idx=round_idx,
@@ -1459,10 +1519,13 @@ def generate_tests_from_contract(
         system_prompt=CONTRACT_TESTS_SYSTEM_PROMPT,
         user_prompt=user_prompt,
     )
-    messages = [
-        {"role": "system", "content": CONTRACT_TESTS_SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt},
-    ]
+    _save_llm_messages_json(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="contract_initial",
+        messages=messages,
+        model=None,
+    )
     content = _call_openai_chat(messages, model=None)
     parsed = _safe_extract_first_json_object(content)
     tests = parsed.get("tests", [])
@@ -1593,6 +1656,10 @@ def generate_additional_tests(
         user_prompt += ADDITIONAL_WITH_CONTRACT_BLOCK.format(
             contract_json=json.dumps(approved_contract, ensure_ascii=False, indent=2)
         )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
     _maybe_save_prompt(
         target_dir=target_dir,
         round_idx=round_idx,
@@ -1600,11 +1667,13 @@ def generate_additional_tests(
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
     )
-
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt},
-    ]
+    _save_llm_messages_json(
+        target_dir=target_dir,
+        round_idx=round_idx,
+        phase="additional",
+        messages=messages,
+        model=None,
+    )
     content = _call_openai_chat(messages, model=None)
     parsed = _safe_extract_first_json_object(content)
     tests = parsed.get("tests", [])
