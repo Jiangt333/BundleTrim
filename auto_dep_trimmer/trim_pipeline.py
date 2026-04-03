@@ -60,8 +60,9 @@ def run_trim_passes(
     max_trim_passes: int = 3,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
-    Run Tracer → Usage → SymbolGraph → PackageSlimmer → ASTRewriter → HDD
-    for up to max_trim_passes inner iterations (stops early on fixed point or HDD failure).
+    Run Tracer → Usage → SymbolGraph → PackageSlimmer → ASTRewriter → HDD →
+    function-local dead code elimination (DCE) for up to max_trim_passes inner iterations
+    (stops early on fixed point or HDD failure).
 
     Returns (success, artifacts) where artifacts includes pass_covered, coverage_hint, last_target_usage.
     """
@@ -76,6 +77,7 @@ def run_trim_passes(
     from core.package_slimmer import PackageEntrySlimmer
     from core.rewriter import ASTRewriter
     from core.hdd import HDDController
+    from core.dead_code_elim import run_function_dead_code_elimination
 
     _cleanup_original_backups(library_paths)
     _backup_original_libraries(library_paths)
@@ -182,6 +184,10 @@ def run_trim_passes(
         for k in oracle_stats_total:
             oracle_stats_total[k] += int(st.get(k, 0))
         logger.info("[HDD] 阶段结束")
+
+        if success:
+            logger.info("==== DCE (function-local) ====")
+            run_function_dead_code_elimination(library_paths, logger)
 
         if not success:
             _restore_original_libraries(library_paths)
