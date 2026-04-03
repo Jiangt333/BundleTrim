@@ -376,6 +376,16 @@ class HDDController:
                 for filename in files:
                     shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
+    def _log_oracle_case_timings(self, combined_text: str) -> None:
+        """Log per-testcase duration lines emitted by lambda_autotrim_entry.py."""
+        if not combined_text:
+            return
+        prefix = "[AUTO_TRIM][TIME] "
+        for line in combined_text.splitlines():
+            s = line.strip()
+            if s.startswith(prefix):
+                self.logger.info("HDD oracle case timing: %s", s[len(prefix) :].strip())
+
     def _test(self):
         self._last_oracle_error = None
         self._oracle_stats["attempts"] += 1
@@ -401,6 +411,8 @@ class HDDController:
                         self._oracle_case_list_logged = True
                         break
 
+            self._log_oracle_case_timings(out + "\n" + err)
+
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
                 self._last_oracle_error = snippet[:5000]
@@ -424,7 +436,20 @@ class HDDController:
                 "failed_trace_file_line": "",
             }
             return True
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
+            partial = ""
+            try:
+                if e.stdout:
+                    partial += (e.stdout or b"").decode("utf-8", errors="replace")
+                if e.stderr:
+                    partial += "\n" + (e.stderr or b"").decode("utf-8", errors="replace")
+            except Exception:
+                partial = ""
+            if partial.strip():
+                self.logger.warning(
+                    "HDD oracle timed out with partial output (last completed case timings may appear below)."
+                )
+                self._log_oracle_case_timings(partial)
             self._oracle_stats["timeouts"] += 1
             self._last_oracle_error = "timeout"
             self._last_failure_meta = self._classify_oracle_failure("timeout", is_timeout=True)

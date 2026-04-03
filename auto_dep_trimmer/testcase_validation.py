@@ -55,6 +55,7 @@ def _run_entry_script(
     entry_script_path: str,
     timeout_seconds: int,
 ) -> Tuple[int, str]:
+    """Run oracle entry script; return (returncode, full stdout+stderr combined)."""
     script_dir = os.path.dirname(entry_script_path)
     proc = subprocess.run(
         [sys.executable, entry_script_path],
@@ -66,8 +67,22 @@ def _run_entry_script(
     )
     stderr = proc.stderr.decode("utf-8", errors="replace")
     stdout = proc.stdout.decode("utf-8", errors="replace")
-    msg = (stderr + "\n" + stdout).strip()[:500]
-    return proc.returncode, msg
+    full = (stdout + "\n" + stderr).strip()
+    return proc.returncode, full
+
+
+def _log_entry_case_timings(output: str) -> None:
+    prefix = "[AUTO_TRIM][TIME] "
+    for line in output.splitlines():
+        s = line.strip()
+        if s.startswith(prefix):
+            _VAL_LOG.info("[LLM pre-validate] case timing: %s", s[len(prefix) :].strip())
+
+
+def _short_run_msg(full: str, limit: int = 2000) -> str:
+    if len(full) <= limit:
+        return full or "(no output)"
+    return full[: limit // 2] + "\n... [truncated] ...\n" + full[-(limit // 2) :]
 
 
 def _warn_if_stress_like_tests(
@@ -190,9 +205,15 @@ def validate_candidate_tests(
         if contract is None:
             merged_obj = _merge_tests(existing, candidate_tests)
             _write_data_json(target_dir, merged_obj)
-            rc, msg = _run_entry_script(entry_script_path, timeout_seconds)
+            rc, full_out = _run_entry_script(entry_script_path, timeout_seconds)
+            _log_entry_case_timings(full_out)
             if rc != 0:
-                return False, msg or f"entry returned {rc}"
+                _VAL_LOG.error(
+                    "[LLM pre-validate] merged batch failed (no contract) rc=%s\n%s",
+                    rc,
+                    full_out[-12000:] if full_out else "(empty output)",
+                )
+                return False, _short_run_msg(full_out) or f"entry returned {rc}"
             return True, "OK"
 
         from contract_schema import validate_tests_path_fields
@@ -207,6 +228,7 @@ def validate_candidate_tests(
 
         ok_pf, err_pf = validate_tests_path_fields(candidate_tests, contract)
         if not ok_pf:
+            _VAL_LOG.error("[LLM pre-validate] path_fields / fixture keys check failed: %s", err_pf)
             return False, err_pf
 
         def _expect_failure(t: Dict[str, Any]) -> bool:
@@ -237,18 +259,35 @@ def validate_candidate_tests(
         _warn_if_stress_like_tests(pos_resolved, contract, target_dir)
         merged_obj = _merge_tests({"tests": existing_positive_resolved}, pos_resolved)
         _write_data_json(target_dir, merged_obj)
-        rc, msg = _run_entry_script(entry_script_path, timeout_seconds)
+        rc, full_out = _run_entry_script(entry_script_path, timeout_seconds)
+        _log_entry_case_timings(full_out)
         if rc != 0:
-            return False, f"positive batch failed (rc={rc}): {msg}"
+            _VAL_LOG.error(
+                "[LLM pre-validate] positive batch failed rc=%s (existing+new positive tests)\n%s",
+                rc,
+                full_out[-12000:] if full_out else "(empty output)",
+            )
+            return False, f"positive batch failed (rc={rc}): {_short_run_msg(full_out)}"
 
         for i, t in enumerate(negative):
             one = materialize_and_resolve_tests([t], contract, target_dir)
             _write_data_json(target_dir, {"tests": one})
-            rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
+            rc_n, full_n = _run_entry_script(entry_script_path, timeout_seconds)
+            _log_entry_case_timings(full_n)
             # With expect_failure=true, a correct run should exit 0 (failure is expected and swallowed by the entry script).
             # If exit non-zero, it usually means the handler succeeded unexpectedly.
             if rc_n != 0:
-                return False, f"negative candidate[{i}] expected failure but got exit {rc_n}: {t.get('name')!r}. {msg_n}"
+                _VAL_LOG.error(
+                    "[LLM pre-validate] negative candidate[%s] name=%r expected handler failure but exit=%s\n%s",
+                    i,
+                    t.get("name"),
+                    rc_n,
+                    full_n[-12000:] if full_n else "(empty output)",
+                )
+                return (
+                    False,
+                    f"negative candidate[{i}] expected failure but got exit {rc_n}: {t.get('name')!r}. {_short_run_msg(full_n)}",
+                )
 
         if include_contract_negatives:
             for j, nt in enumerate(contract.get("negative_tests") or []):
@@ -259,17 +298,51 @@ def validate_candidate_tests(
                 try:
                     neg_test = build_negative_test_from_template(nt, contract, target_dir)
                 except Exception as e:
+                    _VAL_LOG.error(
+                        "[LLM pre-validate] contract negative_tests[%s] id=%r materialize failed: %s",
+                        j,
+                        nt.get("id"),
+                        e,
+                        exc_info=True,
+                    )
                     return False, f"contract negative_tests[{j}]: {e}"
                 _write_data_json(target_dir, {"tests": [neg_test]})
-                rc_n, msg_n = _run_entry_script(entry_script_path, timeout_seconds)
+                rc_n, full_cn = _run_entry_script(entry_script_path, timeout_seconds)
+                _log_entry_case_timings(full_cn)
                 if rc_n != 0:
+                    _VAL_LOG.error(
+                        "[LLM pre-validate] contract negative id=%r expected failure but exit=%s\n%s",
+                        nt.get("id", j),
+                        rc_n,
+                        full_cn[-12000:] if full_cn else "(empty output)",
+                    )
                     return (
                         False,
-                        f"contract negative {nt.get('id', j)!r} expected failure but got exit {rc_n}: {msg_n}",
+                        f"contract negative {nt.get('id', j)!r} expected failure but got exit {rc_n}: {_short_run_msg(full_cn)}",
                     )
 
         return True, "OK"
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        partial = ""
+        try:
+            if getattr(e, "stdout", None):
+                partial += (e.stdout or b"").decode("utf-8", errors="replace")
+            if getattr(e, "stderr", None):
+                partial += "\n" + (e.stderr or b"").decode("utf-8", errors="replace")
+        except Exception:
+            partial = ""
+        if partial.strip():
+            _VAL_LOG.warning(
+                "[LLM pre-validate] entry timed out after %ss; partial output (may include last case timings):\n%s",
+                timeout_seconds,
+                partial[-8000:],
+            )
+            _log_entry_case_timings(partial)
+        else:
+            _VAL_LOG.error(
+                "[LLM pre-validate] entry script timed out after %ss (no captured output).",
+                timeout_seconds,
+            )
         return False, f"Entry script timed out after {timeout_seconds}s"
     finally:
         restore()
