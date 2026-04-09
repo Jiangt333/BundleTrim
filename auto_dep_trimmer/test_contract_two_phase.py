@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ast_event_summary import build_summary
 from contract_schema import (
@@ -22,6 +24,7 @@ from fixture_materializer import (
     materialize_and_resolve_tests,
     materialize_fixtures,
 )
+from llm_contract_generator import generate_contract_dict
 
 
 class TestTwoPhaseContract(unittest.TestCase):
@@ -248,6 +251,68 @@ def handler(event, context):
     def test_deep_resolve_preserves_non_fixture_strings(self):
         idmap = {"x": "/abs/x"}
         self.assertEqual(deep_resolve_placeholders({"k": "plain"}, idmap)["k"], "plain")
+
+    def test_contract_generation_prompt_includes_branch_injection_context(self):
+        src = """
+def handler(event, context):
+    local_path = event["local_path"]
+    if event.get("folder_name"):
+        return {"ok": True, "local_path": local_path}
+    return {"ok": False, "local_path": local_path}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            lambda_path = os.path.join(td, "lambda.py")
+            with open(lambda_path, "w", encoding="utf-8") as f:
+                f.write(src)
+
+            captured: dict = {}
+
+            def _fake_save(*, target_dir, round_idx, phase, messages, model, call_tag=""):
+                captured["messages"] = messages
+
+            fake_contract = {
+                "schema_version": 1,
+                "lambda_hint": {"handler": "handler", "event_top_level_keys": ["local_path", "folder_name"]},
+                "branches": [
+                    {
+                        "id": "b_local_path_if_true",
+                        "description": "folder_name truthy path",
+                        "coverage_hint": {"file": "lambda.py", "function": "handler", "line": 4, "kind": "if"},
+                    }
+                ],
+                "event_rules": {
+                    "required_keys": ["local_path", "folder_name"],
+                    "types": {"local_path": "string", "folder_name": "string"},
+                },
+                "fixtures": {
+                    "compress_in": {
+                        "kind": "directory_with_files",
+                        "relative_root": ".autotrim_fixtures/compress_in",
+                        "files": {"a.txt": {"encoding": "text", "data": "x"}},
+                    }
+                },
+                "path_fields": [{"event_key": "local_path", "allowed": ["@fixture:compress_in"]}],
+                "negative_tests": [],
+                "extra_keys_allowed": [],
+                "fixtures_extra": {},
+            }
+
+            with patch("llm_contract_generator._save_llm_messages_json", side_effect=_fake_save), patch(
+                "llm_contract_generator._call_openai_chat",
+                return_value=json.dumps(fake_contract, ensure_ascii=False),
+            ), patch("llm_contract_generator.contract_phase_model", return_value="fake-model"):
+                out = generate_contract_dict(lambda_path, None, target_dir=td, library_paths=[])
+
+            self.assertTrue(out.get("branches"))
+            cov_hint = out["branches"][0].get("coverage_hint", {})
+            self.assertEqual(cov_hint.get("kind"), "if")
+
+            msg = captured["messages"][1]["content"]
+            self.assertIn("Contract branch injection context", msg)
+            self.assertIn("target_missing_branches", msg)
+            self.assertIn("ast_branches", msg)
+            self.assertNotIn("handler_branch_hints", msg)
+            self.assertNotIn("library_branch_hints", msg)
 
 
 if __name__ == "__main__":

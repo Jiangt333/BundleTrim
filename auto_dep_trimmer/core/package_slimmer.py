@@ -1,11 +1,25 @@
+from __future__ import annotations
+
+import json
+import logging
 import os
+from typing import Callable, Optional
 
 
 class PackageEntrySlimmer:
-    def __init__(self, library_paths, target_usage, symbol_graph):
+    def __init__(
+        self,
+        library_paths,
+        target_usage,
+        symbol_graph,
+        validate_callback: Optional[Callable[[], tuple[bool, dict]]] = None,
+        logger: Optional[logging.Logger] = None,
+    ):
         self.library_paths = [os.path.abspath(path) for path in library_paths]
         self.target_usage = target_usage
         self.symbol_graph = symbol_graph
+        self.validate_callback = validate_callback
+        self.logger = logger or logging.getLogger("AutoTrimmer")
 
     def _library_name_from_path(self, library_path):
         base = os.path.basename(library_path)
@@ -28,6 +42,9 @@ class PackageEntrySlimmer:
             self._slim_package_init(library_name, library_path, init_path, used_attrs)
 
     def _slim_package_init(self, library_name, library_path, init_path, used_attrs):
+        with open(init_path, "r") as f:
+            original_source = f.read()
+
         inline_assignments = {}
         grouped_imports = {}
         exported = []
@@ -52,6 +69,11 @@ class PackageEntrySlimmer:
             exported.append(attr)
 
         if unresolved:
+            self.logger.info(
+                "[PackageEntrySlimmer] 跳过 package=%s: 未解析的根导出 %s",
+                library_name,
+                sorted(unresolved),
+            )
             return
 
         lines = [
@@ -80,5 +102,54 @@ class PackageEntrySlimmer:
             lines.append(f"__all__ = [{rendered}]")
 
         lines.append("")
+        new_source = "\n".join(lines)
+
+        if new_source.strip() == original_source.strip():
+            self.logger.info(
+                "[PackageEntrySlimmer] 跳过 package=%s: __init__.py 无需改写",
+                library_name,
+            )
+            return
+
+        deduped_exports = sorted(set(exported))
+        n_before = len(original_source.splitlines())
+        n_after = len(new_source.splitlines())
+        preview = deduped_exports[:24]
+        more = "" if len(deduped_exports) <= 24 else f" ...(+{len(deduped_exports) - 24})"
+        self.logger.info(
+            "[PackageEntrySlimmer] 瘦身摘要 package=%s path=%s root_exports=%d lines=%d→%d __all__=%s%s",
+            library_name,
+            init_path,
+            len(deduped_exports),
+            n_before,
+            n_after,
+            preview,
+            more,
+        )
+
+        if self.validate_callback:
+            with open(init_path, "w") as f:
+                f.write(new_source)
+            ok, detail = self.validate_callback()
+            if not ok:
+                with open(init_path, "w") as f:
+                    f.write(original_source)
+                detail = detail if isinstance(detail, dict) else {}
+                structured = {
+                    "phase": "PackageEntrySlimmer",
+                    "action": "rollback",
+                    "failed_file": init_path,
+                    "exception_type": str(detail.get("exception_type") or "unknown"),
+                    "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
+                    "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
+                }
+                self.logger.warning(
+                    "PackageEntrySlimmer rollback summary: %s",
+                    json.dumps(structured, ensure_ascii=False),
+                )
+                return
+            self.logger.info("[PackageEntrySlimmer] 已瘦身并通过 oracle: %s", init_path)
+            return
+
         with open(init_path, "w") as f:
-            f.write("\n".join(lines))
+            f.write(new_source)

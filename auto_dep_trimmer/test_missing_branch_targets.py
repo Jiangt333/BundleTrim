@@ -157,6 +157,40 @@ class TestPriorityDynamicSitesCanonical(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["line"], 10)
 
+    def test_empty_when_no_branch_summary(self):
+        lib = os.path.abspath("/tmp/autotrim_prio/nosummary.py")
+        sites = [{"file": lib, "line": 1, "uncertainty_level": "low"}]
+        out = json.loads(
+            _priority_dynamic_sites_json(sites, None, phase="additional", max_priority=5)
+        )
+        self.assertEqual(out, [])
+
+    def test_empty_when_no_line_match_no_fallback(self):
+        lib = os.path.abspath("/tmp/autotrim_prio/nomatch.py")
+        sites = [{"file": lib, "line": 99, "uncertainty_level": "low"}]
+        summary = {
+            "enabled": True,
+            "files": {
+                _canonical_file_path(lib): {
+                    "missing_branch_lines": [10],
+                    "missing_arcs_sample": [],
+                }
+            },
+        }
+        out = json.loads(
+            _priority_dynamic_sites_json(sites, summary, phase="additional", max_priority=5)
+        )
+        self.assertEqual(out, [])
+
+    def test_empty_when_no_missing_branch_lines_in_summary(self):
+        lib = os.path.abspath("/tmp/autotrim_prio/nolines.py")
+        sites = [{"file": lib, "line": 1}]
+        summary = {"enabled": True, "files": {lib: {"missing_branch_lines": [], "missing_arcs_sample": []}}}
+        out = json.loads(
+            _priority_dynamic_sites_json(sites, summary, phase="additional", max_priority=5)
+        )
+        self.assertEqual(out, [])
+
 
 if __name__ == "__main__":
     unittest.main()

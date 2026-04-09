@@ -1,0 +1,55 @@
+2026-04-03 09:51:51,547 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-04-03 09:51:51,547 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260402_20260403_095151.log
+2026-04-03 09:51:51,547 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/auto_trimmer_steps.log
+2026-04-03 09:51:51,547 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda_autotrim_entry.py
+2026-04-03 09:51:51,548 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['python_snappy']).
+2026-04-03 09:51:58,878 - AutoTrimmer - INFO - pip install -r requirements.txt -t . completed.
+2026-04-03 09:51:58,879 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/snappy']
+2026-04-03 09:51:58,879 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/snappy']
+2026-04-03 09:51:58,902 - AutoTrimmer - INFO - 
+2026-04-03 09:51:58,902 - AutoTrimmer - INFO - ************************************************************************
+2026-04-03 09:51:58,902 - AutoTrimmer - INFO -                        初始化 · LLM 从零生成首轮 data.json                       
+2026-04-03 09:51:58,902 - AutoTrimmer - INFO - ************************************************************************
+2026-04-03 09:51:58,903 - AutoTrimmer - INFO - [LLM] Generating initial tests from scratch...
+2026-04-03 09:51:58,904 - AutoTrimmer - INFO - [LLM tests] initial branch_hints injected: 0/0 (limit=30)
+2026-04-03 09:51:58,904 - AutoTrimmer - INFO - [LLM tests] initial library_branch_hints: (none or feature off)
+2026-04-03 09:51:58,922 - AutoTrimmer - INFO - [LLM tests] initial dynamic sites injected: handler=0 library=0 | handler_by_type={} | library_by_type={} | library_by_uncertainty={}
+2026-04-03 09:51:58,922 - AutoTrimmer - INFO - [LLM tests] prompt inputs saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/.autotrim_prompt_inputs/round01_initial.inputs.json
+2026-04-03 09:51:58,923 - AutoTrimmer - INFO - [LLM tests] full prompt messages saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/.autotrim_prompt_inputs/round01_initial.messages.json
+2026-04-03 09:52:05,097 - AutoTrimmer - INFO - [LLM] Wrote initial data.json tests=4
+2026-04-03 09:52:05,098 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_cold_start_with_valid_directory event_keys=['folder_name', 'local_path'] fp=2295214478
+2026-04-03 09:52:05,098 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_warm_start_with_valid_directory event_keys=['folder_name', 'local_path'] fp=2295214478
+2026-04-03 09:52:05,098 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_compress_with_string_data event_keys=['folder_name', 'local_path'] fp=2295214478
+2026-04-03 09:52:05,098 - AutoTrimmer - INFO - [LLM]   [INIT] name=test_compress_with_bytes_data event_keys=['folder_name', 'local_path'] fp=2295214478
+2026-04-03 09:52:05,133 - AutoTrimmer - ERROR - [LLM pre-validate] merged batch failed (no contract) rc=1
+[AUTO_TRIM][CASES] 0:test_cold_start_with_valid_directory:expFail=0, 1:test_warm_start_with_valid_directory:expFail=0, 2:test_compress_with_string_data:expFail=0, 3:test_compress_with_bytes_data:expFail=0
+[AUTO_TRIM][RUN] {"idx": 0, "name": "test_cold_start_with_valid_directory"}
+Execution Type: Cold Start
+[AUTO_TRIM][FAIL] {"idx": 0, "name": "test_cold_start_with_valid_directory", "exc_type": "FileNotFoundError", "exc_msg": "[Errno 2] No such file or directory: '/tmp/test_dir/test_folder.snappy'", "seconds": 2.8e-05}
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda_autotrim_entry.py", line 124, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda_autotrim_entry.py", line 80, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda.py", line 15, in compress_snappy
+    with open(archive, "wb") as compressed_file:
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/test_dir/test_folder.snappy'
+2026-04-03 09:52:05,133 - AutoTrimmer - ERROR - [LLM] Initial tests validation failed: [AUTO_TRIM][CASES] 0:test_cold_start_with_valid_directory:expFail=0, 1:test_warm_start_with_valid_directory:expFail=0, 2:test_compress_with_string_data:expFail=0, 3:test_compress_with_bytes_data:expFail=0
+[AUTO_TRIM][RUN] {"idx": 0, "name": "test_cold_start_with_valid_directory"}
+Execution Type: Cold Start
+[AUTO_TRIM][FAIL] {"idx": 0, "name": "test_cold_start_with_valid_directory", "exc_type": "FileNotFoundError", "exc_msg": "[Errno 2] No such file or directory: '/tmp/test_dir/test_folder.snappy'", "seconds": 2.8e-05}
+
+Traceback (most recent call last):
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda_autotrim_entry.py", line 124, in <module>
+    main()
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda_autotrim_entry.py", line 80, in main
+    handler(event, context)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda.py", line 36, in handler
+    archive_name, archive_size = compress_snappy(local_path, folder_name)
+  File "/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260402/lambda.py", line 15, in compress_snappy
+    with open(archive, "wb") as compressed_file:
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/test_dir/test_folder.snappy'
+2026-04-03 09:52:05,133 - AutoTrimmer - INFO - ==== 总执行时间: 13.59 秒 (0.23 分钟) ====

@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import subprocess
+import sys
 from typing import Any, Dict, List, Tuple
 
 from library_branch_hints import collect_library_branch_hints
@@ -50,6 +53,47 @@ def _compute_coverage_hint(
         "num_nonzero_files": sum(1 for _, n in covered_files if n > 0),
         "lowest_files": [{"file": f, "covered_lines": n} for f, n in covered_files[:max_items]],
     }
+
+
+def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
+    """Run the auto-trim entry script as oracle (shared by PackageEntrySlimmer and ASTRewriter)."""
+    timeout_s = int(
+        (os.environ.get("AUTO_TRIMMER_AST_REWRITER_ORACLE_TIMEOUT_SECONDS") or "180").strip()
+        or "180"
+    )
+    if timeout_s <= 0:
+        timeout_s = 180
+    try:
+        ret = subprocess.run(
+            [sys.executable, entry_script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=timeout_s,
+            cwd=os.path.dirname(entry_script),
+        )
+        out = (ret.stdout or b"").decode("utf-8", errors="replace")
+        err = (ret.stderr or b"").decode("utf-8", errors="replace")
+        snippet = (out + "\n" + err).strip()
+        m_exc = re.search(r"\n([A-Za-z_][A-Za-z0-9_\.]*Error):", "\n" + snippet)
+        exc = m_exc.group(1) if m_exc else "unknown"
+        m_frame = re.search(r'File "([^"]+)", line (\d+)', snippet)
+        frame = f"{m_frame.group(1)}:{m_frame.group(2)}" if m_frame else ""
+        detail = {
+            "exception_type": exc,
+            "traceback_first_frame": frame,
+            "reason_snippet": snippet[:2000],
+        }
+        return (ret.returncode == 0, detail)
+    except subprocess.TimeoutExpired:
+        return (
+            False,
+            {
+                "exception_type": "TimeoutExpired",
+                "traceback_first_frame": "",
+                "reason_snippet": "oracle timeout",
+            },
+        )
 
 
 def run_trim_passes(
@@ -131,7 +175,17 @@ def run_trim_passes(
         logger.info("==== PackageEntrySlimmer ====")
         logger.info("[PackageEntrySlimmer] 阶段开始")
         if any(covered_lines_map.values()):
-            PackageEntrySlimmer(library_paths, target_usage, pre_slim_graph).slim()
+
+            def _package_slimmer_oracle() -> tuple[bool, dict]:
+                return run_entry_script_oracle(entry_script)
+
+            PackageEntrySlimmer(
+                library_paths,
+                target_usage,
+                pre_slim_graph,
+                validate_callback=_package_slimmer_oracle,
+                logger=logger,
+            ).slim()
             logger.info("Package entry slimming completed.")
         else:
             logger.info("No per-line coverage available; skipping PackageEntrySlimmer (will rely on HDD only).")
@@ -160,7 +214,15 @@ def run_trim_passes(
         logger.info("==== ASTRewriter ====")
         logger.info("[ASTRewriter] 阶段开始")
         if any(covered_lines_map.values()):
-            ASTRewriter(library_paths, covered_lines_map, symbol_graph).rewrite()
+            def _ast_rewriter_oracle_test() -> tuple[bool, dict]:
+                return run_entry_script_oracle(entry_script)
+
+            ASTRewriter(
+                library_paths,
+                covered_lines_map,
+                symbol_graph,
+                validate_callback=_ast_rewriter_oracle_test,
+            ).rewrite()
             logger.info("Coverage-based rewriting completed.")
         else:
             logger.info("No per-line coverage available; skipping ASTRewriter (will rely on package slimming + HDD).")

@@ -428,7 +428,12 @@ def _main_run(args, target_dir, lambda_script):
 
     if getattr(args, "generate_contract", False):
         from llm_test_generator import DEFAULT_API_KEY
-        from llm_contract_generator import generate_contract_dict, write_draft_contract
+        from llm_contract_generator import (
+            generate_contract_dict,
+            interactive_revise_contract_draft_loop,
+            read_contract_user_requirements,
+            write_draft_contract,
+        )
 
         if not (DEFAULT_API_KEY or "").strip():
             logger.error(
@@ -437,9 +442,30 @@ def _main_run(args, target_dir, lambda_script):
             raise SystemExit(1)
         rp = os.path.join(target_dir, "requirements.txt")
         requirements_path = rp if os.path.isfile(rp) else None
+        assume_yes = (os.environ.get("AUTO_TRIMMER_CONTRACT_ASSUME_YES") or "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "y",
+        )
+        user_req = read_contract_user_requirements(allow_tty_prompt=sys.stdin.isatty() and not assume_yes)
         logger.info("Stage 1: generating test contract draft (LLM + AST)...")
-        contract = generate_contract_dict(lambda_script, requirements_path, logger, target_dir=target_dir)
+        contract = generate_contract_dict(
+            lambda_script,
+            requirements_path,
+            logger,
+            target_dir=target_dir,
+            user_requirements=user_req or None,
+        )
         out_path = write_draft_contract(target_dir, contract)
+        interactive_revise_contract_draft_loop(
+            os.path.abspath(out_path),
+            lambda_script,
+            requirements_path,
+            logger,
+            target_dir=target_dir,
+            assume_yes=assume_yes,
+        )
         logger.info("Contract draft written: %s — review/copy to autotrim_test_contract.approved.json for stage 2.", out_path)
         return
 

@@ -153,29 +153,19 @@ def _dynamic_sites_limits() -> Tuple[int, int, int, int]:
     return max_handler, max_library, max_priority, max_excerpt_chars
 
 
-def _uncertainty_rank(u: str) -> int:
-    u = (u or "").lower()
-    if u == "low":
-        return 0
-    if u == "medium":
-        return 1
-    if u == "high":
-        return 2
-    return 3
-
-
 def _priority_dynamic_sites_json(
     library_sites: List[Dict[str, Any]],
     branch_summary: Optional[Dict[str, Any]],
     phase: str,
     max_priority: int,
 ) -> str:
+    """Library dynamic sites whose (file, line) matches a missing_branch_lines entry only."""
     if not branch_summary or not isinstance(branch_summary, dict):
-        return json.dumps(library_sites[:max_priority], ensure_ascii=False)
+        return "[]"
 
     files = branch_summary.get("files") or {}
     if not isinstance(files, dict):
-        return json.dumps(library_sites[:max_priority], ensure_ascii=False)
+        return "[]"
 
     missing_by_file: Dict[str, Set[int]] = {}
     for fpath, info in files.items():
@@ -193,6 +183,9 @@ def _priority_dynamic_sites_json(
         if good:
             missing_by_file[_canonical_file_path(str(fpath))] = good
 
+    if not missing_by_file:
+        return "[]"
+
     priority: List[Dict[str, Any]] = []
     for s in library_sites:
         if len(priority) >= max_priority:
@@ -207,27 +200,33 @@ def _priority_dynamic_sites_json(
         if miss and line in miss:
             priority.append(s)
 
-    if priority:
-        _LLM_LOG.info(
-            "[LLM tests] %s priority_dynamic_sites: matched=%d/%d (max=%d)",
-            phase,
-            len(priority),
-            len(library_sites),
-            max_priority,
-        )
-        return json.dumps(priority, ensure_ascii=False)
-
-    # Fallback: low uncertainty first.
-    ranked = sorted(library_sites, key=lambda x: _uncertainty_rank(str((x or {}).get("uncertainty_level") or "")))
-    selected = ranked[:max_priority]
     _LLM_LOG.info(
-        "[LLM tests] %s priority_dynamic_sites fallback by uncertainty: using=%d/%d (max=%d)",
+        "[LLM tests] %s priority_dynamic_sites: matched=%d/%d (max=%d)",
         phase,
-        len(selected),
+        len(priority),
         len(library_sites),
         max_priority,
     )
-    return json.dumps(selected, ensure_ascii=False)
+    return json.dumps(priority, ensure_ascii=False)
+
+
+def _priority_dynamic_sites_user_block(priority_json: str) -> str:
+    """Non-empty user prompt section only when there are sites aligned with missing branch lines."""
+    try:
+        data = json.loads(priority_json)
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(data, list) or not data:
+        return ""
+    body = json.dumps(data, ensure_ascii=False)
+    return (
+        "Dynamic invocation sites aligned with missing coverage branch lines in library code (JSON below). "
+        "When this list is non-empty, incorporate these sites into your new tests: use "
+        "`related_event_keys` and `candidate_targets` to choose `event` values so execution reaches "
+        "these uncertain call sites while still addressing the `target_missing_branches` targets.\n"
+        + body
+        + "\n"
+    )
 
 
 def _dynamic_sites_jsons(
@@ -1152,20 +1151,10 @@ Library AST branch hints (from static call resolution into vendored deps; incomp
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
 Use event field values to drive execution into these library branches when possible.
 
-Dynamic site enumeration policy (MUST FOLLOW):
-- For each dynamic/reflective site excerpt, if the exact runtime target is uncertain, you MUST conservatively enumerate multiple candidate tests.
-- Base enumeration on `related_event_keys` / `candidate_targets` from the provided JSON.
-- Prefer covering branches, not guessing exact function identity.
-
 Current requirements (optional): {requirements}
 Existing tests summary (from data.json): {existing_tests_summary_json}
 Previous round failure info (if any): {previous_round_failure_json}
 Recursive extractor meta: {recursive_extractor_meta_json}
-
-Lambda source:
-```python
-{lambda_source}
-```
 """
 
 ADDITIONAL_PROMPT_TEMPLATE = """
@@ -1174,7 +1163,6 @@ You previously ran the trimmer with some tests, and it may not have achieved eno
 You are given:
 - The lambda source code (same as before)
 - Existing tests (current data.json)
-- A coverage hint summary: files with low or zero coverage counts
 - The goal: produce additional tests that achieve higher coverage than the previous tests.
 - Treat the previous achieved coverage as the baseline; your new tests should aim to increase the coverage metric as much as possible.
 
@@ -1198,7 +1186,6 @@ Constraints:
 - Unless exception-checking branches exist, do not add negative/stress tests just to trigger runtime errors.
 
 Detected event keys (may be incomplete): {event_keys}
-AST branch hints in the handler (target these first): {branch_hints}
 Business code source context (with line numbers): {business_source_context_json}
 Recursively reachable library function source context (with line numbers): {library_function_source_context_json}
 Business + recursively reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
@@ -1206,29 +1193,16 @@ Library AST branch hints (static; may be incomplete): {library_branch_hints}
 Runtime branch summary from last trim (library files only; branch tracing is always on): {branch_coverage_hint}
 Target missing branches to cover this round (precise targets): {target_missing_branches_json}
 Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
-Priority dynamic invocation sites near missing branches (best-effort; may be empty): {priority_dynamic_sites_json}
-Dynamic site enumeration policy (MUST FOLLOW):
-- For each dynamic/reflective site excerpt (even if runtime target is uncertain), you MUST conservatively enumerate multiple candidate tests.
-- Base enumeration on `related_event_keys` / `candidate_targets` from the provided JSON.
-- Prefer covering branches, not guessing exact function identity.
-Previous coverage baseline:
+{priority_dynamic_block}Previous coverage baseline:
 - previous_total_lines={previous_total_lines}
 - previous_nonzero_files={previous_nonzero_files}
 Best coverage so far:
 - best_total_lines={best_total_lines}
 
-Coverage hint (best-effort, focus on lowest-covered files first): {coverage_hint}
-
 Existing tests:
 {existing_tests_json}
-Existing tests summary (from data.json): {existing_tests_summary_json}
 Previous round failure info: {previous_round_failure_json}
 Recursive extractor meta: {recursive_extractor_meta_json}
-
-Lambda source:
-```python
-{lambda_source}
-```
 """
 
 CONTRACT_TESTS_SYSTEM_PROMPT = (
@@ -1255,7 +1229,8 @@ Constraints:
 - Output JSON with key "tests": array of test objects with "name", "event", "context".
 - Obey path_fields: each listed event_key must use ONLY strings from "allowed" (must be @fixture:... if listed that way).
 - Never invent filesystem path strings; if you need a missing directory use @fixture:<nonexistent_id> from allowed.
-- Prefer covering branches[].id / descriptions from the contract.
+- MUST prioritize covering contract.branches targets first (ids/descriptions/coverage_hint), then add other tests.
+- When context._autotrim_branch_ids is available, populate it with the specific contract branch ids each test targets.
 - Focus on branch-semantic coverage only; do NOT create stress/performance/extreme-size cases.
 - Negative tests: set "expect_failure": true and still use only allowed @fixture values for path fields; omit a key only when testing missing-key (no literal paths).
 - Only generate NEW tests, do not modify existing tests.
@@ -1272,13 +1247,6 @@ Handler excerpts around dynamic/reflective invocation sites (heuristic, local ex
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
 Target missing branches to cover this round (precise targets): {target_missing_branches_json}
 Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
-Dynamic site enumeration policy (MUST FOLLOW):
-- For each dynamic/reflective site excerpt, if the exact runtime target is uncertain, you MUST conservatively enumerate multiple candidate tests based on `related_event_keys` / `candidate_targets`.
-
-Lambda source:
-```python
-{lambda_source}
-```
 
 Optional requirements:
 ```
@@ -1365,7 +1333,6 @@ def generate_initial_tests(
         existing_tests_summary_json=existing_tests_summary_json,
         previous_round_failure_json=previous_round_failure_json,
         recursive_extractor_meta_json=recursive_extractor_meta_json,
-        lambda_source=lambda_source,
     )
     _maybe_save_prompt_inputs(
         target_dir=target_dir,
@@ -1486,7 +1453,6 @@ def generate_tests_from_contract(
         library_dynamic_sites_json=library_dynamic_sites_json,
         target_missing_branches_json=target_missing_branches_json,
         dynamic_reflection_clues_json=dynamic_reflection_clues_json,
-        lambda_source=lambda_source,
         requirements=req_text or "(none)",
         existing_tests_summary_json=existing_tests_summary_json,
         previous_round_failure_json=previous_round_failure_json,
@@ -1574,7 +1540,6 @@ def generate_additional_tests(
     event_keys = _extract_event_key_strings(lambda_source)
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
-    branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="additional")
     lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="additional")
     reachable_ctx = _recursive_reachable_context(lambda_path, library_paths, target_dir)
     library_catalog = [
@@ -1608,14 +1573,13 @@ def generate_additional_tests(
     )
     bch = branch_coverage_hint if branch_coverage_hint is not None else {}
     branch_cov_json = json.dumps(bch, ensure_ascii=False)
-    existing_tests_summary_json = _existing_tests_summary_json(target_dir)
     previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
     recursive_extractor_meta_json = json.dumps(reachable_ctx.get("meta") or {}, ensure_ascii=False)
 
     existing_tests_json = json.dumps(existing_tests, ensure_ascii=False, indent=2)
+    priority_dynamic_block = _priority_dynamic_sites_user_block(priority_dynamic_sites_json)
     user_prompt = ADDITIONAL_PROMPT_TEMPLATE.format(
         event_keys=event_keys,
-        branch_hints=branch_hints_json,
         business_source_context_json=business_source_context_json,
         library_function_source_context_json=library_function_source_context_json,
         ast_branch_catalog_json=ast_branch_catalog_json,
@@ -1624,17 +1588,14 @@ def generate_additional_tests(
         library_dynamic_sites_json=library_dynamic_sites_json,
         target_missing_branches_json=target_missing_branches_json,
         dynamic_reflection_clues_json=dynamic_reflection_clues_json,
-        priority_dynamic_sites_json=priority_dynamic_sites_json,
+        priority_dynamic_block=priority_dynamic_block,
         branch_coverage_hint=branch_cov_json,
-        coverage_hint=coverage_hint,
         previous_total_lines=previous_total_lines,
         previous_nonzero_files=previous_nonzero_files,
         best_total_lines=best_total_lines,
         existing_tests_json=existing_tests_json,
-        existing_tests_summary_json=existing_tests_summary_json,
         previous_round_failure_json=previous_round_failure_json,
         recursive_extractor_meta_json=recursive_extractor_meta_json,
-        lambda_source=lambda_source,
     )
     _maybe_save_prompt_inputs(
         target_dir=target_dir,

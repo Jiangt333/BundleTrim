@@ -70,7 +70,9 @@ python main.py --target-dir /path/to/lambda_project --with-llm-contract
 
 1. 准备日志、`lambda_autotrim_entry.py`、按需 `pip`、收集 `library_paths`。
 2. **阶段 1**：LLM + AST → 写入 **`lambda_project/autotrim_test_contract.json`**。
-3. 终端打印**草案绝对路径**；你**只编辑此文件**（补充 branches、fixtures、`path_fields` 等），保存。
+   - **生成前（可选）**：环境变量 `AUTO_TRIMMER_CONTRACT_USER_NOTES`（多行说明）；交互终端下还会多一行提示，可用自然语言补充要求（无需懂 JSON schema）。
+   - **生成后（可选）**：交互终端下可**多轮**输入自然语言，由 LLM **改契约并重写草案**（空行结束）；脚本/CI 可设 `AUTO_TRIMMER_CONTRACT_REVISE_NOTES` 做**一次**修订（见下表）。
+3. 终端打印**草案绝对路径**；你**仍可手编**此文件（补充 branches、fixtures、`path_fields` 等），保存。
 4. 提示：`审阅并保存后，是否定稿并继续生成测试与瘦身？[yes/no]:`
    - **`yes` / `y`**：重新读取磁盘上的草案 → 注入 `static_grounding` → **校验** → 写入 **`autotrim_test_contract.approved.json`** → 进入阶段 2。
    - **`no` / `n` / 空**：不写 `approved`，不跑阶段 2，退出码 **0**。
@@ -87,7 +89,7 @@ export AUTO_TRIMMER_CONTRACT_ASSUME_YES=1   # 或 yes / true / y
 python main.py --target-dir /path/to/lambda_project --with-llm-contract
 ```
 
-仍会执行阶段 1，然后从磁盘读草案、校验、写 `approved`、阶段 2。
+仍会执行阶段 1，然后从磁盘读草案、校验、写 `approved`、阶段 2。若需在无人值守下让 LLM **根据自然语言改一版草案**，可同时设置 `AUTO_TRIMMER_CONTRACT_REVISE_NOTES`（见环境变量表）。
 
 ### 3.3 仅生成契约草案（不跑测试、不 trim）
 
@@ -95,7 +97,7 @@ python main.py --target-dir /path/to/lambda_project --with-llm-contract
 python main.py --target-dir /path/to/lambda_project --generate-contract
 ```
 
-写出 **`autotrim_test_contract.json`** 后**直接退出**。
+写出 **`autotrim_test_contract.json`** 后**直接退出**（同样支持生成前 `AUTO_TRIMMER_CONTRACT_USER_NOTES`、生成后交互修订或 `AUTO_TRIMMER_CONTRACT_REVISE_NOTES`）。
 
 ### 3.4 已有定稿：只跑「契约模式」LLM 外环
 
@@ -133,7 +135,10 @@ python main.py --target-dir /path/to/lambda_project
 | **`AUTO_TRIMMER_LLM_MODEL_CONTRACT`** | 可选；**仅阶段 1 生成契约**用；未设则回退到 `AUTO_TRIMMER_LLM_MODEL`。 |
 | `AUTO_TRIMMER_LLM_HTTP_TIMEOUT` / `AUTO_TRIMMER_LLM_HTTP_RETRIES` | HTTP 超时与重试。 |
 | **外环停轮** | `AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS`、`AUTO_TRIMMER_LLM_IMPROVE_EPS`、`AUTO_TRIMMER_LLM_MAX_NEW_TESTS`、`AUTO_TRIMMER_MAX_TRIM_PASSES`、`AUTO_TRIMMER_LLM_MAX_ROUNDS` 等（见 `README.md`）。 |
-| **`AUTO_TRIMMER_CONTRACT_ASSUME_YES`** | 非 TTY 时等价于对「是否继续」回答 yes。 |
+| **`AUTO_TRIMMER_CONTRACT_ASSUME_YES`** | 非 TTY 时等价于对「是否继续」回答 yes；为 1 时跳过生成前/生成后的**交互**提问（仍可读 `USER_NOTES` / `REVISE_NOTES`）。 |
+| **`AUTO_TRIMMER_CONTRACT_USER_NOTES`** | 阶段 1 **首次**生成契约时并入 user prompt 的自然语言要求（可与 TTY 单行追加合并）。 |
+| **`AUTO_TRIMMER_CONTRACT_REVISE_NOTES`** | 草案写出后 **LLM 修订一轮**的说明（非交互或 `ASSUME_YES` 时常用；交互模式下以终端多轮为准）。 |
+| `AUTO_TRIMMER_CONTRACT_REVISE_MAX_ROUNDS` | 交互修订最大轮数，默认 `8`，上限 `20`。 |
 
 本地可把密钥放在 **`auto_dep_trimmer/.env`**（与 `main.py` 同目录），键名同上；未在 shell 中设置的项会被自动加载。
 

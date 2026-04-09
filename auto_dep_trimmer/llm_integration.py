@@ -322,8 +322,13 @@ def run_llm_contract_interactive_pipeline(
     """
     Single entry: stage 1 (LLM + AST contract draft) → terminal yes/no → write approved → stage 2 (run_llm_trim_loop).
 
-    User edits only ``autotrim_test_contract.json``; on ``yes``, that file is read, ``static_grounding`` is
-    refreshed from AST, validated, then written to ``autotrim_test_contract.approved.json``.
+    Optional natural language (no schema knowledge required):
+    - Before the first LLM call: env ``AUTO_TRIMMER_CONTRACT_USER_NOTES`` and/or a TTY prompt.
+    - After the draft is written: TTY prompts to revise the draft via LLM (empty line to stop), or with
+      ``AUTO_TRIMMER_CONTRACT_ASSUME_YES=1`` set ``AUTO_TRIMMER_CONTRACT_REVISE_NOTES`` for one-shot revise.
+
+    User may still edit ``autotrim_test_contract.json`` by hand; on ``yes``, that file is read,
+    ``static_grounding`` is refreshed from AST, validated, then written to ``autotrim_test_contract.approved.json``.
 
     Non-interactive: set AUTO_TRIMMER_CONTRACT_ASSUME_YES=1 (still reads draft from disk after stage 1).
     """
@@ -334,7 +339,12 @@ def run_llm_contract_interactive_pipeline(
         repair_contract_path_semantics,
         validate_contract,
     )
-    from llm_contract_generator import generate_contract_dict, write_draft_contract
+    from llm_contract_generator import (
+        generate_contract_dict,
+        interactive_revise_contract_draft_loop,
+        read_contract_user_requirements,
+        write_draft_contract,
+    )
 
     if not (DEFAULT_API_KEY or "").strip():
         logger.error(
@@ -344,11 +354,32 @@ def run_llm_contract_interactive_pipeline(
         raise SystemExit(1)
 
     target_dir = os.path.abspath(target_dir)
+    assume_yes_raw = (os.environ.get("AUTO_TRIMMER_CONTRACT_ASSUME_YES") or "").strip().lower()
+    assume_yes = assume_yes_raw in ("1", "true", "yes", "y")
+
     logger.info("=== 阶段 1：生成测试契约草案 (LLM + AST) ===")
-    contract = generate_contract_dict(lambda_script, requirements_path, logger, target_dir=target_dir)
+    user_req = read_contract_user_requirements(allow_tty_prompt=sys.stdin.isatty() and not assume_yes)
+    contract = generate_contract_dict(
+        lambda_script,
+        requirements_path,
+        logger,
+        target_dir=target_dir,
+        user_requirements=user_req or None,
+        library_paths=library_paths,
+    )
     draft_path = write_draft_contract(target_dir, contract)
     draft_abs = os.path.abspath(draft_path)
     approved_abs = approved_contract_path(target_dir)
+
+    interactive_revise_contract_draft_loop(
+        draft_abs,
+        lambda_script,
+        requirements_path,
+        logger,
+        target_dir=target_dir,
+        assume_yes=assume_yes,
+        library_paths=library_paths,
+    )
 
     banner = (
         "\n"
@@ -361,15 +392,13 @@ def run_llm_contract_interactive_pipeline(
         + "  • fixtures / path_fields / negative_tests / fixtures_extra\n"
         + "  • extra_keys_allowed（AST 未扫到的 key）\n"
         + "  • event_rules.required_keys（须 ⊆ AST event_keys ∪ extra_keys_allowed）\n\n"
+        + "若上一步已在终端用自然语言做过契约修订，可继续手改 JSON 或保持不动。\n\n"
         + "保存文件后回到此终端。\n"
         + "=" * 72
         + "\n"
     )
     print(banner, flush=True)
     logger.info("契约草案路径: %s", draft_abs)
-
-    assume_yes_raw = (os.environ.get("AUTO_TRIMMER_CONTRACT_ASSUME_YES") or "").strip().lower()
-    assume_yes = assume_yes_raw in ("1", "true", "yes", "y")
 
     if sys.stdin.isatty():
         try:

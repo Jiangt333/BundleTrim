@@ -1,6 +1,8 @@
 import ast
+import json
 import os
 import logging
+from typing import Callable, Optional
 
 
 SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
@@ -184,10 +186,17 @@ class ModuleRewriter:
         return self.module_info.tree
 
 class ASTRewriter:
-    def __init__(self, library_paths, covered_lines_map, symbol_graph):
+    def __init__(
+        self,
+        library_paths,
+        covered_lines_map,
+        symbol_graph,
+        validate_callback: Optional[Callable[[], tuple[bool, dict]]] = None,
+    ):
         self.library_paths = library_paths
         self.covered_lines_map = covered_lines_map
         self.symbol_graph = symbol_graph
+        self.validate_callback = validate_callback
         import sys
         for lp in self.library_paths:
             base_dir = os.path.dirname(lp)
@@ -232,6 +241,26 @@ class ASTRewriter:
                         new_source += "#slimmer\n"
                     with open(filename, "w") as f:
                         f.write(new_source)
+                    # Guard against over-aggressive rewrites: validate each file-level change immediately.
+                    if self.validate_callback:
+                        ok, detail = self.validate_callback()
+                        if not ok:
+                            with open(filename, "w") as f:
+                                f.write(source)
+                            detail = detail if isinstance(detail, dict) else {}
+                            structured = {
+                                "phase": "ASTRewriter",
+                                "action": "rollback",
+                                "failed_file": filename,
+                                "exception_type": str(detail.get("exception_type") or "unknown"),
+                                "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
+                                "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
+                            }
+                            logger.warning(
+                                "ASTRewriter rollback summary: %s",
+                                json.dumps(structured, ensure_ascii=False),
+                            )
+                            continue
                     logger.info(f"ASTRewriter slimmed {filename}")
                     
             except Exception as e:
