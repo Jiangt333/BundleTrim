@@ -19,6 +19,11 @@ _LOG = logging.getLogger("AutoTrimmer")
 _MISSING = object()
 
 
+def _ensure_nonempty_body(stmts: List[ast.stmt]) -> List[ast.stmt]:
+    """Python grammar requires non-empty bodies for defs/classes/compound stmts."""
+    return stmts if stmts else [ast.Pass()]
+
+
 def _env_skip_dce() -> bool:
     return os.environ.get("AUTO_TRIMMER_SKIP_DCE", "").strip().lower() in (
         "1",
@@ -283,9 +288,14 @@ class _FunctionDCE:
     def _note(self, lineno: int, reason: str) -> None:
         self.logs.append(f"删除第 {lineno} 行：{reason}")
 
-    def _pass_body(self, body: List[ast.stmt], in_loop: bool) -> List[ast.stmt]:
+    def _pass_body(
+        self, body: List[ast.stmt], in_loop: bool, *, require_nonempty: bool = False
+    ) -> List[ast.stmt]:
         body = self._dce_stmt_list(body, in_loop)
-        return self._strip_unreachable_linear(body, in_loop)
+        body = self._strip_unreachable_linear(body, in_loop)
+        if require_nonempty:
+            body = _ensure_nonempty_body(body)
+        return body
 
     def _strip_unreachable_linear(self, stmts: List[ast.stmt], in_loop: bool) -> List[ast.stmt]:
         out: List[ast.stmt] = []
@@ -316,13 +326,13 @@ class _FunctionDCE:
                 ln = getattr(st, "lineno", 0) or 0
                 if st.orelse and ln:
                     self._note(ln, "条件恒为 True，删除不可达的 else/elif 分支")
-                return self._pass_body(st.body, in_loop)
+                return self._pass_body(st.body, in_loop, require_nonempty=True)
             if t is False:
                 ln = getattr(st, "lineno", 0) or 0
                 if st.body and ln:
                     self._note(ln, "条件恒为 False，删除不可达的 if 分支主体")
                 return self._pass_body(st.orelse, in_loop)
-            st.body = self._pass_body(st.body, in_loop)
+            st.body = self._pass_body(st.body, in_loop, require_nonempty=True)
             st.orelse = self._pass_body(st.orelse, in_loop)
             return [st]
 
@@ -333,7 +343,7 @@ class _FunctionDCE:
                 if st.body and ln:
                     self._note(ln, "while 条件恒为 False，删除永不执行的循环体")
                 return self._pass_body(st.orelse, in_loop)
-            st.body = self._pass_body(st.body, True)
+            st.body = self._pass_body(st.body, True, require_nonempty=True)
             st.orelse = self._pass_body(st.orelse, in_loop)
             return [st]
 
@@ -343,7 +353,7 @@ class _FunctionDCE:
                 if st.body and ln:
                     self._note(ln, "for 迭代器在静态上为空，删除循环体")
                 return self._pass_body(st.orelse, in_loop)
-            st.body = self._pass_body(st.body, True)
+            st.body = self._pass_body(st.body, True, require_nonempty=True)
             st.orelse = self._pass_body(st.orelse, in_loop)
             return [st]
 
@@ -367,28 +377,28 @@ class _FunctionDCE:
             return [self._dce_nested_function(st)]
 
         if isinstance(st, ast.ClassDef):
-            st.body = self._pass_body(st.body, False)
+            st.body = self._pass_body(st.body, False, require_nonempty=True)
             return [st]
 
         if isinstance(st, ast.With):
-            st.body = self._pass_body(st.body, in_loop)
+            st.body = self._pass_body(st.body, in_loop, require_nonempty=True)
             return [st]
 
         if isinstance(st, ast.AsyncWith):
-            st.body = self._pass_body(st.body, in_loop)
+            st.body = self._pass_body(st.body, in_loop, require_nonempty=True)
             return [st]
 
         if isinstance(st, ast.Try):
-            st.body = self._pass_body(st.body, in_loop)
+            st.body = self._pass_body(st.body, in_loop, require_nonempty=True)
             for h in st.handlers:
-                h.body = self._pass_body(h.body, in_loop)
+                h.body = self._pass_body(h.body, in_loop, require_nonempty=True)
             st.orelse = self._pass_body(st.orelse, in_loop)
             st.finalbody = self._pass_body(st.finalbody, in_loop)
             return [st]
 
         if hasattr(ast, "Match") and isinstance(st, ast.Match):
             for c in st.cases:
-                c.body = self._pass_body(c.body, in_loop)
+                c.body = self._pass_body(c.body, in_loop, require_nonempty=True)
             return [st]
 
         if isinstance(
@@ -494,9 +504,10 @@ class _FunctionDCE:
         self.logs = []
         self._child_reports = []
         for _ in range(3):
-            self.func.body = self._pass_body(self.func.body, False)
+            self.func.body = self._pass_body(self.func.body, False, require_nonempty=True)
             self.func.body = self._trailing_pure_unused_assigns(self.func.body)
             self.func.body = self._strip_unreachable_linear(self.func.body, False)
+            self.func.body = _ensure_nonempty_body(self.func.body)
         ast.fix_missing_locations(self.func)
         own = list(self.logs)
         out = [(self.qualname, own)]
@@ -588,6 +599,8 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
         try:
             ast.fix_missing_locations(tree)
             new_source = ast.unparse(tree)
+            # Guardrail: never write syntactically-invalid source produced by DCE.
+            ast.parse(new_source, filename=filepath)
         except Exception as e:
             logger.warning("[DCE] unparse 失败 %s: %s", filepath, e)
             continue

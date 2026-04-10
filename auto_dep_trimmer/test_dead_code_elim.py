@@ -74,6 +74,13 @@ class TestDeadCodeElim(unittest.TestCase):
         )
         self.assertNotIn("42", out)
 
+    def test_literal_only_function_keeps_pass(self) -> None:
+        out = self._dce_func_src(
+            "def f():\n"
+            "    42\n"
+        )
+        self.assertIn("pass", out)
+
 
 if __name__ == "__main__":
     unittest.main()
