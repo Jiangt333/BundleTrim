@@ -1,0 +1,14 @@
+Keeping the following attributes:
+DataFrame
+Index
+MultiIndex
+compat
+core
+errors
+get_option
+io
+option_context
+pandas
+plotting
+tseries
+util

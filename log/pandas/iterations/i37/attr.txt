@@ -1,0 +1,9 @@
+Keeping the following attributes:
+Series
+_config
+_libs
+get_option
+io
+option_context
+tseries
+util

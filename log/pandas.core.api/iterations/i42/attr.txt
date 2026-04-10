@@ -1,0 +1,22 @@
+Keeping the following attributes:
+ArrowDtype
+BooleanDtype
+Categorical
+CategoricalDtype
+CategoricalIndex
+DataFrame
+DateOffset
+DatetimeIndex
+DatetimeTZDtype
+Flags
+Float32Dtype
+Float64Dtype
+Grouper
+Index
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp

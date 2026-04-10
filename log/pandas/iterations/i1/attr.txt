@@ -1,0 +1,12 @@
+Keeping the following attributes:
+DataFrame
+Index
+MultiIndex
+Series
+_config
+_libs
+_pandas_datetime_CAPI
+_pandas_parser_CAPI
+_typing
+_version_meson
+arrays

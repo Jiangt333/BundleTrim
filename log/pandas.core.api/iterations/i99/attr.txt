@@ -1,0 +1,10 @@
+Keeping the following attributes:
+DateOffset
+DatetimeIndex
+Grouper
+Index
+IntervalIndex
+MultiIndex
+RangeIndex
+Series
+StringDtype

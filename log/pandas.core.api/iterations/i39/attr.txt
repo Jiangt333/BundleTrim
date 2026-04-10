@@ -1,0 +1,8 @@
+Keeping the following attributes:
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp

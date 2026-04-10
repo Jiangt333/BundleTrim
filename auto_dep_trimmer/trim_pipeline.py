@@ -185,6 +185,7 @@ def run_trim_passes(
                 pre_slim_graph,
                 validate_callback=_package_slimmer_oracle,
                 logger=logger,
+                covered_lines_map=covered_lines_map,
             ).slim()
             logger.info("Package entry slimming completed.")
         else:

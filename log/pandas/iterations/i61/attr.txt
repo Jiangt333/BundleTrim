@@ -1,0 +1,6 @@
+Keeping the following attributes:
+MultiIndex
+Series
+get_option
+io
+option_context

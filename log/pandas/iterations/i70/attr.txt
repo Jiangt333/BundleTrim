@@ -1,0 +1,5 @@
+Keeping the following attributes:
+DataFrame
+Index
+get_option
+option_context

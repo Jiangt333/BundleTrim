@@ -1,0 +1,5 @@
+Keeping the following attributes:
+DatetimeTZDtype
+Flags
+Float32Dtype
+Float64Dtype

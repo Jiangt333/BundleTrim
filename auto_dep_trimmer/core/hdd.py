@@ -233,6 +233,20 @@ class HDDController:
         )
         if self.oracle_timeout_seconds <= 0:
             self.oracle_timeout_seconds = 180
+        self.enable_alive_shrink = (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_SHRINK") or "1").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        self.alive_miss_threshold = int(
+            (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_MISS_THRESHOLD") or "2").strip() or "2"
+        )
+        if self.alive_miss_threshold < 1:
+            self.alive_miss_threshold = 1
+        self._alive_modules = None  # type: set[str] | None
+        self._alive_miss_counts = {}  # type: dict[str, int]
+        self._candidate_modules = set()  # type: set[str]
 
         self._package_roots = {}
         for lp in self.library_paths:
@@ -376,21 +390,73 @@ class HDDController:
                 for filename in files:
                     shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
-    def _log_oracle_case_timings(self, combined_text: str) -> None:
-        """Log per-testcase duration lines emitted by lambda_autotrim_entry.py."""
+    def _log_oracle_case_failures(self, combined_text: str) -> None:
+        """Log only testcase failure payloads from lambda_autotrim_entry.py ([AUTO_TRIM][FAIL])."""
         if not combined_text:
             return
-        prefix = "[AUTO_TRIM][TIME] "
+        prefix = "[AUTO_TRIM][FAIL] "
         for line in combined_text.splitlines():
             s = line.strip()
             if s.startswith(prefix):
-                self.logger.info("HDD oracle case timing: %s", s[len(prefix) :].strip())
+                self.logger.warning("HDD oracle testcase failure: %s", s[len(prefix) :].strip())
+
+    def _update_alive_modules_from_output(self, combined_text: str) -> None:
+        if not self.enable_alive_shrink or not self._candidate_modules:
+            return
+        marker = "[AUTO_TRIM][MODULES] "
+        payload = None
+        for line in combined_text.splitlines():
+            s = line.strip()
+            if s.startswith(marker):
+                payload = s[len(marker) :].strip()
+        if payload is None:
+            return
+        try:
+            data = json.loads(payload)
+            if not isinstance(data, list):
+                return
+            observed = {m for m in data if isinstance(m, str)}
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return
+        observed = {m for m in observed if m in self._candidate_modules}
+        if self._alive_modules is None:
+            self._alive_modules = set(self._candidate_modules)
+        protected_modules = {
+            self._resolve_current_module_name(f)
+            for f in self.protected_files
+            if isinstance(f, str)
+        }
+        protected_modules = {m for m in protected_modules if m}
+        removed = []
+        for mod in sorted(self._alive_modules):
+            if mod in protected_modules:
+                continue
+            if mod in observed:
+                self._alive_miss_counts[mod] = 0
+                continue
+            miss = int(self._alive_miss_counts.get(mod, 0)) + 1
+            self._alive_miss_counts[mod] = miss
+            if miss >= self.alive_miss_threshold:
+                removed.append(mod)
+        if removed:
+            for mod in removed:
+                self._alive_modules.discard(mod)
+            self.logger.info(
+                "HDD alive-shrink removed %d modules (threshold=%d): %s",
+                len(removed),
+                self.alive_miss_threshold,
+                ", ".join(removed[:12]) + (" ..." if len(removed) > 12 else ""),
+            )
 
     def _test(self):
         self._last_oracle_error = None
         self._oracle_stats["attempts"] += 1
         try:
             script_dir = os.path.dirname(self.target_script)
+            env = os.environ.copy()
+            env["AUTO_TRIM_EMIT_MODULES"] = "1" if self.enable_alive_shrink else "0"
+            if self._package_roots:
+                env["AUTO_TRIM_LIB_PREFIXES"] = ",".join(sorted(self._package_roots.keys()))
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
@@ -398,6 +464,7 @@ class HDDController:
                 check=False,
                 timeout=self.oracle_timeout_seconds,
                 cwd=script_dir,
+                env=env,
             )
             out = (ret.stdout or b"").decode("utf-8", errors="replace")
             err = (ret.stderr or b"").decode("utf-8", errors="replace")
@@ -411,7 +478,8 @@ class HDDController:
                         self._oracle_case_list_logged = True
                         break
 
-            self._log_oracle_case_timings(out + "\n" + err)
+            self._log_oracle_case_failures(out + "\n" + err)
+            self._update_alive_modules_from_output(out + "\n" + err)
 
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
@@ -449,7 +517,7 @@ class HDDController:
                 self.logger.warning(
                     "HDD oracle timed out with partial output (last completed case timings may appear below)."
                 )
-                self._log_oracle_case_timings(partial)
+                self._log_oracle_case_failures(partial)
             self._oracle_stats["timeouts"] += 1
             self._last_oracle_error = "timeout"
             self._last_failure_meta = self._classify_oracle_failure("timeout", is_timeout=True)
@@ -504,11 +572,23 @@ class HDDController:
                 self._fast_prune_file(filepath)
 
         if self.ENABLE_DETAILED_HDD:
+            self._candidate_modules = set()
+            for f in files_to_process:
+                mn = self._resolve_current_module_name(f)
+                if mn:
+                    self._candidate_modules.add(mn)
+            if self.enable_alive_shrink and self._alive_modules is None:
+                self._alive_modules = set(self._candidate_modules)
             n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
             self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
             for filepath in files_to_process:
                 if not os.path.exists(filepath):
                     continue
+                if self.enable_alive_shrink:
+                    mn = self._resolve_current_module_name(filepath)
+                    if mn and self._alive_modules is not None and mn not in self._alive_modules:
+                        self.logger.info("HDD detailed skip not-alive module: %s (%s)", mn, filepath)
+                        continue
                 # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
                 self._prune_file(filepath)
 

@@ -1,0 +1,10 @@
+Keeping the following attributes:
+CategoricalIndex
+DataFrame
+Grouper
+Index
+IntervalIndex
+MultiIndex
+RangeIndex
+Series
+StringDtype

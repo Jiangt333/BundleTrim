@@ -1,0 +1,4 @@
+Keeping the following attributes:
+compat
+core
+errors

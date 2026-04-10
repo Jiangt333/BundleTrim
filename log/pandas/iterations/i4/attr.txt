@@ -1,0 +1,6 @@
+Keeping the following attributes:
+_pandas_datetime_CAPI
+_pandas_parser_CAPI
+_typing
+_version_meson
+arrays

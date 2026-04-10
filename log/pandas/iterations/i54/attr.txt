@@ -1,0 +1,8 @@
+Keeping the following attributes:
+DataFrame
+Index
+_config
+_libs
+get_option
+io
+option_context

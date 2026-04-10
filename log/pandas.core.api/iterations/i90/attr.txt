@@ -1,0 +1,8 @@
+Keeping the following attributes:
+Grouper
+Index
+IntervalIndex
+MultiIndex
+RangeIndex
+Series
+StringDtype

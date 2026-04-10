@@ -1,0 +1,22 @@
+Keeping the following attributes:
+DatetimeIndex
+DatetimeTZDtype
+Flags
+Float32Dtype
+Float64Dtype
+Grouper
+Index
+IntervalIndex
+MultiIndex
+NA
+NaT
+NamedAgg
+Period
+PeriodDtype
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp

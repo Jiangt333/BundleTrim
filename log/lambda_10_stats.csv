@@ -1,0 +1,11 @@
+Module,Pre Memory,Pre Import Time,Post Memory,Post Import Time,Debloat Time,Pre Attributes,Removed Attributes,Path
+pandas,0,0,29.421875,147.98474311828613,14.631355285644531,32,6,/home/jiangt/lambda-trim/serverless-bench/examples/pandas/pandas/__init__.py
+pandas.core.api,0,0,26.2109375,134.34505462646484,35.74764585494995,65,5,/home/jiangt/lambda-trim/serverless-bench/examples/pandas/pandas/core/api.py
+numpy,0,0,13.26171875,102.81848907470703,0,0,0,
+pandas.core.groupby,0,0,9.91796875,60.66322326660156,0,0,0,
+pandas.core.groupby.generic,0,0,9.91796875,60.47177314758301,0,0,0,
+numpy.__config__,0,0,9.2578125,62.543392181396484,0,0,0,
+numpy._core,0,0,9.25,57.89661407470703,0,0,0,
+pandas.core.frame,0,0,8.14453125,50.98366737365723,0,0,0,
+pandas._libs,0,0,9.83984375,24.991512298583984,0,0,0,
+pandas._libs.interval,0,0,9.46484375,24.270057678222656,0,0,0,

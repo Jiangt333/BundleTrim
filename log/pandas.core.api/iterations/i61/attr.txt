@@ -1,0 +1,21 @@
+Keeping the following attributes:
+CategoricalIndex
+DataFrame
+DateOffset
+DatetimeIndex
+Grouper
+Index
+IntervalIndex
+MultiIndex
+NA
+NaT
+NamedAgg
+Period
+PeriodDtype
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp

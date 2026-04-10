@@ -1,0 +1,8 @@
+Keeping the following attributes:
+CategoricalIndex
+DataFrame
+DateOffset
+DatetimeIndex
+RangeIndex
+Series
+StringDtype

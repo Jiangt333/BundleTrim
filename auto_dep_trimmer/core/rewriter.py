@@ -261,7 +261,7 @@ class ASTRewriter:
                                 json.dumps(structured, ensure_ascii=False),
                             )
                             continue
-                    logger.info(f"ASTRewriter slimmed {filename}")
-                    
+                    logger.debug("ASTRewriter slimmed %s", filename)
+
             except Exception as e:
                 logger.warning(f"Failed to rewrite {filename}: {e}")

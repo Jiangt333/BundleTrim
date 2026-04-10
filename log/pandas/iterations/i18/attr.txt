@@ -1,0 +1,4 @@
+Keeping the following attributes:
+get_option
+io
+option_context

@@ -1,0 +1,8 @@
+Keeping the following attributes:
+DataFrame
+Index
+MultiIndex
+Series
+get_option
+io
+option_context

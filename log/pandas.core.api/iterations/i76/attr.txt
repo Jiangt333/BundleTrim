@@ -1,0 +1,14 @@
+Keeping the following attributes:
+Grouper
+Index
+IntervalIndex
+MultiIndex
+Period
+PeriodDtype
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp

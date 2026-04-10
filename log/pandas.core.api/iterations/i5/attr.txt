@@ -1,0 +1,15 @@
+Keeping the following attributes:
+PeriodIndex
+RangeIndex
+Series
+StringDtype
+Timedelta
+TimedeltaIndex
+Timestamp
+UInt16Dtype
+UInt32Dtype
+UInt64Dtype
+UInt8Dtype
+array
+bdate_range
+date_range

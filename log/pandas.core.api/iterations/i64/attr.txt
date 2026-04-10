@@ -1,0 +1,4 @@
+Keeping the following attributes:
+NA
+NaT
+NamedAgg

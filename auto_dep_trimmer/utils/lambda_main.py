@@ -45,6 +45,7 @@ import json
 import os
 import time
 import importlib.util
+import sys
 
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
@@ -114,53 +115,68 @@ def main():
     else:
         case_summaries.append("<single>")
     print("[AUTO_TRIM][CASES] " + ", ".join(case_summaries))
-    for idx, case_name, event, context, expect_failure in _iter_tests(data):
-        print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False))
-        _t0 = time.perf_counter()
-        try:
+    try:
+        for idx, case_name, event, context, expect_failure in _iter_tests(data):
+            print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False))
+            _t0 = time.perf_counter()
             try:
-                handler(event, context)
-            except TypeError:
-                # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
-                handler(event)
-            # Handler succeeded.
-            if expect_failure:
-                raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")
-        except Exception as _e:
-            # Handler failed (or raised above due to unexpected success).
-            if expect_failure:
-                # Expected failure; continue to next testcase.
-                _elapsed = time.perf_counter() - _t0
+                try:
+                    handler(event, context)
+                except TypeError:
+                    # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
+                    handler(event)
+                # Handler succeeded.
+                if expect_failure:
+                    raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")
+            except Exception as _e:
+                # Handler failed (or raised above due to unexpected success).
+                if expect_failure:
+                    # Expected failure; continue to next testcase.
+                    _elapsed = time.perf_counter() - _t0
+                    print(
+                        "[AUTO_TRIM][TIME] "
+                        + json.dumps(
+                            {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "expect_failure_ok"}},
+                            ensure_ascii=False,
+                        )
+                    )
+                    continue
                 print(
-                    "[AUTO_TRIM][TIME] "
+                    "[AUTO_TRIM][FAIL] "
                     + json.dumps(
-                        {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "expect_failure_ok"}},
+                        {{
+                            "idx": idx,
+                            "name": case_name,
+                            "exc_type": type(_e).__name__,
+                            "exc_msg": str(_e)[:500],
+                            "seconds": round(time.perf_counter() - _t0, 6),
+                        }},
                         ensure_ascii=False,
                     )
                 )
-                continue
+                raise
+            _elapsed = time.perf_counter() - _t0
             print(
-                "[AUTO_TRIM][FAIL] "
+                "[AUTO_TRIM][TIME] "
                 + json.dumps(
-                    {{
-                        "idx": idx,
-                        "name": case_name,
-                        "exc_type": type(_e).__name__,
-                        "exc_msg": str(_e)[:500],
-                        "seconds": round(time.perf_counter() - _t0, 6),
-                    }},
+                    {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "ok"}},
                     ensure_ascii=False,
                 )
             )
-            raise
-        _elapsed = time.perf_counter() - _t0
-        print(
-            "[AUTO_TRIM][TIME] "
-            + json.dumps(
-                {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "ok"}},
-                ensure_ascii=False,
-            )
-        )
+    finally:
+        if (os.environ.get("AUTO_TRIM_EMIT_MODULES") or "").strip().lower() in {{"1", "true", "yes", "on"}}:
+            prefixes_raw = (os.environ.get("AUTO_TRIM_LIB_PREFIXES") or "").strip()
+            prefixes = [p.strip() for p in prefixes_raw.split(",") if p.strip()]
+            observed = []
+            if prefixes:
+                observed = sorted(
+                    {{
+                        name
+                        for name in sys.modules.keys()
+                        if isinstance(name, str) and any(name == p or name.startswith(p + ".") for p in prefixes)
+                    }}
+                )
+            print("[AUTO_TRIM][MODULES] " + json.dumps(observed, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()
