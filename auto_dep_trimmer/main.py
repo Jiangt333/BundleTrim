@@ -7,8 +7,8 @@ import time
 from datetime import datetime
 from utils.logger import setup_logger
 from utils.lambda_main import prepare_entry_script
-from trim_pipeline import run_trim_passes
-from library_backup import (
+from pipeline.trim import run_trim_passes
+from support.library_backup import (
     original_backup_path as _original_backup_path,
     backup_original_libraries as _backup_original_libraries,
     restore_original_libraries as _restore_original_libraries,
@@ -427,8 +427,8 @@ def _main_run(args, target_dir, lambda_script):
     logger.info(f"Prepared auto-trim entry script (for tracer/oracle): {entry_script}")
 
     if getattr(args, "generate_contract", False):
-        from llm_test_generator import DEFAULT_API_KEY
-        from llm_contract_generator import (
+        from llm.llm_test_generator import DEFAULT_API_KEY
+        from llm.llm_contract_generator import (
             generate_contract_dict,
             interactive_revise_contract_draft_loop,
             read_contract_user_requirements,
@@ -482,7 +482,7 @@ def _main_run(args, target_dir, lambda_script):
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
 
     if getattr(args, "with_llm_contract", False):
-        from llm_integration import run_llm_contract_interactive_pipeline
+        from llm.llm_integration import run_llm_contract_interactive_pipeline
 
         rp = os.path.join(target_dir, "requirements.txt")
         requirements_path = rp if os.path.isfile(rp) else None
@@ -498,7 +498,7 @@ def _main_run(args, target_dir, lambda_script):
         return
 
     if args.with_llm:
-        from llm_integration import run_llm_trim_loop
+        from llm.llm_integration import run_llm_trim_loop
 
         rp = os.path.join(target_dir, "requirements.txt")
         requirements_path = rp if os.path.isfile(rp) else None
