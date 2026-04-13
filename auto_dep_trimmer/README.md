@@ -50,7 +50,7 @@ Logs (including LLM rounds) go to:
 | `AUTO_TRIMMER_LLM_IMPROVE_EPS` | `0.001` | Minimum **relative** shrink from round start to count as improvement (0 = any shrink) |
 | `AUTO_TRIMMER_LLM_MAX_NEW_TESTS` | `5` | Max new tests requested from the LLM per round |
 | `AUTO_TRIMMER_MAX_TRIM_PASSES` | `3` | Inner Tracer→HDD iterations per outer round |
-| `AUTO_TRIMMER_LLM_MAX_ROUNDS` | `50` | Safety cap on outer rounds |
+| `AUTO_TRIMMER_LLM_MAX_ROUNDS` | `1` | Safety cap on outer rounds |
 | `AUTO_TRIMMER_LLM_HTTP_RETRIES` | `3` | LLM HTTP retries on network/TLS errors and retryable HTTP status (429, 5xx, etc.); max 10 |
 | `AUTO_TRIMMER_LLM_HTTP_TIMEOUT` | `120` | Per-request timeout in seconds |
 

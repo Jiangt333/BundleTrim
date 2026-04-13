@@ -10,6 +10,72 @@ from reachable_library_extractor import (
 
 
 class TestReachableLibraryExtractor(unittest.TestCase):
+    def test_resolve_top_level_class_target(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = os.path.join(td, "pkg")
+            os.makedirs(pkg, exist_ok=True)
+            with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8") as f:
+                f.write("from .m import C\n")
+            with open(os.path.join(pkg, "m.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "class C:\n"
+                    "    def __init__(self, x):\n"
+                    "        if x:\n"
+                    "            self.v = 1\n"
+                    "        else:\n"
+                    "            self.v = 0\n"
+                )
+            with open(os.path.join(td, "lambda.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "from pkg import C\n"
+                    "def handler(event, context=None):\n"
+                    "    return C(event.get('x', 0)).v\n"
+                )
+            payload = extract_reachable_library_context(
+                project_root=td,
+                business_file=os.path.join(td, "lambda.py"),
+                max_depth=5,
+                exclude_modules=["builtins", "sys"],
+                include_stdlib=False,
+                library_paths=[pkg],
+            )
+            libs = payload.get("libraries") or []
+            funcs = {x.get("function") for x in libs if isinstance(x, dict)}
+            self.assertIn("C", funcs)
+
+    def test_resolve_star_reexport_target(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = os.path.join(td, "pkg")
+            os.makedirs(pkg, exist_ok=True)
+            with open(os.path.join(pkg, "__init__.py"), "w", encoding="utf-8") as f:
+                f.write("from .api import *\n")
+            with open(os.path.join(pkg, "api.py"), "w", encoding="utf-8") as f:
+                f.write("from .impl import foo\n")
+            with open(os.path.join(pkg, "impl.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "def foo(x):\n"
+                    "    if x:\n"
+                    "        return 1\n"
+                    "    return 0\n"
+                )
+            with open(os.path.join(td, "lambda.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "import pkg\n"
+                    "def handler(event, context=None):\n"
+                    "    return pkg.foo(event.get('x', 0))\n"
+                )
+            payload = extract_reachable_library_context(
+                project_root=td,
+                business_file=os.path.join(td, "lambda.py"),
+                max_depth=5,
+                exclude_modules=["builtins", "sys"],
+                include_stdlib=False,
+                library_paths=[pkg],
+            )
+            libs = payload.get("libraries") or []
+            funcs = {x.get("function") for x in libs if isinstance(x, dict)}
+            self.assertTrue(any(str(f).endswith("foo") for f in funcs))
+
     def test_recursive_extract_and_dynamic_calls(self):
         with tempfile.TemporaryDirectory() as td:
             lib = os.path.join(td, "mylib")

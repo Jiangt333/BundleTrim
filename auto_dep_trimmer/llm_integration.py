@@ -479,16 +479,16 @@ def run_llm_trim_loop(
       AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min delta on composite_cumulative to count as improvement.
       AUTO_TRIMMER_COMPOSITE_W_AST / _W_NONEMPTY / _W_ATTRS / _W_BYTES — weights (default 0.38 / 0.27 / 0.10 / 0.25, sum=1); if any set via env, all are renormalized to sum 1.
       AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
-      AUTO_TRIMMER_MAX_TRIM_PASSES (default 3) — inner Tracer→HDD passes per outer round.
-      AUTO_TRIMMER_LLM_MAX_ROUNDS (default 50) — safety fuse on outer rounds.
+      AUTO_TRIMMER_MAX_TRIM_PASSES (default 1) — inner Tracer→HDD passes per outer round.
+      AUTO_TRIMMER_LLM_MAX_ROUNDS (default 1) — safety fuse on outer rounds.
 
     stop/no_improve is driven by composite_cumulative (includes bytes).
     """
     no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3)
     improve_eps = _env_float("AUTO_TRIMMER_LLM_IMPROVE_EPS", 0.001)
     max_new_tests = _env_int("AUTO_TRIMMER_LLM_MAX_NEW_TESTS", 5)
-    max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 3)
-    max_rounds_fuse = _env_int("AUTO_TRIMMER_LLM_MAX_ROUNDS", 50)
+    max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
+    max_rounds_fuse = _env_int("AUTO_TRIMMER_LLM_MAX_ROUNDS", 1)
 
     if not (DEFAULT_API_KEY or "").strip():
         logger.error(

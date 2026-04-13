@@ -101,7 +101,7 @@ def run_trim_passes(
     entry_script: str,
     library_paths: List[str],
     logger: logging.Logger,
-    max_trim_passes: int = 3,
+    max_trim_passes: int = 1,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
     Run Tracer → Usage → SymbolGraph → PackageSlimmer → ASTRewriter → HDD →

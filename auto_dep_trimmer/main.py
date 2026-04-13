@@ -479,7 +479,7 @@ def _main_run(args, target_dir, lambda_script):
         logger.error("No library paths identified. Aborting.")
         return
 
-    max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 3)
+    max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
 
     if getattr(args, "with_llm_contract", False):
         from llm_integration import run_llm_contract_interactive_pipeline

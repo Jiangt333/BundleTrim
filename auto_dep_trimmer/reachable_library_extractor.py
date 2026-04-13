@@ -364,7 +364,7 @@ def _find_qual_in_module(
         return None
     if len(parts) == 1:
         for n in tree.body:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == parts[0]:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == parts[0]:
                 return n
         return None
     # First try Class.method shape.
@@ -386,19 +386,25 @@ def _find_qual_in_module(
 def _resolve_reexport_target(
     tree: ast.Module, module_name: str, qualname: str, is_package: bool
 ) -> Optional[Tuple[str, str]]:
+    # We only support symbol-level re-export chaining here.
     if "." in qualname:
         return None
     for n in tree.body:
         if not isinstance(n, ast.ImportFrom):
             continue
+        mod = n.module or ""
+        # Handle relative imports.
+        if n.level and n.level > 0:
+            mod = _resolve_relative_module(module_name, int(n.level), mod, is_package)
+        if not mod:
+            continue
         for a in n.names:
+            # Follow star re-exports conservatively: assume the symbol may come from target module.
+            if a.name == "*":
+                return mod, qualname
             local = a.asname or a.name
             if local != qualname:
                 continue
-            mod = n.module or ""
-            # Handle relative imports.
-            if n.level and n.level > 0:
-                mod = _resolve_relative_module(module_name, int(n.level), mod, is_package)
             return mod, a.name
     return None
 
