@@ -1,0 +1,354 @@
+"""
+Docker 镜像方式部署的 Lambda 函数冷启动测量
+
+用法:
+    # 通过应用名（自动解析函数名）
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws
+
+    # 直接指定函数名
+    python scripts/docker_coldstart_bench.py pandas-20260410-aws-trimmed
+
+    # 指定迭代次数
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws -n 50
+
+    # 温启动测量
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws --warm
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+import time
+
+import boto3
+import numpy as np
+
+# ---------------------------------------------------------------------------
+# 常量
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BENCHMARK_ROOT = os.path.join(REPO_ROOT, "auto_dep_trimmer_benchmark")
+DEFAULT_REGION = "us-east-1"
+DEFAULT_LOG_DIR = os.path.join(REPO_ROOT, "auto_dep_trimmer", "test_log")
+
+
+# ---------------------------------------------------------------------------
+# 辅助函数
+# ---------------------------------------------------------------------------
+
+def resolve_function_name(app_or_fn: str, suffix: str) -> str:
+    """将应用名或函数名解析为 Lambda 函数名
+
+    规则:
+    - 如果包含 '-'，视为直接的函数名
+    - 否则视为应用名，转换下划线为连字符并添加后缀
+    """
+    if "-" in app_or_fn:
+        return app_or_fn
+    return f"{app_or_fn.replace('_', '-')}-{suffix}"
+
+
+def resolve_app_dir_for_payload(app_or_fn: str):
+    """尝试从应用名找到 data.json，返回 (payload, app_dir_or_None)"""
+    # 如果已经是基准目录名（含下划线不含连字符）
+    if "-" not in app_or_fn:
+        app_dir = os.path.join(BENCHMARK_ROOT, app_or_fn)
+        if os.path.isfile(os.path.join(app_dir, "data.json")):
+            return app_dir
+
+    # 尝试去掉后缀匹配
+    for suffix in ["-trimmed", "-baseline"]:
+        if app_or_fn.endswith(suffix):
+            base = app_or_fn[:-len(suffix)].replace("-", "_")
+            app_dir = os.path.join(BENCHMARK_ROOT, base)
+            if os.path.isfile(os.path.join(app_dir, "data.json")):
+                return app_dir
+
+    return None
+
+
+def load_test_event(app_or_fn: str) -> dict:
+    """加载测试 payload，优先从 data.json，否则用空 dict"""
+    app_dir = resolve_app_dir_for_payload(app_or_fn)
+    if app_dir:
+        data_path = os.path.join(app_dir, "data.json")
+        with open(data_path) as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and "tests" in raw:
+            first = raw["tests"][0]
+            event = first.get("event", first)
+            print(f"[INFO] 已加载测试事件: {data_path}")
+            return event
+    print("[WARN] 未找到 data.json，使用空 payload")
+    return {}
+
+
+def parse_log_result(log_result_b64: str) -> dict:
+    """从 LogResult 中解析各项指标"""
+    try:
+        log_str = base64.b64decode(log_result_b64).decode("utf-8")
+    except Exception:
+        return {}
+
+    metrics = {}
+    report_match = re.search(
+        r'REPORT.*?Duration:\s+([\d.]+)\s+ms.*?'
+        r'Billed Duration:\s+([\d.]+)\s+ms.*?'
+        r'(?:Init Duration:\s+([\d.]+)\s+ms)?.*?'
+        r'Memory Size:\s+[\d]+\s+MB.*?'
+        r'Max Memory Used:\s+([\d.]+)\s+MB',
+        log_str, re.DOTALL,
+    )
+    if report_match:
+        metrics["duration_ms"] = float(report_match.group(1))
+        metrics["billed_duration_ms"] = float(report_match.group(2))
+        init_str = report_match.group(3)
+        metrics["init_duration_ms"] = float(init_str) if init_str else None
+        metrics["max_memory_mb"] = float(report_match.group(4))
+        metrics["is_cold_start"] = init_str is not None
+    return metrics
+
+
+# ---------------------------------------------------------------------------
+# 冷启动测量
+# ---------------------------------------------------------------------------
+
+def force_cold_start(client, function_name: str, iteration: int) -> None:
+    """通过更新配置强制冷启动"""
+    client.update_function_configuration(
+        FunctionName=function_name,
+        Environment={"Variables": {"COLD_TOKEN": str(time.time_ns())}},
+    )
+    waiter = client.get_waiter("function_updated_v2")
+    waiter.wait(FunctionName=function_name)
+
+
+def invoke_and_collect(client, function_name: str, payload: dict) -> dict | None:
+    """调用函数并收集指标"""
+    e2e_start = time.time()
+    try:
+        response = client.invoke(
+            FunctionName=function_name,
+            InvocationType="RequestResponse",
+            LogType="Tail",
+            Payload=json.dumps(payload),
+        )
+    except Exception as e:
+        print(f"\n[WARN] 调用失败: {e}")
+        return None
+    e2e_latency_ms = (time.time() - e2e_start) * 1000
+
+    # 解析日志
+    log_result = response.get("LogResult")
+    metrics = {}
+    if log_result:
+        metrics = parse_log_result(log_result)
+
+    # 解析返回 payload
+    try:
+        resp_payload = json.load(response["Payload"])
+        if isinstance(resp_payload, dict):
+            if "metrics" in resp_payload:
+                app_m = resp_payload["metrics"]
+                metrics["app_init_ms"] = app_m.get("InitInterval_ms")
+                metrics["app_handler_ms"] = app_m.get("FunctionInterval_ms")
+            if "import_time" in resp_payload:
+                metrics["app_import_time_s"] = resp_payload["import_time"]
+    except Exception:
+        pass
+
+    metrics["e2e_latency_ms"] = e2e_latency_ms
+    return metrics
+
+
+def run_benchmark(client, function_name: str, payload: dict,
+                  iterations: int, warm: bool) -> list[dict]:
+    """执行 N 次冷启动或温启动测量"""
+    results = []
+
+    for i in range(1, iterations + 1):
+        print(f"\r[INFO] 第 {i}/{iterations} 次{'温' if warm else '冷'}启动测试...", end="", flush=True)
+
+        if warm:
+            time.sleep(5)
+        else:
+            try:
+                force_cold_start(client, function_name, i)
+            except Exception as e:
+                print(f"\n[WARN] 强制冷启动失败: {e}")
+                continue
+
+        metrics = invoke_and_collect(client, function_name, payload)
+        if metrics is None:
+            continue
+
+        # 验证冷/温状态
+        if not warm and not metrics.get("is_cold_start", False):
+            print(f"\n[WARN] 第 {i} 次未检测到冷启动，丢弃")
+            continue
+
+        results.append(metrics)
+
+    print()  # 换行
+    return results
+
+
+# ---------------------------------------------------------------------------
+# 统计和输出
+# ---------------------------------------------------------------------------
+
+def compute_stats(values: list[float]) -> dict:
+    """计算统计量"""
+    if not values:
+        return {}
+    arr = np.array(values)
+    return {
+        "mean": float(np.mean(arr)),
+        "std": float(np.std(arr)),
+        "median": float(np.median(arr)),
+        "p50": float(np.percentile(arr, 50)),
+        "p90": float(np.percentile(arr, 90)),
+        "p99": float(np.percentile(arr, 99)),
+        "min": float(np.min(arr)),
+        "max": float(np.max(arr)),
+        "count": len(arr),
+    }
+
+
+def save_results(results: list[dict], function_name: str, output_dir: str,
+                 warm: bool, iterations: int) -> str:
+    """将结果写入日志文件"""
+    os.makedirs(output_dir, exist_ok=True)
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    log_path = os.path.join(output_dir, f"{function_name}_{timestamp}.log")
+
+    with open(log_path, "w", encoding="utf-8") as f:
+        f.write("=" * 30 + " EXPERIMENT METADATA " + "=" * 30 + "\n")
+        f.write(f"Function Name:   {function_name}\n")
+        f.write(f"Mode:            {'Warm' if warm else 'Cold'} Start\n")
+        f.write(f"Start Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write(f"Requested:       {iterations}\n")
+        f.write(f"Valid Samples:   {len(results)}\n\n")
+
+        # 提取各项指标列表
+        init_durations = [r["init_duration_ms"] for r in results if r.get("init_duration_ms") is not None]
+        durations = [r["duration_ms"] for r in results if "duration_ms" in r]
+        e2e_latencies = [r["e2e_latency_ms"] for r in results if "e2e_latency_ms" in r]
+        mem_used = [r["max_memory_mb"] for r in results if "max_memory_mb" in r]
+        app_init = [r["app_init_ms"] for r in results if r.get("app_init_ms") is not None]
+        app_import = [r["app_import_time_s"] * 1000 for r in results if r.get("app_import_time_s") is not None]
+
+        f.write("=" * 30 + " STATISTICAL SUMMARY " + "=" * 30 + "\n")
+
+        def write_stats(label: str, values: list[float]):
+            if not values:
+                return
+            stats = compute_stats(values)
+            f.write(f"\n{label}:\n")
+            f.write(f"  Mean:   {stats['mean']:.3f}\n")
+            f.write(f"  Std:    {stats['std']:.3f}\n")
+            f.write(f"  Median: {stats['median']:.3f}\n")
+            f.write(f"  P90:    {stats['p90']:.3f}\n")
+            f.write(f"  P99:    {stats['p99']:.3f}\n")
+            f.write(f"  Min:    {stats['min']:.3f}\n")
+            f.write(f"  Max:    {stats['max']:.3f}\n")
+
+        write_stats("Init Duration (ms) [AWS measured]", init_durations)
+        write_stats("Handler Duration (ms) [AWS measured]", durations)
+        write_stats("E2E Latency (ms) [client measured]", e2e_latencies)
+        write_stats("Max Memory Used (MB)", mem_used)
+        write_stats("App Init/Import Time (ms) [app self-reported]", app_init or app_import)
+
+        f.write("\n" + "=" * 30 + " DETAILED INVOCATION LOG " + "=" * 30 + "\n")
+        for idx, r in enumerate(results, 1):
+            init = r.get("init_duration_ms")
+            dur = r.get("duration_ms")
+            e2e = r.get("e2e_latency_ms")
+            mem = r.get("max_memory_mb")
+            app_i = r.get("app_init_ms")
+            parts = [
+                f"Iter {idx:03d}:",
+                f"Init={init:8.2f}ms" if init is not None else "Init=     N/A  ",
+                f"Duration={dur:8.2f}ms" if dur is not None else "Duration=     N/A  ",
+                f"E2E={e2e:8.2f}ms" if e2e is not None else "E2E=     N/A  ",
+                f"Mem={mem:.0f}MB" if mem is not None else "Mem=N/A",
+            ]
+            if app_i is not None:
+                parts.append(f"AppInit={app_i:.2f}ms")
+            f.write(" | ".join(parts) + "\n")
+
+    return log_path
+
+
+# ---------------------------------------------------------------------------
+# 主流程
+# ---------------------------------------------------------------------------
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Docker Lambda 冷启动/温启动测量"
+    )
+    parser.add_argument("app_or_fn",
+                        help="应用名（如 pandas_20260410_aws）或 Lambda 函数名")
+    parser.add_argument("-n", "--iterations", type=int, default=100,
+                        help="迭代次数 (default: 100)")
+    parser.add_argument("--warm", action="store_true",
+                        help="温启动模式")
+    parser.add_argument("--region", default=DEFAULT_REGION,
+                        help=f"AWS 区域 (default: {DEFAULT_REGION})")
+    parser.add_argument("--suffix", default="-trimmed",
+                        help="函数名后缀，仅当 app_or_fn 为应用名时使用 (default: -trimmed)")
+    parser.add_argument("--output-dir", default=DEFAULT_LOG_DIR,
+                        help=f"结果输出目录 (default: {DEFAULT_LOG_DIR})")
+
+    args = parser.parse_args()
+
+    # 解析函数名
+    function_name = resolve_function_name(args.app_or_fn, args.suffix.lstrip("-"))
+    print(f"[INFO] 函数名: {function_name}")
+
+    # 加载测试 payload
+    payload = load_test_event(args.app_or_fn)
+
+    # 创建 Lambda client
+    client = boto3.client("lambda", region_name=args.region)
+
+    # 执行测量
+    print(f"[INFO] 开始测量: {args.iterations} 次{'温' if args.warm else '冷'}启动")
+    results = run_benchmark(client, function_name, payload,
+                            args.iterations, args.warm)
+
+    if not results:
+        print("[ERROR] 没有有效的测量结果")
+        sys.exit(1)
+
+    # 保存结果
+    log_path = save_results(results, function_name, args.output_dir,
+                            args.warm, args.iterations)
+
+    # 打印摘要
+    init_durations = [r["init_duration_ms"] for r in results if r.get("init_duration_ms") is not None]
+    durations = [r["duration_ms"] for r in results if "duration_ms" in r]
+    e2e_latencies = [r["e2e_latency_ms"] for r in results if "e2e_latency_ms" in r]
+
+    print(f"\n{'=' * 60}")
+    print(f" 测量完成! 有效样本: {len(results)}")
+    if init_durations:
+        s = compute_stats(init_durations)
+        print(f" Init Duration:  mean={s['mean']:.2f}ms  std={s['std']:.2f}ms  p50={s['p50']:.2f}ms")
+    if durations:
+        s = compute_stats(durations)
+        print(f" Handler Duration: mean={s['mean']:.2f}ms  std={s['std']:.2f}ms")
+    if e2e_latencies:
+        s = compute_stats(e2e_latencies)
+        print(f" E2E Latency:    mean={s['mean']:.2f}ms  std={s['std']:.2f}ms")
+    print(f" 结果保存: {log_path}")
+    print(f"{'=' * 60}")
+
+
+if __name__ == "__main__":
+    main()

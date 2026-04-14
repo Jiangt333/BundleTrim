@@ -1,0 +1,34 @@
+FROM public.ecr.aws/lambda/python:3.10
+
+ARG APPDIR
+ARG EXTRA_RUN=""
+ARG TRIM_FLAGS=""
+
+# 1) 复制应用代码和已安装的依赖
+COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
+
+# 2) 可选：安装系统级依赖（由部署脚本通过 --build-arg 注入）
+RUN ${EXTRA_RUN}
+
+# 3) 复制 Agent-Slicer 瘦身工具源码到容器内
+COPY auto_dep_trimmer/ /opt/auto_dep_trimmer/
+RUN pip install "coverage>=6.3"
+
+# 4) 在 Docker 构建时执行瘦身（修改 ${LAMBDA_TASK_ROOT} 中的依赖库）
+RUN cd /opt/auto_dep_trimmer && \
+    python main.py --target-dir ${LAMBDA_TASK_ROOT} ${TRIM_FLAGS}
+
+# 5) 清理瘦身中间产物 + 工具源码
+RUN rm -rf ${LAMBDA_TASK_ROOT}/__pycache__ \
+           ${LAMBDA_TASK_ROOT}/*/__pycache__ \
+           ${LAMBDA_TASK_ROOT}/*/*/__pycache__ \
+           ${LAMBDA_TASK_ROOT}/*.origbak \
+           ${LAMBDA_TASK_ROOT}/*/*.origbak \
+           ${LAMBDA_TASK_ROOT}/*/*/*.origbak \
+           ${LAMBDA_TASK_ROOT}/.autotrim_* \
+           ${LAMBDA_TASK_ROOT}/lambda_autotrim_entry.py \
+           ${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log \
+           ${LAMBDA_TASK_ROOT}/reachable_library_context.json \
+           /opt/auto_dep_trimmer
+
+CMD [ "lambda.handler" ]

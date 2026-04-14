@@ -1,0 +1,12 @@
+FROM public.ecr.aws/lambda/python:3.10
+
+ARG APPDIR
+ARG EXTRA_RUN=""
+
+# 复制应用代码和已安装的依赖
+COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
+
+# 可选：安装系统级依赖（由部署脚本通过 --build-arg 注入）
+RUN ${EXTRA_RUN}
+
+CMD [ "lambda.handler" ]
