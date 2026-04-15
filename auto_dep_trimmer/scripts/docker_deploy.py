@@ -51,6 +51,16 @@ OS_DEPS_MAP = {
 # 辅助函数
 # ---------------------------------------------------------------------------
 
+def _docker_cmd(args):
+    """返回 docker 命令列表，如果需要则加 sudo 前缀"""
+    if _sudo_docker:
+        return ["sudo"] + args
+    return args
+
+
+_sudo_docker = False
+
+
 def resolve_app_dir(app_name: str) -> str:
     """将应用名解析为基准目录的绝对路径"""
     # 如果已经是绝对路径且存在
@@ -93,9 +103,10 @@ def ecr_login(aws_id: str, region: str) -> None:
     """Docker login 到 ECR"""
     ecr_uri = f"{aws_id}.dkr.ecr.{region}.amazonaws.com"
     print(f"[INFO] Docker login ECR: {ecr_uri}")
+    sudo = "sudo " if _sudo_docker else ""
     subprocess.run(
         f"aws ecr get-login-password --region {region} | "
-        f"docker login --username AWS --password-stdin {ecr_uri}",
+        f"{sudo}docker login --username AWS --password-stdin {ecr_uri}",
         shell=True, check=True,
     )
 
@@ -150,27 +161,30 @@ def load_first_test_event(app_dir: str) -> dict:
 
 
 def parse_log_result(log_result_b64: str) -> dict:
-    """从 LogResult 中解析 Init Duration、Duration、Max Memory Used、Billed Duration"""
+    """从 LogResult 中解析各项指标（逐字段独立匹配，不依赖字段顺序）"""
     try:
         log_str = base64.b64decode(log_result_b64).decode("utf-8")
     except Exception:
         return {}
 
     metrics = {}
-    report_match = re.search(
-        r'REPORT.*?Duration:\s+([\d.]+)\s+ms.*?'
-        r'Billed Duration:\s+([\d.]+)\s+ms.*?'
-        r'(?:Init Duration:\s+([\d.]+)\s+ms)?.*?'
-        r'Memory Size:\s+[\d]+\s+MB.*?'
-        r'Max Memory Used:\s+([\d.]+)\s+MB',
-        log_str, re.DOTALL,
-    )
-    if report_match:
-        metrics["duration_ms"] = float(report_match.group(1))
-        metrics["billed_duration_ms"] = float(report_match.group(2))
-        init_str = report_match.group(3)
-        metrics["init_duration_ms"] = float(init_str) if init_str else None
-        metrics["max_memory_mb"] = float(report_match.group(4))
+
+    m_dur = re.search(r'(?<!Billed )(?<!Init )Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_dur:
+        metrics["duration_ms"] = float(m_dur.group(1))
+
+    m_billed = re.search(r'Billed Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_billed:
+        metrics["billed_duration_ms"] = float(m_billed.group(1))
+
+    m_init = re.search(r'Init Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_init:
+        metrics["init_duration_ms"] = float(m_init.group(1))
+
+    m_mem = re.search(r'Max Memory Used:\s+([\d.]+)\s+MB', log_str)
+    if m_mem:
+        metrics["max_memory_mb"] = float(m_mem.group(1))
+
     return metrics
 
 
@@ -205,13 +219,13 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
 def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
                        extra_run: str, trim_flags: str = "") -> None:
     """构建 Docker 镜像"""
-    cmd = [
+    cmd = _docker_cmd([
         "docker", "build",
         "-f", dockerfile,
         "-t", image_tag,
         "--build-arg", f"APPDIR=app",
         "--build-arg", f"EXTRA_RUN={extra_run}",
-    ]
+    ])
     if trim_flags:
         cmd += ["--build-arg", f"TRIM_FLAGS={trim_flags}"]
     cmd.append(ctx_dir)
@@ -228,10 +242,10 @@ def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
 def push_to_ecr(image_tag: str, ecr_uri: str) -> None:
     """Tag + push 镜像到 ECR"""
     print(f"[INFO] Tag: {image_tag} -> {ecr_uri}")
-    subprocess.run(["docker", "tag", image_tag, ecr_uri], check=True)
+    subprocess.run(_docker_cmd(["docker", "tag", image_tag, ecr_uri]), check=True)
 
     print(f"[INFO] Push: {ecr_uri}")
-    subprocess.run(["docker", "push", ecr_uri], check=True)
+    subprocess.run(_docker_cmd(["docker", "push", ecr_uri]), check=True)
     print(f"[INFO] Push 完成")
 
 
@@ -245,18 +259,18 @@ def copy_code_from_image(image_tag: str, output_dir: str) -> None:
 
     # 创建临时容器
     container_id = subprocess.check_output(
-        ["docker", "create", image_tag], text=True
+        _docker_cmd(["docker", "create", image_tag]), text=True
     ).strip()
 
     try:
         os.makedirs(output_dir, exist_ok=True)
         subprocess.run(
-            ["docker", "cp", f"{container_id}:/var/task/.", output_dir],
+            _docker_cmd(["docker", "cp", f"{container_id}:/var/task/.", output_dir]),
             check=True,
         )
         print(f"[INFO] 代码已提取到: {output_dir}")
     finally:
-        subprocess.run(["docker", "rm", container_id], capture_output=True)
+        subprocess.run(_docker_cmd(["docker", "rm", container_id]), capture_output=True)
 
 
 # ---------------------------------------------------------------------------
@@ -361,12 +375,20 @@ def main():
                         help="瘦身后代码本地输出目录 (default: <benchmark>/<app>_trimmed 或 <app>_baseline)")
     parser.add_argument("--keep-buildctx", action="store_true",
                         help="保留 Docker build context 目录")
+    parser.add_argument("--sudo", action="store_true",
+                        help="Docker 命令前加 sudo")
 
     args = parser.parse_args()
 
+    global _sudo_docker
+    _sudo_docker = args.sudo
+
     # 确定后缀和 Dockerfile
     if args.skip_trim:
-        suffix = args.suffix or "baseline"
+        suffix = args.suffix  # 必须用户手动指定后缀
+        if not suffix:
+            print("[ERROR] --skip-trim 模式必须通过 --suffix 指定后缀（如 --suffix agent-trimmed 或 --suffix baseline）")
+            sys.exit(1)
         dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.baseline")
         trim_flags = ""
         include_tool = False

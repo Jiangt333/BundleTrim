@@ -88,28 +88,34 @@ def load_test_event(app_or_fn: str) -> dict:
 
 
 def parse_log_result(log_result_b64: str) -> dict:
-    """从 LogResult 中解析各项指标"""
+    """从 LogResult 中解析各项指标（逐字段独立匹配，不依赖字段顺序）"""
     try:
         log_str = base64.b64decode(log_result_b64).decode("utf-8")
     except Exception:
         return {}
 
     metrics = {}
-    report_match = re.search(
-        r'REPORT.*?Duration:\s+([\d.]+)\s+ms.*?'
-        r'Billed Duration:\s+([\d.]+)\s+ms.*?'
-        r'(?:Init Duration:\s+([\d.]+)\s+ms)?.*?'
-        r'Memory Size:\s+[\d]+\s+MB.*?'
-        r'Max Memory Used:\s+([\d.]+)\s+MB',
-        log_str, re.DOTALL,
-    )
-    if report_match:
-        metrics["duration_ms"] = float(report_match.group(1))
-        metrics["billed_duration_ms"] = float(report_match.group(2))
-        init_str = report_match.group(3)
-        metrics["init_duration_ms"] = float(init_str) if init_str else None
-        metrics["max_memory_mb"] = float(report_match.group(4))
-        metrics["is_cold_start"] = init_str is not None
+
+    # 在 REPORT 行中逐字段匹配（AWS 字段顺序不固定）
+    m_dur = re.search(r'(?<!Billed )(?<!Init )Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_dur:
+        metrics["duration_ms"] = float(m_dur.group(1))
+
+    m_billed = re.search(r'Billed Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_billed:
+        metrics["billed_duration_ms"] = float(m_billed.group(1))
+
+    m_init = re.search(r'Init Duration:\s+([\d.]+)\s+ms', log_str)
+    if m_init:
+        metrics["init_duration_ms"] = float(m_init.group(1))
+        metrics["is_cold_start"] = True
+    else:
+        metrics["is_cold_start"] = False
+
+    m_mem = re.search(r'Max Memory Used:\s+([\d.]+)\s+MB', log_str)
+    if m_mem:
+        metrics["max_memory_mb"] = float(m_mem.group(1))
+
     return metrics
 
 
@@ -302,6 +308,8 @@ def main():
                         help=f"AWS 区域 (default: {DEFAULT_REGION})")
     parser.add_argument("--suffix", default="-trimmed",
                         help="函数名后缀，仅当 app_or_fn 为应用名时使用 (default: -trimmed)")
+    parser.add_argument("--data", default=None,
+                        help="手动指定 data.json 路径（用于无法自动匹配的函数名）")
     parser.add_argument("--output-dir", default=DEFAULT_LOG_DIR,
                         help=f"结果输出目录 (default: {DEFAULT_LOG_DIR})")
 
@@ -312,7 +320,16 @@ def main():
     print(f"[INFO] 函数名: {function_name}")
 
     # 加载测试 payload
-    payload = load_test_event(args.app_or_fn)
+    if args.data:
+        with open(args.data) as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and "tests" in raw:
+            payload = raw["tests"][0].get("event", raw["tests"][0])
+        else:
+            payload = raw
+        print(f"[INFO] 已加载测试事件: {args.data}")
+    else:
+        payload = load_test_event(args.app_or_fn)
 
     # 创建 Lambda client
     client = boto3.client("lambda", region_name=args.region)
