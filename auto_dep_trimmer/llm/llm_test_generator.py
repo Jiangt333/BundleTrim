@@ -1073,6 +1073,12 @@ def _call_openai_chat(messages: List[Dict[str, str]], model: Optional[str] = Non
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
             parsed = json.loads(raw)
+            if "choices" not in parsed:
+                raise RuntimeError(
+                    f"LLM API 返回了非预期格式（缺少 'choices'）。\n"
+                    f"响应摘要: {raw[:500]}\n"
+                    f"完整响应 keys: {list(parsed.keys())}"
+                )
             return parsed["choices"][0]["message"]["content"]
         except urllib.error.HTTPError as e:
             last_exc = e
