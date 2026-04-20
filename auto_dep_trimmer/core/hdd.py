@@ -675,10 +675,55 @@ class HDDController:
                     self.logger.info(
                         f"  [Detailed HDD] Oracle 失败 -> 已回滚. failed_case={fc} 失败原因摘要: {err_msg}"
                     )
+        # Per-alias delta debugging for __init__.py ImportFrom nodes.
+        # __init__.py is run-to-completion on import, so static analysis
+        # often over-approximates which aliases are needed.  Oracle-verified
+        # per-alias DD can precisely remove the unnecessary ones.
+        is_init = os.path.basename(filepath) == "__init__.py"
+        if is_init:
+            current_tree = self._dd_aliases_in_tree(current_tree, filepath)
+
         # Write final version and mark as slimmed
         if self._write_tree(current_tree, filepath):
             _append_slimmer_marker(filepath)
             self.logger.info(f"HDD detailed slimming applied to {filepath}")
+
+    def _dd_aliases_in_tree(self, tree, filepath):
+        """Per-alias delta debugging for ImportFrom nodes in __init__.py.
+
+        For each ``from .xxx import a, b, c, ...`` line, try removing
+        individual aliases one-by-one (in reverse order).  If the oracle
+        still passes, the alias is genuinely unused by the handler and
+        can be dropped.
+        """
+        made_progress = True
+        while made_progress:
+            made_progress = False
+            for node in tree.body:
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                if any(alias.name == "*" for alias in node.names):
+                    continue
+                names = node.names
+                if len(names) <= 1:
+                    continue
+
+                j = len(names) - 1
+                while j >= 0 and len(names) > 1:
+                    removed = names.pop(j)
+                    if self._write_tree(tree, filepath) and self._test():
+                        self.logger.info(
+                            "  [per-alias DD] Removed alias '%s' from import in %s",
+                            removed.name, os.path.basename(filepath),
+                        )
+                        made_progress = True
+                    else:
+                        names.insert(j, removed)
+                        self._write_tree(tree, filepath)
+                    j -= 1
+                if made_progress:
+                    break  # restart outer loop with updated tree
+        return tree
 
     def _fast_prune_file(self, filepath):
         if not os.path.exists(filepath):

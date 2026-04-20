@@ -1,8 +1,0 @@
-Keeping the following attributes:
-ArrowDtype
-BooleanDtype
-Categorical
-CategoricalDtype
-CategoricalIndex
-DataFrame
-DateOffset

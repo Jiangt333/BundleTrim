@@ -1,5 +1,0 @@
-DataFrame
-Index
-MultiIndex
-RangeIndex
-Series

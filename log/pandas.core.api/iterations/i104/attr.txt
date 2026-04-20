@@ -1,3 +1,0 @@
-Keeping the following attributes:
-RangeIndex
-Series

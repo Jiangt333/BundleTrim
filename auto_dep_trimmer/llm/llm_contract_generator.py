@@ -110,6 +110,9 @@ REVISE_SYSTEM = (
 )
 
 
+_CONTRACT_BRANCH_CONTEXT_MAX_CHARS = 80_000  # ~20K tokens, well under 131K limit
+
+
 def _contract_branch_context_json(
     lambda_path: str,
     target_dir: Optional[str],
@@ -138,7 +141,25 @@ def _contract_branch_context_json(
         "ast_branches": ast_branches if isinstance(ast_branches, dict) else {},
         "target_missing_branches": target_missing if isinstance(target_missing, dict) else {},
     }
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    full_json = json.dumps(payload, ensure_ascii=False, indent=2)
+
+    # If the branch context is too large (happens for big libraries like pandas/numpy),
+    # keep only business_handler_branches and truncate library branches to a summary.
+    if len(full_json) > _CONTRACT_BRANCH_CONTEXT_MAX_CHARS:
+        biz = ast_branches.get("business_handler_branches", []) if isinstance(ast_branches, dict) else []
+        biz2 = ast_branches.get("business_branches", []) if isinstance(ast_branches, dict) else []
+        rec = ast_branches.get("reachable_library_function_branches_recursive", []) if isinstance(ast_branches, dict) else []
+        payload = {
+            "ast_branches": {
+                "business_handler_branches": biz,
+                "business_branches": biz2,
+                "reachable_library_function_branches_recursive": f"<{len(rec)} library branches — omitted for size>",
+            },
+            "target_missing_branches": target_missing if isinstance(target_missing, dict) else {},
+        }
+        full_json = json.dumps(payload, ensure_ascii=False, indent=2)
+
+    return full_json
 
 
 def read_contract_user_requirements(*, allow_tty_prompt: bool) -> str:

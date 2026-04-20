@@ -373,7 +373,11 @@ def _handler_source_context_json(lambda_path: str) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
-def _recursive_reachable_context(lambda_path: str, library_paths: Optional[List[str]], target_dir: Optional[str]) -> Dict[str, Any]:
+def _full_reachable_context(lambda_path: str, library_paths: Optional[List[str]], target_dir: Optional[str]) -> Dict[str, Any]:
+    """Return the FULL (untrimmed) reachable context, including all library entries.
+
+    Used by branch-target mapping where completeness matters more than prompt size.
+    """
     project_root = os.path.abspath(target_dir) if target_dir else os.path.dirname(os.path.abspath(lambda_path))
     max_depth = _env_int("AUTO_TRIMMER_REACHABLE_MAX_DEPTH", 10)
     if max_depth <= 0:
@@ -386,7 +390,7 @@ def _recursive_reachable_context(lambda_path: str, library_paths: Optional[List[
     try:
         cache_path = os.path.join(project_root, "reachable_library_context.json")
         use_cache = not _env_flag("AUTO_TRIMMER_REACHABLE_NO_CACHE", "0")
-        return extract_reachable_library_context_cached(
+        ctx = extract_reachable_library_context_cached(
             project_root=project_root,
             business_file=lambda_path,
             entry_function="handler",
@@ -406,6 +410,129 @@ def _recursive_reachable_context(lambda_path: str, library_paths: Optional[List[
             "errors": [str(e)],
             "meta": {},
         }
+    return ctx
+
+
+def _recursive_reachable_context(lambda_path: str, library_paths: Optional[List[str]], target_dir: Optional[str]) -> Dict[str, Any]:
+    ctx = _full_reachable_context(lambda_path, library_paths, target_dir)
+    return _trim_reachable_context_for_prompt(ctx)
+
+
+# Conservative char budget for reachable context within a prompt.
+# ~25K tokens × 4 chars/token ≈ 100K chars.  Leaves room for system prompt,
+# contract, and other sections within the 131K token model limit.
+_REACHABLE_CONTEXT_MAX_CHARS = _env_int("AUTO_TRIMMER_REACHABLE_PROMPT_MAX_CHARS", 100_000)
+
+
+def _trim_reachable_context_for_prompt(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Shrink reachable context so total serialized size stays within budget.
+
+    Strategy (applied in order until under budget):
+    0. Always strip ``numbered_code`` (full source) from all entries.
+    1. Truncate library list, keeping entries with the most branch_hints first.
+    2. Drop ``ast_branches`` > business-level only.
+    """
+    # --- Phase 0: unconditionally strip numbered_code from libraries ---
+    # Full library source code is unnecessary for LLM test generation and
+    # can be hundreds of KB.  Keep branch_hints, children_calls, metadata.
+    # NOTE: business (lambda.py) numbered_code is kept — it's small and
+    # critical for the LLM to understand how the handler processes input.
+    libs = ctx.get("libraries")
+    if isinstance(libs, list):
+        libs_light = []
+        for entry in libs:
+            if not isinstance(entry, dict):
+                libs_light.append(entry)
+                continue
+            libs_light.append({k: v for k, v in entry.items() if k != "numbered_code"})
+        ctx = {**ctx, "libraries": libs_light}
+
+    serialized = json.dumps(ctx, ensure_ascii=False)
+    if len(serialized) <= _REACHABLE_CONTEXT_MAX_CHARS:
+        return ctx
+
+    budget = _REACHABLE_CONTEXT_MAX_CHARS
+
+    # --- Phase 0.5: cap branch_hints per entry so no single entry dominates ---
+    _MAX_BRANCH_HINTS_PER_ENTRY = _env_int("AUTO_TRIMMER_MAX_BRANCH_HINTS_PER_ENTRY", 30)
+    libs_capped = ctx.get("libraries")
+    if isinstance(libs_capped, list):
+        capped = []
+        for entry in libs_capped:
+            if not isinstance(entry, dict):
+                capped.append(entry)
+                continue
+            bh = entry.get("branch_hints")
+            if isinstance(bh, list) and len(bh) > _MAX_BRANCH_HINTS_PER_ENTRY:
+                entry = {**entry, "branch_hints": bh[:_MAX_BRANCH_HINTS_PER_ENTRY]}
+            capped.append(entry)
+        ctx = {**ctx, "libraries": capped}
+        serialized = json.dumps(ctx, ensure_ascii=False)
+        if len(serialized) <= budget:
+            _LLM_LOG.info(
+                "[LLM prompt] Trimmed reachable context: capped branch_hints to %d per entry (%d chars)",
+                _MAX_BRANCH_HINTS_PER_ENTRY, len(serialized),
+            )
+            return ctx
+
+    # --- Phase 1: truncate library list, keep entries with most branches ---
+    # First, drop heavy ast_branches (library branches are already in per-entry branch_hints)
+    ast_br = ctx.get("ast_branches")
+    if isinstance(ast_br, dict):
+        biz_b = ast_br.get("business_branches", [])
+        biz_handler = ast_br.get("business_handler_branches", [])
+        ctx = {
+            **ctx,
+            "ast_branches": {
+                "business_branches": biz_b,
+                "business_handler_branches": biz_handler,
+                "reachable_library_function_branches_recursive": "<omitted for size>",
+                "reachable_library_function_branches": "<omitted for size>",
+            },
+        }
+        serialized = json.dumps(ctx, ensure_ascii=False)
+        if len(serialized) <= budget:
+            _LLM_LOG.info(
+                "[LLM prompt] Trimmed reachable context: dropped library ast_branches (%d chars)",
+                len(serialized),
+            )
+            return ctx
+
+    libs_light = ctx.get("libraries")
+    if isinstance(libs_light, list) and libs_light:
+        scored = []
+        for entry in libs_light:
+            if not isinstance(entry, dict):
+                scored.append((0, entry))
+                continue
+            bh = entry.get("branch_hints")
+            score = len(bh) if isinstance(bh, list) else 0
+            scored.append((score, entry))
+        scored.sort(key=lambda x: x[0], reverse=True)
+
+        # Binary search for max count that fits
+        lo, hi = 1, len(scored)
+        best_entries = [scored[0][1]]
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            subset = [e for _, e in scored[:mid]]
+            trial = {**ctx, "libraries": subset}
+            s = json.dumps(trial, ensure_ascii=False)
+            if len(s) <= budget:
+                best_entries = subset
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        trial = {**ctx, "libraries": best_entries}
+        serialized2 = json.dumps(trial, ensure_ascii=False)
+        if len(serialized2) <= budget:
+            _LLM_LOG.info(
+                "[LLM prompt] Trimmed reachable context: kept %d/%d library entries (%d chars)",
+                len(best_entries), len(scored), len(serialized2),
+            )
+            return trial
+
+    return ctx
 
 
 def _existing_tests_summary_json(target_dir: Optional[str]) -> str:
@@ -880,7 +1007,6 @@ def _maybe_save_prompt_inputs(
     source_context_json: str,
     ast_branches_json: str,
     target_missing_branches_json: str,
-    dynamic_reflection_clues_json: str,
     recursive_extractor_meta_json: str = "{}",
 ) -> None:
     if not target_dir:
@@ -906,7 +1032,7 @@ def _maybe_save_prompt_inputs(
             "source_context": _loads(source_context_json, "{}"),
             "ast_branches": _loads(ast_branches_json, "{}"),
             "target_missing_branches": _loads(target_missing_branches_json, "{}"),
-            "dynamic_reflection_clues": _loads(dynamic_reflection_clues_json, "{}"),
+            "dynamic_reflection_clues": {},
             "recursive_extractor_meta": _loads(recursive_extractor_meta_json, "{}"),
         }
         with open(out_path, "w", encoding="utf-8") as f:
@@ -1151,9 +1277,8 @@ Heuristic detected event keys (may be incomplete): {event_keys}
 AST branch hints in the handler (cover these conditions/branches first): {branch_hints}
 Business code source context (with line numbers): {business_source_context_json}
 Recursively reachable library function source context (with line numbers): {library_function_source_context_json}
-Business + recursively reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
+
 Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
-Library AST branch hints (from static call resolution into vendored deps; incomplete — no dynamic calls): {library_branch_hints}
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
 Use event field values to drive execution into these library branches when possible.
 
@@ -1194,11 +1319,10 @@ Constraints:
 Detected event keys (may be incomplete): {event_keys}
 Business code source context (with line numbers): {business_source_context_json}
 Recursively reachable library function source context (with line numbers): {library_function_source_context_json}
-Business + recursively reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
-Library AST branch hints (static; may be incomplete): {library_branch_hints}
+
 Runtime branch summary from last trim (library files only; branch tracing is always on): {branch_coverage_hint}
 Target missing branches to cover this round (precise targets): {target_missing_branches_json}
-Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
+
 {priority_dynamic_block}Previous coverage baseline:
 - previous_total_lines={previous_total_lines}
 - previous_nonzero_files={previous_nonzero_files}
@@ -1244,15 +1368,14 @@ Constraints:
 - If setup needs files/directories, create them.
 - Unless exception-checking branches exist, avoid extra negative/stress tests that intentionally crash.
 
-Library AST branch hints (static resolution into vendored libraries; incomplete): {library_branch_hints}
 Business code source context (with line numbers): {business_source_context_json}
 Recursively reachable library function source context (with line numbers): {library_function_source_context_json}
-Business + recursively reachable-library AST branches (function-scoped): {ast_branch_catalog_json}
+
 
 Handler excerpts around dynamic/reflective invocation sites (heuristic, local excerpts): {handler_excerpts_json}
 Library dynamic invocation sites (heuristic; near-site excerpts): {library_dynamic_sites_json}
 Target missing branches to cover this round (precise targets): {target_missing_branches_json}
-Dynamic/reflection clues merged with missing branches view: {dynamic_reflection_clues_json}
+
 
 Optional requirements:
 ```
@@ -1270,6 +1393,281 @@ APPROVED test contract (must still obey path_fields and fixtures):
 {contract_json}
 ```
 """
+
+TARGETED_ADDITIONAL_PROMPT_TEMPLATE = """
+You previously ran the trimmer with some tests, and coverage was measured.
+The following branches are NOT yet covered.
+Generate NEW test cases that specifically target these uncovered branches.
+
+MUST — target missing branches (highest priority):
+- Read JSON `target_missing_branches` (field `targets`).
+- Design tests to cover the listed concrete branches: each entry has file, function, line, kind, condition_snippet, and optional goal.
+- Respond with tests that map to those targets one-by-one where possible.
+
+Relevant source context for these targets only:
+Business code context: {business_source_context_json}
+Library function context (filtered to targets): {library_function_source_context_json}
+
+Handler excerpts around dynamic invocation sites: {handler_excerpts_json}
+Library dynamic invocation sites (near uncovered branches): {library_dynamic_sites_json}
+{priority_dynamic_block}
+
+Constraints:
+- Output JSON with key "tests": an array of test objects with "name", "event", "context".
+- New tests must be consistent with the lambda's expected event schema.
+- Do not duplicate existing tests.
+- PRIORITY: cover the listed target branches.
+- Do NOT generate stress/performance/extreme-volume tests.
+- Keep each test lightweight and branch-targeted.
+- Only generate NEW tests; never modify existing tests.
+- Generated tests must compile/run in project context.
+
+Detected event keys: {event_keys}
+Previous coverage baseline:
+- previous_total_lines={previous_total_lines}
+- previous_nonzero_files={previous_nonzero_files}
+Best coverage so far:
+- best_total_lines={best_total_lines}
+
+Existing tests:
+{existing_tests_json}
+Runtime branch summary: {branch_coverage_hint}
+{contract_block}"""
+
+
+def _filter_libraries_for_targets(
+    reachable_ctx: Dict[str, Any],
+    target_missing_branches_json: str,
+) -> Dict[str, Any]:
+    """Return a copy of reachable_ctx with only library entries whose
+    (file, function) appears in the target_missing_branches targets.
+    Always keeps the business entry and meta information.
+    """
+    try:
+        parsed = json.loads(target_missing_branches_json)
+    except (json.JSONDecodeError, TypeError):
+        return reachable_ctx
+
+    targets = parsed.get("targets") if isinstance(parsed, dict) else None
+    if not isinstance(targets, list) or not targets:
+        return reachable_ctx
+
+    # Build set of (file, function) pairs from targets
+    target_pairs: set[tuple[str, str]] = set()
+    for t in targets:
+        if not isinstance(t, dict):
+            continue
+        f = t.get("file", "")
+        fn = t.get("function", "")
+        if f and fn:
+            target_pairs.add((f, fn))
+
+    if not target_pairs:
+        return reachable_ctx
+
+    libs = reachable_ctx.get("libraries")
+    if not isinstance(libs, list):
+        return reachable_ctx
+
+    filtered = []
+    for entry in libs:
+        if not isinstance(entry, dict):
+            filtered.append(entry)
+            continue
+        sp = entry.get("source_path") or ""
+        fn = entry.get("function") or ""
+        if (sp, fn) in target_pairs:
+            filtered.append(entry)
+
+    if not filtered:
+        return reachable_ctx
+
+    _LLM_LOG.info(
+        "[LLM targeted] Filtered libraries: %d/%d entries match %d target functions",
+        len(filtered), len(libs), len(target_pairs),
+    )
+    return {**reachable_ctx, "libraries": filtered}
+
+
+def _batch_targets(
+    targets: list[Dict[str, Any]],
+    max_branches_per_batch: int,
+) -> list[list[Dict[str, Any]]]:
+    """Split targets into batches, each with at most max_branches_per_batch
+    total branches across all target functions in the batch."""
+    batches: list[list[Dict[str, Any]]] = []
+    current_batch: list[Dict[str, Any]] = []
+    current_branches = 0
+
+    for t in targets:
+        if not isinstance(t, dict):
+            continue
+        branch_count = len(t.get("branches", []))
+        if branch_count == 0:
+            continue
+        if current_batch and current_branches + branch_count > max_branches_per_batch:
+            batches.append(current_batch)
+            current_batch = [t]
+            current_branches = branch_count
+        else:
+            current_batch.append(t)
+            current_branches += branch_count
+
+    if current_batch:
+        batches.append(current_batch)
+
+    return batches
+
+
+def generate_targeted_additional_tests(
+    lambda_path: str,
+    existing_tests: List[Dict[str, Any]],
+    requirements_path: Optional[str],
+    previous_total_lines: int,
+    previous_nonzero_files: int,
+    best_total_lines: int,
+    max_new_tests: int,
+    approved_contract: Optional[Dict[str, Any]] = None,
+    library_paths: Optional[List[str]] = None,
+    branch_coverage_hint: Optional[Dict[str, Any]] = None,
+    branch_summary: Optional[Dict[str, Any]] = None,
+    *,
+    target_dir: Optional[str] = None,
+    round_idx: int = 0,
+    previous_round_failure: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Generate targeted tests for uncovered branches, one batch at a time.
+
+    Similar to generate_additional_tests but filters library context to only
+    include functions relevant to the current batch of uncovered branch targets.
+    """
+    with open(lambda_path, "r", encoding="utf-8") as f:
+        lambda_source = f.read()
+
+    event_keys = _extract_event_key_strings(lambda_source)
+    ast_summary = build_summary(lambda_path)
+    reachable_ctx = _recursive_reachable_context(lambda_path, library_paths, target_dir)
+
+    # Use the FULL (untrimmed) context for branch-target mapping so that all
+    # library files with missing arcs can be mapped, not just the 6 entries
+    # that survived prompt trimming.
+    full_ctx = _full_reachable_context(lambda_path, library_paths, target_dir)
+
+    # Get all missing branch targets
+    full_target_missing_json = _target_missing_branches_json(
+        branch_summary=branch_summary,
+        reachable_ctx=full_ctx,
+        round_idx=round_idx,
+    )
+    try:
+        full_target_data = json.loads(full_target_missing_json)
+    except (json.JSONDecodeError, TypeError):
+        full_target_data = {}
+
+    all_targets = full_target_data.get("targets", [])
+    if not isinstance(all_targets, list) or not all_targets:
+        _LLM_LOG.info("[LLM targeted] No uncovered branch targets, skipping targeted generation")
+        return []
+
+    batch_size = _env_int("AUTO_TRIMMER_TARGETED_BATCH_SIZE", 8)
+    batches = _batch_targets(all_targets, batch_size)
+    _LLM_LOG.info(
+        "[LLM targeted] %d uncovered targets split into %d batches (batch_size=%d)",
+        len(all_targets), len(batches), batch_size,
+    )
+
+    all_new_tests: List[Dict[str, Any]] = []
+    bch = branch_coverage_hint if branch_coverage_hint is not None else {}
+    branch_cov_json = json.dumps(bch, ensure_ascii=False)
+    handler_excerpts_json, library_dynamic_sites_json, priority_dynamic_sites_json = _dynamic_sites_jsons(
+        lambda_path,
+        library_paths,
+        phase="targeted_additional",
+        branch_summary=branch_summary,
+    )
+    priority_dynamic_block = _priority_dynamic_sites_user_block(priority_dynamic_sites_json)
+    business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
+
+    for batch_idx, batch in enumerate(batches):
+        # Build a focused target_missing_branches JSON for this batch
+        batch_target_data = {
+            "round": round_idx,
+            "totals": full_target_data.get("totals", {}),
+            "targets": batch,
+            "unmapped": [],
+            "priority": [],
+            "meta": full_target_data.get("meta", {}),
+        }
+        batch_target_json = json.dumps(batch_target_data, ensure_ascii=False)
+
+        # Filter library context to only functions in this batch
+        filtered_ctx = _filter_libraries_for_targets(reachable_ctx, batch_target_json)
+        library_function_source_context_json = json.dumps(
+            filtered_ctx.get("libraries") or [], ensure_ascii=False
+        )
+
+        existing_tests_json = json.dumps(existing_tests + all_new_tests, ensure_ascii=False, indent=2)
+
+        contract_block = ""
+        if approved_contract is not None:
+            contract_block = "\n\nAPPROVED test contract:\n```json\n" + json.dumps(approved_contract, ensure_ascii=False, indent=2) + "\n```\n"
+
+        user_prompt = TARGETED_ADDITIONAL_PROMPT_TEMPLATE.format(
+            target_missing_branches_json=batch_target_json,
+            business_source_context_json=business_source_context_json,
+            library_function_source_context_json=library_function_source_context_json,
+            handler_excerpts_json=handler_excerpts_json,
+            library_dynamic_sites_json=library_dynamic_sites_json,
+            priority_dynamic_block=priority_dynamic_block,
+            event_keys=event_keys,
+            previous_total_lines=previous_total_lines,
+            previous_nonzero_files=previous_nonzero_files,
+            best_total_lines=best_total_lines,
+            existing_tests_json=existing_tests_json,
+            branch_coverage_hint=branch_cov_json,
+            contract_block=contract_block,
+        )
+
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        _save_llm_messages_json(
+            target_dir=target_dir,
+            round_idx=round_idx,
+            phase=f"targeted_batch_{batch_idx}",
+            messages=messages,
+            model=None,
+        )
+
+        try:
+            content = _call_openai_chat(messages, model=None)
+        except Exception as e:
+            _LLM_LOG.warning("[LLM targeted] Batch %d/%d failed: %s", batch_idx + 1, len(batches), e)
+            continue
+
+        parsed = _safe_extract_first_json_object(content)
+        if not isinstance(parsed, dict):
+            continue
+        tests = parsed.get("tests", [])
+        if not isinstance(tests, list):
+            continue
+
+        for t in tests[:max_new_tests]:
+            if isinstance(t, dict) and "name" in t and "event" in t and "context" in t:
+                all_new_tests.append(t)
+
+        _LLM_LOG.info(
+            "[LLM targeted] Batch %d/%d: generated %d tests for %d target functions",
+            batch_idx + 1, len(batches), len(all_new_tests), len(batch),
+        )
+
+    if approved_contract is not None:
+        _normalize_expect_failure_flags(all_new_tests, approved_contract)
+        for line in repair_tests_path_field_values(all_new_tests, approved_contract):
+            _LLM_LOG.info("[LLM tests] Targeted test path repair: %s", line)
+
+    return all_new_tests
 
 
 def generate_initial_tests(
@@ -1294,20 +1692,9 @@ def generate_initial_tests(
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
     branch_hints_json = _select_and_log_branch_hints(branch_hints, phase="initial")
-    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="initial")
     reachable_ctx = _recursive_reachable_context(lambda_path, library_paths, target_dir)
-    library_catalog = [
-        {
-            "file": x.get("source_path"),
-            "qualname": x.get("function"),
-            "branch_hints": x.get("branch_hints", []),
-        }
-        for x in (reachable_ctx.get("libraries") or [])
-        if isinstance(x, dict)
-    ]
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
-    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(branch_hints, reachable_ctx)
     target_missing_branches_json = _target_missing_branches_json(
         branch_summary=None,
         reachable_ctx=reachable_ctx,
@@ -1315,12 +1702,6 @@ def generate_initial_tests(
     )
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="initial", branch_summary=None
-    )
-    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
-        handler_excerpts_json,
-        library_dynamic_sites_json,
-        target_missing_branches_json,
-        extra_dynamic_calls_json=json.dumps(reachable_ctx.get("dynamic_calls") or [], ensure_ascii=False),
     )
     existing_tests_summary_json = _existing_tests_summary_json(target_dir)
     previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
@@ -1331,9 +1712,9 @@ def generate_initial_tests(
         branch_hints=branch_hints_json,
         business_source_context_json=business_source_context_json,
         library_function_source_context_json=library_function_source_context_json,
-        ast_branch_catalog_json=ast_branch_catalog_json,
+
         handler_excerpts_json=handler_excerpts_json,
-        library_branch_hints=lib_hints_json,
+
         library_dynamic_sites_json=library_dynamic_sites_json,
         requirements=req_text,
         existing_tests_summary_json=existing_tests_summary_json,
@@ -1351,9 +1732,9 @@ def generate_initial_tests(
             },
             ensure_ascii=False,
         ),
-        ast_branches_json=ast_branch_catalog_json,
+        ast_branches_json="{}",
         target_missing_branches_json=target_missing_branches_json,
-        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
+
         recursive_extractor_meta_json=recursive_extractor_meta_json,
     )
     messages = [
@@ -1414,24 +1795,10 @@ def generate_tests_from_contract(
             req_text = f.read().strip()
 
     contract_json = json.dumps(approved_contract, ensure_ascii=False, indent=2)
-    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="contract_initial")
     reachable_ctx = _recursive_reachable_context(lambda_path, library_paths, target_dir)
-    library_catalog = [
-        {
-            "file": x.get("source_path"),
-            "qualname": x.get("function"),
-            "branch_hints": x.get("branch_hints", []),
-        }
-        for x in (reachable_ctx.get("libraries") or [])
-        if isinstance(x, dict)
-    ]
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
     ast_summary = build_summary(lambda_path)
-    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(
-        ast_summary.get("branch_hints") or [],
-        reachable_ctx,
-    )
     target_missing_branches_json = _target_missing_branches_json(
         branch_summary=None,
         reachable_ctx=reachable_ctx,
@@ -1440,25 +1807,19 @@ def generate_tests_from_contract(
     handler_excerpts_json, library_dynamic_sites_json, _priority_dummy = _dynamic_sites_jsons(
         lambda_path, library_paths, phase="contract_initial", branch_summary=None
     )
-    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
-        handler_excerpts_json,
-        library_dynamic_sites_json,
-        target_missing_branches_json,
-        extra_dynamic_calls_json=json.dumps(reachable_ctx.get("dynamic_calls") or [], ensure_ascii=False),
-    )
     existing_tests_summary_json = _existing_tests_summary_json(target_dir)
     previous_round_failure_json = json.dumps(previous_round_failure or {}, ensure_ascii=False)
     recursive_extractor_meta_json = json.dumps(reachable_ctx.get("meta") or {}, ensure_ascii=False)
     user_prompt = CONTRACT_TESTS_PROMPT_TEMPLATE.format(
         contract_json=contract_json,
-        library_branch_hints=lib_hints_json,
+
         business_source_context_json=business_source_context_json,
         library_function_source_context_json=library_function_source_context_json,
-        ast_branch_catalog_json=ast_branch_catalog_json,
+
         handler_excerpts_json=handler_excerpts_json,
         library_dynamic_sites_json=library_dynamic_sites_json,
         target_missing_branches_json=target_missing_branches_json,
-        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
+
         requirements=req_text or "(none)",
         existing_tests_summary_json=existing_tests_summary_json,
         previous_round_failure_json=previous_round_failure_json,
@@ -1475,9 +1836,9 @@ def generate_tests_from_contract(
             },
             ensure_ascii=False,
         ),
-        ast_branches_json=ast_branch_catalog_json,
+        ast_branches_json="{}",
         target_missing_branches_json=target_missing_branches_json,
-        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
+
         recursive_extractor_meta_json=recursive_extractor_meta_json,
     )
     messages = [
@@ -1546,20 +1907,9 @@ def generate_additional_tests(
     event_keys = _extract_event_key_strings(lambda_source)
     ast_summary = build_summary(lambda_path)
     branch_hints = ast_summary.get("branch_hints") or []
-    lib_hints_json = _library_branch_hints_json(lambda_path, library_paths or [], phase="additional")
     reachable_ctx = _recursive_reachable_context(lambda_path, library_paths, target_dir)
-    library_catalog = [
-        {
-            "file": x.get("source_path"),
-            "qualname": x.get("function"),
-            "branch_hints": x.get("branch_hints", []),
-        }
-        for x in (reachable_ctx.get("libraries") or [])
-        if isinstance(x, dict)
-    ]
     business_source_context_json = json.dumps(reachable_ctx.get("business") or {}, ensure_ascii=False)
     library_function_source_context_json = json.dumps(reachable_ctx.get("libraries") or [], ensure_ascii=False)
-    ast_branch_catalog_json = _ast_branch_catalog_json_from_reachable(branch_hints, reachable_ctx)
     handler_excerpts_json, library_dynamic_sites_json, priority_dynamic_sites_json = _dynamic_sites_jsons(
         lambda_path,
         library_paths,
@@ -1570,12 +1920,6 @@ def generate_additional_tests(
         branch_summary=branch_summary,
         reachable_ctx=reachable_ctx,
         round_idx=round_idx,
-    )
-    dynamic_reflection_clues_json = _dynamic_clues_summary_json(
-        handler_excerpts_json,
-        library_dynamic_sites_json,
-        target_missing_branches_json,
-        extra_dynamic_calls_json=json.dumps(reachable_ctx.get("dynamic_calls") or [], ensure_ascii=False),
     )
     bch = branch_coverage_hint if branch_coverage_hint is not None else {}
     branch_cov_json = json.dumps(bch, ensure_ascii=False)
@@ -1588,12 +1932,12 @@ def generate_additional_tests(
         event_keys=event_keys,
         business_source_context_json=business_source_context_json,
         library_function_source_context_json=library_function_source_context_json,
-        ast_branch_catalog_json=ast_branch_catalog_json,
+
         handler_excerpts_json=handler_excerpts_json,
-        library_branch_hints=lib_hints_json,
+
         library_dynamic_sites_json=library_dynamic_sites_json,
         target_missing_branches_json=target_missing_branches_json,
-        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
+
         priority_dynamic_block=priority_dynamic_block,
         branch_coverage_hint=branch_cov_json,
         previous_total_lines=previous_total_lines,
@@ -1614,9 +1958,9 @@ def generate_additional_tests(
             },
             ensure_ascii=False,
         ),
-        ast_branches_json=ast_branch_catalog_json,
+        ast_branches_json="{}",
         target_missing_branches_json=target_missing_branches_json,
-        dynamic_reflection_clues_json=dynamic_reflection_clues_json,
+
         recursive_extractor_meta_json=recursive_extractor_meta_json,
     )
     if approved_contract is not None:

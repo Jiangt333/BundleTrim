@@ -17,8 +17,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from .testcase_validation import validate_candidate_tests
 from .llm_test_generator import (
     DEFAULT_API_KEY,
-    generate_additional_tests,
     generate_initial_tests,
+    generate_targeted_additional_tests,
     generate_tests_from_contract,
 )
 from analysis.library_branch_report import build_branch_coverage_hint
@@ -463,6 +463,102 @@ def run_llm_contract_interactive_pipeline(
     )
 
 
+
+def _run_tracer_only(
+    entry_script: str,
+    library_paths: List[str],
+    logger: logging.Logger,
+) -> Tuple[Dict[str, set], Dict[str, Any], Dict[str, Any]]:
+    """Run Tracer alone (no trimming) to collect coverage + branch_summary."""
+    from core.tracer import Tracer
+
+    tracer = Tracer(entry_script, library_paths)
+    covered_lines = tracer.run_trace() or {}
+    branch_summary = getattr(tracer, "branch_summary", None) or {}
+
+    # Compute coverage_hint inline (same logic as _compute_coverage_hint in trim.py)
+    lib_abs = [os.path.abspath(p) for p in library_paths]
+    covered_files = []
+    for fpath, lines in covered_lines.items():
+        ap = os.path.abspath(fpath)
+        if not any(ap.startswith(lp) for lp in lib_abs):
+            continue
+        covered_files.append((ap, len(lines) if lines else 0))
+    covered_files.sort(key=lambda x: x[1])
+    coverage_hint = {
+        "num_files_in_lib": len(covered_files),
+        "num_nonzero_files": sum(1 for _, n in covered_files if n > 0),
+        "lowest_files": [{"file": f, "covered_lines": n} for f, n in covered_files[:30]],
+    }
+
+    return covered_lines, branch_summary, coverage_hint
+
+
+def _reachable_source_paths_from_ctx(full_ctx: Dict[str, Any]) -> Set[str]:
+    """从 full reachable context 的 library entries 提取所有 source_path（绝对路径）。"""
+    paths: Set[str] = set()
+    for entry in full_ctx.get("libraries") or []:
+        sp = entry.get("source_path")
+        if sp and isinstance(sp, str):
+            paths.add(os.path.abspath(sp))
+    return paths
+
+
+def _filter_branch_summary_to_reachable(
+    branch_summary: Dict[str, Any],
+    reachable_paths: Set[str],
+    logger: logging.Logger,
+) -> Dict[str, Any]:
+    """过滤 branch_summary，只保留 reachable_paths 中包含可达函数的文件的分支。
+
+    返回一个新的 branch_summary，totals 中的 missing_arcs 重新计算。
+    如果 reachable_paths 为空，返回原始 branch_summary（不做过滤）。
+    """
+    if not reachable_paths or not isinstance(branch_summary, dict):
+        return branch_summary
+
+    files = branch_summary.get("files") or {}
+    if not isinstance(files, dict):
+        return branch_summary
+
+    original_totals = branch_summary.get("totals") or {}
+    original_missing = int(original_totals.get("missing_arcs") or 0)
+    original_files = int(original_totals.get("files_measured") or 0)
+
+    filtered_files: Dict[str, Any] = {}
+    total_missing = 0
+    files_with_missing = 0
+
+    for fpath, info in files.items():
+        if not isinstance(info, dict):
+            continue
+        abs_path = os.path.abspath(str(fpath))
+        if abs_path not in reachable_paths:
+            continue
+        filtered_files[fpath] = info
+        nm = int(info.get("n_missing_branches") or 0)
+        if nm > 0:
+            files_with_missing += 1
+        total_missing += nm
+
+    filtered = {**branch_summary}
+    filtered["files"] = filtered_files
+    filtered["totals"] = {
+        "files_measured": len(filtered_files),
+        "files_with_missing_branches": files_with_missing,
+        "missing_arcs": total_missing,
+    }
+
+    if len(filtered_files) != original_files or total_missing != original_missing:
+        logger.info(
+            "[LLM gen] Branch summary filtered: %d/%d files, %d/%d missing_arcs (reachable only)",
+            len(filtered_files), original_files,
+            total_missing, original_missing,
+        )
+
+    return filtered
+
+
 def run_llm_trim_loop(
     target_dir: str,
     lambda_script: str,
@@ -473,22 +569,33 @@ def run_llm_trim_loop(
     use_test_contract: bool = False,
 ) -> None:
     """
-    Environment (optional tuning):
-      AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS (default 3) — stop after this many outer rounds without
-        improvement in weighted cumulative shrink (AST semantic stmts / nonempty lines / pkg exports).
-      AUTO_TRIMMER_LLM_IMPROVE_EPS (default 0.001) — min delta on composite_cumulative to count as improvement.
-      AUTO_TRIMMER_COMPOSITE_W_AST / _W_NONEMPTY / _W_ATTRS / _W_BYTES — weights (default 0.38 / 0.27 / 0.10 / 0.25, sum=1); if any set via env, all are renormalized to sum 1.
-      AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
-      AUTO_TRIMMER_MAX_TRIM_PASSES (default 1) — inner Tracer→HDD passes per outer round.
-      AUTO_TRIMMER_LLM_MAX_ROUNDS (default 1) — safety fuse on outer rounds.
+    Two-phase LLM-assisted trimming:
 
-    stop/no_improve is driven by composite_cumulative (includes bytes).
+    Phase A — Multi-round test generation with coverage feedback (Tracer only, no HDD/DCE):
+      Gen Round 1: LLM generates initial tests -> validate -> write data.json -> Tracer -> coverage
+      Gen Round 2+: Target uncovered branches -> LLM generates tests -> validate -> Tracer -> coverage
+      Stop when coverage plateaus or max rounds reached.
+
+    Phase B — Single trim pass with the final test suite.
+
+    Environment:
+      AUTO_TRIMMER_LLM_MAX_GEN_ROUNDS (default 5, fallback AUTO_TRIMMER_LLM_MAX_ROUNDS)
+        — max test-generation rounds.
+      AUTO_TRIMMER_LLM_GEN_NO_IMPROVE_ROUNDS (default 3, fallback AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS)
+        — stop gen loop after N rounds without coverage improvement.
+      AUTO_TRIMMER_LLM_MAX_NEW_TESTS (default 5) — cap new tests per LLM call.
+      AUTO_TRIMMER_MAX_TRIM_PASSES (default 1) — inner Tracer->HDD passes for the single trim.
     """
-    no_improve_rounds = _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3)
-    improve_eps = _env_float("AUTO_TRIMMER_LLM_IMPROVE_EPS", 0.001)
+    max_gen_rounds = _env_int(
+        "AUTO_TRIMMER_LLM_MAX_GEN_ROUNDS",
+        _env_int("AUTO_TRIMMER_LLM_MAX_ROUNDS", 5),
+    )
+    no_improve_limit = _env_int(
+        "AUTO_TRIMMER_LLM_GEN_NO_IMPROVE_ROUNDS",
+        _env_int("AUTO_TRIMMER_LLM_NO_IMPROVE_ROUNDS", 3),
+    )
     max_new_tests = _env_int("AUTO_TRIMMER_LLM_MAX_NEW_TESTS", 5)
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
-    max_rounds_fuse = _env_int("AUTO_TRIMMER_LLM_MAX_ROUNDS", 1)
 
     if not (DEFAULT_API_KEY or "").strip():
         logger.error(
@@ -498,9 +605,9 @@ def run_llm_trim_loop(
         raise SystemExit(1)
 
     contract_dict: Optional[Dict[str, Any]] = None
-    # Carries previous-round failure snapshot into next LLM prompt.
-    # Must be initialized before the initial generation call.
     last_round_failure_meta: Dict[str, Any] = {}
+    has_except_handlers = False
+
     if use_test_contract:
         from analysis.ast_event_summary import build_summary
         from .contract_schema import (
@@ -521,7 +628,6 @@ def run_llm_trim_loop(
         for line in repair_contract_path_semantics(contract_dict):
             logger.info("[LLM] Contract path repair: %s", line)
         ast_s = build_summary(lambda_script)
-        # Keep negative/expect_failure tests only when the handler has exception-catching branches.
         has_except_handlers = any(
             isinstance(bh, dict) and bh.get("kind") == "except"
             for bh in (ast_s.get("branch_hints") or [])
@@ -533,11 +639,8 @@ def run_llm_trim_loop(
         logger.info("[LLM] Loaded approved test contract; AST alignment OK.")
 
         if not has_except_handlers:
-            # User intent: only generate/keep negative tests when we actually have exception-catching branches.
             contract_dict["negative_tests"] = []
 
-    # Match validate_candidate_tests/testcase_validation semantics:
-    # allow negative/expect_failure tests only when the handler has exception-catching branches.
     def _is_expect_failure_test(t: Any) -> bool:
         if not isinstance(t, dict):
             return False
@@ -553,12 +656,31 @@ def run_llm_trim_loop(
         os.remove(data_path)
         logger.info("[LLM] Removed existing data.json (LLM starts from 0).")
 
+    # ====== Phase A: Multi-round test generation (Tracer only, no trimming) ======
+
+    logger.info("")
+    logger.info("=" * 72)
+    logger.info("%s", "阶段 A：多轮 LLM 测试生成（覆盖率反馈驱动）".center(72))
+    logger.info("=" * 72)
+    logger.info(
+        "[LLM gen] config: max_gen_rounds=%d no_improve_limit=%d max_new_tests=%d",
+        max_gen_rounds, no_improve_limit, max_new_tests,
+    )
+
+    # Compute reachable file set once (for filtering branch_summary to reachable-only)
+    from llm.llm_test_generator import _full_reachable_context
+    full_ctx = _full_reachable_context(lambda_script, library_paths, target_dir)
+    reachable_source_paths = _reachable_source_paths_from_ctx(full_ctx)
+    logger.info("[LLM gen] Reachable library source files: %d", len(reachable_source_paths))
+
+    # --- Gen Round 1: Initial tests ---
     logger.info("")
     logger.info("*" * 72)
-    logger.info("%s", "初始化 · LLM 从零生成首轮 data.json".center(72))
+    logger.info("%s", "Gen Round 1 · LLM 从零生成初始 data.json".center(72))
     logger.info("*" * 72)
+
     if use_test_contract and contract_dict is not None:
-        logger.info("[LLM] Generating initial tests from approved contract...")
+        logger.info("[LLM gen] Generating initial tests from approved contract...")
         initial_tests = generate_tests_from_contract(
             lambda_script,
             contract_dict,
@@ -570,7 +692,7 @@ def run_llm_trim_loop(
             previous_round_failure=last_round_failure_meta,
         )
     else:
-        logger.info("[LLM] Generating initial tests from scratch...")
+        logger.info("[LLM gen] Generating initial tests from scratch...")
         initial_tests = generate_initial_tests(
             lambda_script,
             requirements_path,
@@ -583,6 +705,7 @@ def run_llm_trim_loop(
 
     if use_test_contract and contract_dict is not None and not has_except_handlers:
         initial_tests = [t for t in initial_tests if not _is_expect_failure_test(t)]
+
     tests_for_data = initial_tests
     if contract_dict is not None:
         from support.fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
@@ -593,38 +716,174 @@ def run_llm_trim_loop(
     data_obj = {"tests": tests_for_data}
     with open(data_path, "w", encoding="utf-8") as f:
         json.dump(data_obj, f, ensure_ascii=False, indent=2)
-    logger.info(f"[LLM] Wrote initial data.json tests={len(initial_tests)}")
+    logger.info("[LLM gen] Wrote initial data.json tests=%d", len(initial_tests))
 
     for t in initial_tests:
         name = t.get("name", "<?>")
         keys = _event_keys_from_test(t)
         fp = _fingerprint_event(t)
-        logger.info(f"[LLM]   [INIT] name={name} event_keys={keys} fp={fp}")
+        logger.info("[LLM gen]   [INIT] name=%s event_keys=%s fp=%s", name, keys, fp)
 
     ok, msg = validate_candidate_tests(target_dir, entry_script, initial_tests, contract=contract_dict)
     if not ok:
-        logger.error("[LLM] Initial tests validation failed: %s", msg)
+        logger.error("[LLM gen] Initial tests validation failed: %s", msg)
         raise SystemExit(1)
 
-    excl = {os.path.basename(entry_script), "lambda.py", "lambda_autotrim_entry.py"}
-    # Default weights sum to 1.0: AST (structure) > nonempty ≈ bytes > pkg exports (API surface).
-    w_ast = _env_float("AUTO_TRIMMER_COMPOSITE_W_AST", 0.38)
-    w_nonempty = _env_float("AUTO_TRIMMER_COMPOSITE_W_NONEMPTY", 0.27)
-    w_attrs = _env_float("AUTO_TRIMMER_COMPOSITE_W_ATTRS", 0.10)
-    w_bytes = _env_float("AUTO_TRIMMER_COMPOSITE_W_BYTES", 0.25)
-    w_sum = w_ast + w_nonempty + w_attrs + w_bytes
-    if w_sum <= 0:
-        w_ast, w_nonempty, w_attrs, w_bytes = 0.38, 0.27, 0.10, 0.25
-        w_sum = w_ast + w_nonempty + w_attrs + w_bytes
-    w_ast, w_nonempty, w_attrs, w_bytes = (
-        w_ast / w_sum,
-        w_nonempty / w_sum,
-        w_attrs / w_sum,
-        w_bytes / w_sum,
+    # Run Tracer for baseline coverage
+    logger.info("[LLM gen] Running Tracer for baseline coverage...")
+    covered_lines, branch_summary_raw, coverage_hint = _run_tracer_only(
+        entry_script, library_paths, logger,
+    )
+    branch_summary = _filter_branch_summary_to_reachable(
+        branch_summary_raw, reachable_source_paths, logger,
+    )
+    prev_total_lines = _coverage_total_lines(covered_lines)
+    best_coverage_total_lines = prev_total_lines
+    cov_nz = int(coverage_hint.get("num_nonzero_files") or 0)
+
+    prev_missing = 0
+    branch_totals = branch_summary.get("totals") or {}
+    if isinstance(branch_totals, dict):
+        prev_missing = int(branch_totals.get("missing_arcs") or 0)
+    best_missing = prev_missing
+    no_improve = 0
+
+    logger.info(
+        "[LLM gen] Gen Round 1 done. Covered lines=%d, nonzero_files=%d, missing_branch_arcs=%d",
+        prev_total_lines, cov_nz, prev_missing,
     )
 
+    # --- Gen Round 2+: Targeted tests ---
+    for gen_round in range(2, max_gen_rounds + 1):
+        _log_round_separator(logger, gen_round, "测试生成（Tracer 覆盖率反馈，不瘦身）")
+
+        with open(data_path, "r", encoding="utf-8") as f:
+            current_data = json.load(f)
+        existing_tests = current_data.get("tests", [])
+        if not isinstance(existing_tests, list):
+            existing_tests = []
+
+        logger.info(
+            "[LLM gen] Gen Round %d | 覆盖基线: total_lines=%d nonzero_files=%d missing_arcs=%d",
+            gen_round, prev_total_lines, cov_nz, best_missing,
+        )
+
+        # Generate targeted tests for uncovered branches
+        branch_cov_hint = build_branch_coverage_hint(branch_summary)
+        new_tests = generate_targeted_additional_tests(
+            lambda_path=lambda_script,
+            existing_tests=existing_tests,
+            requirements_path=requirements_path,
+            previous_total_lines=prev_total_lines,
+            previous_nonzero_files=cov_nz,
+            best_total_lines=best_coverage_total_lines,
+            max_new_tests=max_new_tests,
+            approved_contract=contract_dict,
+            library_paths=library_paths,
+            branch_coverage_hint=branch_cov_hint,
+            branch_summary=branch_summary,
+            target_dir=target_dir,
+            round_idx=gen_round,
+            previous_round_failure=last_round_failure_meta,
+        )
+
+        if not new_tests:
+            logger.info("[LLM gen] Gen Round %d: LLM 未产出新用例，停止生成。", gen_round)
+            break
+
+        logger.info("[LLM gen] Gen Round %d: LLM 候选新用例 %d 条", gen_round, len(new_tests))
+        for t in new_tests:
+            name = t.get("name", "<?>")
+            keys = _event_keys_from_test(t)
+            fp = _fingerprint_event(t)
+            logger.info("[LLM gen]   [CAND] name=%s event_keys=%s fp=%s", name, keys, fp)
+
+        # Validate new tests
+        ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests, contract=contract_dict)
+        if not ok:
+            logger.warning("[LLM gen] Gen Round %d: 候选用例预校验失败: %s — 本批不写入。", gen_round, msg)
+            last_round_failure_meta = {"failure_reason": msg}
+            no_improve += 1
+            if no_improve >= no_improve_limit:
+                logger.info("[LLM gen] 连续 %d 轮覆盖率未提升，停止生成。", no_improve_limit)
+                break
+            continue
+
+        # Append to data.json
+        next_tests = existing_tests + new_tests
+        if contract_dict is not None:
+            from support.fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
+
+            materialize_fixtures(contract_dict, target_dir)
+            next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
+
+        if use_test_contract and contract_dict is not None and not has_except_handlers:
+            next_tests = [t for t in next_tests if not _is_expect_failure_test(t)]
+
+        current_data["tests"] = next_tests
+        with open(data_path, "w", encoding="utf-8") as f:
+            json.dump(current_data, f, ensure_ascii=False, indent=2)
+        logger.info(
+            "[LLM gen] Gen Round %d: 已采纳新用例=%d，累计用例=%d",
+            gen_round, len(new_tests), len(current_data["tests"]),
+        )
+
+        # Run Tracer for updated coverage
+        logger.info("[LLM gen] Gen Round %d: Running Tracer for updated coverage...", gen_round)
+        covered_lines, branch_summary_raw, coverage_hint = _run_tracer_only(
+            entry_script, library_paths, logger,
+        )
+        branch_summary = _filter_branch_summary_to_reachable(
+            branch_summary_raw, reachable_source_paths, logger,
+        )
+        cur_total_lines = _coverage_total_lines(covered_lines)
+        best_coverage_total_lines = max(best_coverage_total_lines, cur_total_lines)
+        cov_nz = int(coverage_hint.get("num_nonzero_files") or 0)
+
+        branch_totals = branch_summary.get("totals") or {}
+        current_missing = int(branch_totals.get("missing_arcs") or 0) if isinstance(branch_totals, dict) else 0
+
+        # Check coverage improvement
+        if current_missing < best_missing:
+            improvement = best_missing - current_missing
+            logger.info(
+                "[LLM gen] Gen Round %d: 覆盖率提升! missing_arcs %d → %d (-%d), covered_lines=%d",
+                gen_round, best_missing, current_missing, improvement, cur_total_lines,
+            )
+            best_missing = current_missing
+            prev_total_lines = cur_total_lines
+            no_improve = 0
+        else:
+            no_improve += 1
+            prev_total_lines = cur_total_lines
+            logger.info(
+                "[LLM gen] Gen Round %d: 覆盖率未提升 (missing_arcs=%d, no_improve=%d/%d)",
+                gen_round, current_missing, no_improve, no_improve_limit,
+            )
+            if no_improve >= no_improve_limit:
+                logger.info("[LLM gen] 连续 %d 轮覆盖率未提升，停止生成。", no_improve_limit)
+                break
+
+        last_round_failure_meta = {}
+
+    n_tests_final, test_names_final = _load_tests_summary(data_path)
+    logger.info(
+        "[LLM gen] 阶段 A 结束. 最终 missing_arcs=%d, 总用例数=%d, 用例: %s",
+        best_missing,
+        n_tests_final,
+        ", ".join(test_names_final[:20]) + (" ..." if len(test_names_final) > 20 else ""),
+    )
+
+    # ====== Phase B: Single trim pass ======
+
+    logger.info("")
+    logger.info("=" * 72)
+    logger.info("%s", "阶段 B：使用最终测试集进行单轮瘦身".center(72))
+    logger.info("=" * 72)
+
+    excl = {os.path.basename(entry_script), "lambda.py", "lambda_autotrim_entry.py"}
     bytes_before = total_py_bytes(target_dir, exclude_names=excl)
-    initial_py_bytes = bytes_before  # 累计字节分母（计入综合加权）
+    initial_py_bytes = bytes_before
     lines_before, nonempty_lines_before = total_py_lines(target_dir, exclude_names=excl)
     initial_py_lines = lines_before
     initial_nonempty_lines = nonempty_lines_before
@@ -633,443 +892,136 @@ def run_llm_trim_loop(
     attrs_before_count = total_exported_attributes_count(library_paths)
     initial_attrs = attrs_before_count
 
-    no_improve = 0
-    best_bytes = bytes_before
-    best_composite: Optional[float] = None  # weighted cumulative shrink vs initial (incl. bytes)
-    best_coverage_total_lines = 0
-    prev_cov_lines: Optional[int] = None
-    prev_cov_nz: Optional[int] = None
-    last_llm_accepted: List[Dict[str, Any]] = []  # 本轮开头采纳的 LLM 新用例（round>=2，供 log）
-    last_coverage_hint: Dict[str, Any] = {}
-    last_branch_coverage_hint: Dict[str, Any] = {}
-    last_branch_summary: Dict[str, Any] = {}
-    last_prev_total_lines = 0
+    logger.info("[LLM trim] 基线: total_py_bytes=%d, nonempty_lines=%d, ast_stmts=%d, pkg_attrs=%d",
+                initial_py_bytes, initial_nonempty_lines, initial_ast_stmts, initial_attrs)
 
-    logger.info(
-        "[LLM] Loop config: no_improve_rounds=%d improve_eps=%g max_new_tests=%d max_trim_passes=%d max_rounds_fuse=%d",
-        no_improve_rounds,
-        improve_eps,
-        max_new_tests,
-        max_trim_passes,
-        max_rounds_fuse,
-    )
-    logger.info("[LLM] baseline total_py_bytes=%d (计入综合加权)", initial_py_bytes)
-    logger.info(
-        "[LLM] baseline metrics: nonempty_lines=%d ast_semantic_stmts=%d pkg_export_attrs=%d "
-        "| composite weights: ast=%.4f nonempty=%.4f attrs=%.4f bytes=%.4f",
-        initial_nonempty_lines,
-        initial_ast_stmts,
-        initial_attrs,
-        w_ast,
-        w_nonempty,
-        w_attrs,
-        w_bytes,
+    success, artifacts = run_trim_passes(
+        lambda_script=lambda_script,
+        entry_script=entry_script,
+        library_paths=library_paths,
+        logger=logger,
+        max_trim_passes=max_trim_passes,
     )
 
-    for round_idx in range(1, max_rounds_fuse + 1):
-        _log_round_separator(logger, round_idx, "开始")
+    if not success:
+        fail_ost = artifacts.get("oracle_stats") or {}
+        fail_att = int(fail_ost.get("attempts", 0) or 0)
+        fail_strict = int(fail_ost.get("pass_strict", 0) or 0)
+        fail_nonzero = int(fail_ost.get("fail_nonzero", 0) or 0)
+        fail_to = int(fail_ost.get("timeouts", 0) or 0)
+        fail_nb = int(fail_ost.get("nonblocking_failures", 0) or 0)
+        fail_strict_rate = (fail_strict / fail_att) if fail_att else 0.0
+        fail_to_rate = (fail_to / fail_att) if fail_att else 0.0
+        fail_cov = artifacts.get("coverage_hint") or {}
+        fail_cov_total = _coverage_total_lines(artifacts.get("pass_covered") or {})
+        fail_cov_nz = int(fail_cov.get("num_nonzero_files") or 0)
+        fail_cov_lib = int(fail_cov.get("num_files_in_lib") or 0)
+        failure_reason = str(artifacts.get("failure_reason") or "unknown")
+        failure_class = str(artifacts.get("failure_class") or "unknown")
+        failed_case = str(artifacts.get("failed_case_name") or "")
+        failed_exc = str(artifacts.get("failed_exception_type") or "")
+        failed_loc = str(artifacts.get("failed_trace_file_line") or "")
+        block_decision = str(artifacts.get("block_decision") or "rollback")
 
-        if round_idx >= 2:
-            _log_round_separator(logger, round_idx, "LLM 生成本轮用例（trim 前）")
-            with open(data_path, "r", encoding="utf-8") as f:
-                current_data = json.load(f)
-            existing_tests = current_data.get("tests", [])
-            if not isinstance(existing_tests, list):
-                existing_tests = []
-
-            logger.info(
-                "[LLM] 第 %d 轮 | 调用 LLM 前的覆盖基线: total_lines=%d nonzero_files=%d (将写入 prompt)",
-                round_idx,
-                last_prev_total_lines,
-                int(last_coverage_hint.get("num_nonzero_files") or 0),
-            )
-            logger.info("[LLM] 第 %d 轮 | Generating additional tests (before trim)...", round_idx)
-            new_tests = generate_additional_tests(
-                lambda_path=lambda_script,
-                existing_tests=existing_tests,
-                requirements_path=requirements_path,
-                coverage_hint=last_coverage_hint,
-                previous_total_lines=last_prev_total_lines,
-                previous_nonzero_files=last_coverage_hint.get("num_nonzero_files", 0),
-                best_total_lines=best_coverage_total_lines,
-                max_new_tests=max_new_tests,
-                approved_contract=contract_dict,
-                library_paths=library_paths,
-                branch_coverage_hint=last_branch_coverage_hint,
-                branch_summary=last_branch_summary,
-                target_dir=target_dir,
-                round_idx=round_idx,
-                previous_round_failure=last_round_failure_meta,
-            )
-            if not new_tests:
-                logger.info("[LLM] 第 %d 轮 | LLM 未产出有效新用例；本轮 trim 仍使用当前套件。", round_idx)
-                last_llm_accepted = []
-            else:
-                logger.info("[LLM] 第 %d 轮 | LLM 候选新用例: %d 条", round_idx, len(new_tests))
-                for t in new_tests:
-                    name = t.get("name", "<?>")
-                    keys = _event_keys_from_test(t)
-                    fp = _fingerprint_event(t)
-                    logger.info(f"[LLM]   [CAND] name={name} event_keys={keys} fp={fp}")
-
-                ok, msg = validate_candidate_tests(target_dir, entry_script, new_tests, contract=contract_dict)
-                if not ok:
-                    logger.warning(
-                        "[LLM] 第 %d 轮 | 候选用例预校验失败: %s — 本批不写入 data.json。",
-                        round_idx,
-                        msg,
-                    )
-                    last_llm_accepted = []
-                else:
-                    next_tests = existing_tests + new_tests
-                    if contract_dict is not None:
-                        from support.fixture_materializer import materialize_and_resolve_tests, materialize_fixtures
-
-                        materialize_fixtures(contract_dict, target_dir)
-                        next_tests = materialize_and_resolve_tests(next_tests, contract_dict, target_dir)
-
-                    if use_test_contract and contract_dict is not None and not has_except_handlers:
-                        next_tests = [t for t in next_tests if not _is_expect_failure_test(t)]
-
-                    current_data["tests"] = next_tests
-                    with open(data_path, "w", encoding="utf-8") as f:
-                        json.dump(current_data, f, ensure_ascii=False, indent=2)
-                    last_llm_accepted = list(new_tests)
-                    logger.info(
-                        "[LLM] 第 %d 轮 | 已采纳 LLM 新用例=%d 条，累计用例=%d",
-                        round_idx,
-                        len(new_tests),
-                        len(current_data["tests"]),
-                    )
-
-        n_tests, test_names = _load_tests_summary(data_path)
-        logger.info(
-            "[LLM] 第 %d 轮 | 当前 data.json 用例数=%d | 用例名: %s",
-            round_idx,
-            n_tests,
-            ", ".join(test_names[:20]) + (" ..." if len(test_names) > 20 else ""),
+        _log_round_separator(logger, 1, "瘦身失败 · 指标快照")
+        logger.error(
+            "[LLM trim] HDD oracle(失败快照): attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
+            "nonblocking_failures=%d | strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
+            fail_att, fail_strict, fail_nonzero, fail_to, fail_nb,
+            fail_strict_rate * 100.0, fail_to_rate * 100.0,
         )
-        if last_llm_accepted:
-            acc_names = [str(t.get("name", "<?>")) for t in last_llm_accepted]
-            logger.info(
-                "[LLM] 第 %d 轮 | 其中本轮开头 LLM 新增并已采纳 %d 条: %s",
-                round_idx,
-                len(last_llm_accepted),
-                ", ".join(acc_names[:15]) + (" ..." if len(acc_names) > 15 else ""),
-            )
+        logger.error(
+            "[LLM trim] 覆盖率(失败快照): 覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
+            fail_cov_total, fail_cov_nz, fail_cov_lib,
+        )
+        logger.error(
+            "[LLM trim] 失败判定: failure_class=%s block_decision=%s failed_case=%s "
+            "failed_exception=%s failed_location=%s",
+            failure_class, block_decision,
+            failed_case or "n/a", failed_exc or "n/a", failed_loc or "n/a",
+        )
+        logger.error("[LLM trim] 失败原因定位(原始摘要): %s", failure_reason[:1500])
+        return
 
-        success, artifacts = run_trim_passes(
-            lambda_script=lambda_script,
-            entry_script=entry_script,
-            library_paths=library_paths,
-            logger=logger,
-            max_trim_passes=max_trim_passes,
-        )
-        if not success:
-            fail_ost = artifacts.get("oracle_stats") or {}
-            fail_att = int(fail_ost.get("attempts", 0) or 0)
-            fail_strict = int(fail_ost.get("pass_strict", 0) or 0)
-            fail_nonzero = int(fail_ost.get("fail_nonzero", 0) or 0)
-            fail_to = int(fail_ost.get("timeouts", 0) or 0)
-            fail_nb = int(fail_ost.get("nonblocking_failures", 0) or 0)
-            fail_strict_rate = (fail_strict / fail_att) if fail_att else 0.0
-            fail_to_rate = (fail_to / fail_att) if fail_att else 0.0
-            fail_cov = artifacts.get("coverage_hint") or {}
-            fail_cov_total = _coverage_total_lines(artifacts.get("pass_covered") or {})
-            fail_cov_nz = int(fail_cov.get("num_nonzero_files") or 0)
-            fail_cov_lib = int(fail_cov.get("num_files_in_lib") or 0)
-            failure_reason = str(artifacts.get("failure_reason") or "unknown")
-            failure_class = str(artifacts.get("failure_class") or "unknown")
-            failed_case = str(artifacts.get("failed_case_name") or "")
-            failed_exc = str(artifacts.get("failed_exception_type") or "")
-            failed_loc = str(artifacts.get("failed_trace_file_line") or "")
-            block_decision = str(artifacts.get("block_decision") or "rollback")
+    # Collect post-trim metrics
+    bytes_after = total_py_bytes(target_dir, exclude_names=excl)
+    lines_after, nonempty_lines_after = total_py_lines(target_dir, exclude_names=excl)
+    ast_after = total_ast_semantic_stmt_count(target_dir, exclude_names=excl)
+    attrs_after_count = total_exported_attributes_count(library_paths)
 
-            _log_round_separator(logger, round_idx, "本轮 trim 失败 · 指标快照")
-            logger.error(
-                "[LLM] 第 %d 轮 | HDD oracle(失败快照): attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
-                "nonblocking_failures=%d | strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
-                round_idx,
-                fail_att,
-                fail_strict,
-                fail_nonzero,
-                fail_to,
-                fail_nb,
-                fail_strict_rate * 100.0,
-                fail_to_rate * 100.0,
-            )
-            logger.error(
-                "[LLM] 第 %d 轮 | 覆盖率(失败快照): 覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
-                round_idx,
-                fail_cov_total,
-                fail_cov_nz,
-                fail_cov_lib,
-            )
-            logger.error(
-                "[LLM] 第 %d 轮 | 失败判定: failure_class=%s block_decision=%s failed_case=%s "
-                "failed_exception=%s failed_location=%s",
-                round_idx,
-                failure_class,
-                block_decision,
-                failed_case or "n/a",
-                failed_exc or "n/a",
-                failed_loc or "n/a",
-            )
-            logger.error(
-                "[LLM] 第 %d 轮 | 失败原因定位(原始摘要): %s",
-                round_idx,
-                failure_reason[:1500],
-            )
-            last_round_failure_meta = {
-                "failure_reason": failure_reason,
-                "failure_class": failure_class,
-                "failed_case_name": failed_case,
-                "failed_exception_type": failed_exc,
-                "failed_trace_file_line": failed_loc,
-                "block_decision": block_decision,
-            }
-            logger.error("[LLM] Trim round failed; stop.")
-            break
+    trim_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
+    cumulative_ratio = (initial_py_bytes - bytes_after) / initial_py_bytes if initial_py_bytes else 0.0
+    trim_lines_ratio = (lines_before - lines_after) / lines_before if lines_before else 0.0
+    trim_nonempty_ratio = (
+        (nonempty_lines_before - nonempty_lines_after) / nonempty_lines_before
+        if nonempty_lines_before else 0.0
+    )
+    trim_ast_ratio = (ast_before - ast_after) / ast_before if ast_before else 0.0
+    trim_attr_ratio = (
+        (attrs_before_count - attrs_after_count) / attrs_before_count
+        if attrs_before_count else 0.0
+    )
 
-        bytes_after = total_py_bytes(target_dir, exclude_names=excl)
-        lines_after, nonempty_lines_after = total_py_lines(target_dir, exclude_names=excl)
-        ast_after = total_ast_semantic_stmt_count(target_dir, exclude_names=excl)
-        attrs_after_count = total_exported_attributes_count(library_paths)
-
-        round_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
-        cumulative_ratio = (initial_py_bytes - bytes_after) / initial_py_bytes if initial_py_bytes else 0.0
-        round_lines_ratio = (lines_before - lines_after) / lines_before if lines_before else 0.0
-        cumulative_lines_ratio = (
-            (initial_py_lines - lines_after) / initial_py_lines if initial_py_lines else 0.0
-        )
-        round_nonempty_ratio = (
-            (nonempty_lines_before - nonempty_lines_after) / nonempty_lines_before
-            if nonempty_lines_before
-            else 0.0
-        )
-        cumulative_nonempty_ratio = (
-            (initial_nonempty_lines - nonempty_lines_after) / initial_nonempty_lines
-            if initial_nonempty_lines
-            else 0.0
-        )
-        round_ast_ratio = (ast_before - ast_after) / ast_before if ast_before else 0.0
-        cumulative_ast_ratio = (
-            (initial_ast_stmts - ast_after) / initial_ast_stmts if initial_ast_stmts else 0.0
-        )
-        round_attr_ratio = (
-            (attrs_before_count - attrs_after_count) / attrs_before_count
-            if attrs_before_count
-            else 0.0
-        )
-        cumulative_attr_ratio = (
-            (initial_attrs - attrs_after_count) / initial_attrs if initial_attrs else 0.0
-        )
-
-        composite_cumulative = _composite_cumulative_shrink(
-            initial_ast_stmts,
-            ast_after,
-            initial_nonempty_lines,
-            nonempty_lines_after,
-            initial_attrs,
-            attrs_after_count,
-            initial_py_bytes,
-            bytes_after,
-            w_ast,
-            w_nonempty,
-            w_attrs,
-            w_bytes,
-        )
-        round_bytes_ratio = (bytes_before - bytes_after) / bytes_before if bytes_before else 0.0
-        round_composite = (
-            w_ast * round_ast_ratio
-            + w_nonempty * round_nonempty_ratio
-            + w_attrs * round_attr_ratio
-            + w_bytes * round_bytes_ratio
-        )
-
-        coverage_hint = artifacts.get("coverage_hint") or {}
-        prev_total_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
-        cov_nz = int(coverage_hint.get("num_nonzero_files") or 0)
-        cov_lib_files = int(coverage_hint.get("num_files_in_lib") or 0)
-
-        best_coverage_total_lines = max(best_coverage_total_lines, prev_total_lines)
-        last_coverage_hint = dict(coverage_hint)
-        last_branch_coverage_hint = build_branch_coverage_hint(artifacts.get("branch_summary"))
-        last_branch_summary = artifacts.get("branch_summary") or {}
-        last_round_failure_meta = {}
-        last_prev_total_lines = prev_total_lines
-
-        _log_round_separator(logger, round_idx, "本轮 trim 结束 · 覆盖率与瘦身率")
-        logger.info(
-            "[LLM] 第 %d 轮 | 瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d bytes)",
-            round_idx,
-            round_ratio * 100.0,
-            bytes_before,
-            bytes_after,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 瘦身率(相对 baseline 累计): %.4f%%  (baseline=%d -> now=%d bytes, 已减 %d bytes)",
-            round_idx,
-            cumulative_ratio * 100.0,
-            initial_py_bytes,
-            bytes_after,
-            max(0, initial_py_bytes - bytes_after),
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 行瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d lines)",
-            round_idx,
-            round_lines_ratio * 100.0,
-            lines_before,
-            lines_after,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 非空行瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d nonempty_lines)",
-            round_idx,
-            round_nonempty_ratio * 100.0,
-            nonempty_lines_before,
-            nonempty_lines_after,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | AST 语义语句瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d stmts)",
-            round_idx,
-            round_ast_ratio * 100.0,
-            ast_before,
-            ast_after,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | AST 语义语句瘦身率(相对 baseline 累计): %.4f%%",
-            round_idx,
-            cumulative_ast_ratio * 100.0,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 包导出名数瘦身率(本轮): %.4f%%  (round_start=%d -> round_end=%d export_names)",
-            round_idx,
-            round_attr_ratio * 100.0,
-            attrs_before_count,
-            attrs_after_count,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 包导出名数瘦身率(相对 baseline 累计): %.4f%%",
-            round_idx,
-            cumulative_attr_ratio * 100.0,
-        )
-        logger.info(
-            "[LLM] 第 %d 轮 | 综合瘦身(本轮加权): %.6f | 综合瘦身(相对 baseline 累计加权): %.6f",
-            round_idx,
-            round_composite,
-            composite_cumulative,
-        )
-
-        ost = artifacts.get("oracle_stats") or {}
-        o_att = int(ost.get("attempts", 0) or 0)
-        o_strict = int(ost.get("pass_strict", 0) or 0)
-        o_fail = int(ost.get("fail_nonzero", 0) or 0)
-        o_to = int(ost.get("timeouts", 0) or 0)
-        o_nb = int(ost.get("nonblocking_failures", 0) or 0)
-        strict_rate = (o_strict / o_att) if o_att else 0.0
-        timeout_rate = (o_to / o_att) if o_att else 0.0
-        logger.info(
-            "[LLM] 第 %d 轮 | HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d nonblocking_failures=%d "
-            "| strict_ok_rate=%.4f%% timeout_rate=%.4f%% (timeout 不阻断整轮，但当前 trial 仍回滚)",
-            round_idx,
-            o_att,
-            o_strict,
-            o_fail,
-            o_to,
-            o_nb,
-            strict_rate * 100.0,
-            timeout_rate * 100.0,
-        )
-
-        logger.info(
-            "[LLM] 第 %d 轮 | 覆盖率(Tracer, 当前 data.json 全量用例): "
-            "覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
-            round_idx,
-            prev_total_lines,
-            cov_nz,
-            cov_lib_files,
-        )
-        if prev_cov_lines is not None:
-            d_lines = prev_total_lines - prev_cov_lines
-            d_nz = cov_nz - (prev_cov_nz or 0)
-            logger.info(
-                "[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: Δ覆盖行实例=%+d | Δ非零覆盖文件=%+d",
-                round_idx,
-                d_lines,
-                d_nz,
-            )
-        else:
-            logger.info("[LLM] 第 %d 轮 | 相对上一轮覆盖率变化: (第一轮，无上一轮可比)", round_idx)
-
-        logger.info(
-            "[LLM] 第 %d 轮 | 历史最佳 total_py_bytes=%d | 历史最佳 composite_cumulative=%s | "
-            "本 no_improve 计数将在本段后更新",
-            round_idx,
-            best_bytes,
-            f"{best_composite:.6f}" if best_composite is not None else "n/a",
-        )
-
-        # Stop driver: weighted cumulative shrink vs initial (含 bytes)
-        meaningful_round = improve_eps <= 0 or round_composite >= improve_eps
-        if best_composite is None:
-            best_composite = composite_cumulative
-            if bytes_after < best_bytes:
-                best_bytes = bytes_after
-            no_improve = 0
-            logger.info(
-                "[LLM] 第 %d 轮 | 初始化综合瘦身基线: composite_cumulative=%.6f (本轮加权=%.6f, meaningful_round=%s)",
-                round_idx,
-                composite_cumulative,
-                round_composite,
-                meaningful_round,
-            )
-        elif composite_cumulative > best_composite + improve_eps:
-            best_composite = composite_cumulative
-            if bytes_after < best_bytes:
-                best_bytes = bytes_after
-            no_improve = 0
-            logger.info(
-                "[LLM] 第 %d 轮 | 刷新综合瘦身最佳: composite_cumulative=%.6f (本轮加权=%.6f), "
-                "best_bytes=%d, no_improve 归零",
-                round_idx,
-                best_composite,
-                round_composite,
-                best_bytes,
-            )
-        else:
-            no_improve += 1
-            logger.info(
-                "[LLM] 第 %d 轮 | 未刷新综合瘦身最佳 best_composite=%.6f, no_improve=%d/%d "
-                "(本轮加权=%.6f, meaningful_round=%s, bytes 本轮=%.4f%%)",
-                round_idx,
-                best_composite,
-                no_improve,
-                no_improve_rounds,
-                round_composite,
-                meaningful_round,
-                round_ratio * 100.0,
-            )
-
-        prev_cov_lines = prev_total_lines
-        prev_cov_nz = cov_nz
-        bytes_before = bytes_after
-        lines_before = lines_after
-        nonempty_lines_before = nonempty_lines_after
-        ast_before = ast_after
-        attrs_before_count = attrs_after_count
-
-        _log_round_separator(logger, round_idx, "本段结束")
-
-        if no_improve >= no_improve_rounds:
-            logger.info(
-                "[LLM] 停止: 连续 %d 轮未提升综合瘦身(加权累计) best_composite=%.6f.",
-                no_improve_rounds,
-                best_composite if best_composite is not None else 0.0,
-            )
-            break
-
+    _log_round_separator(logger, 1, "瘦身完成 · 最终指标")
     logger.info(
-        "[LLM] Outer loop finished. Final best total_py_bytes=%d (历史最小), best_composite=%s",
-        best_bytes,
-        f"{best_composite:.6f}" if best_composite is not None else "n/a",
+        "[LLM trim] 瘦身率(bytes): %.4f%%  (%d → %d, 已减 %d bytes)",
+        trim_ratio * 100.0, bytes_before, bytes_after,
+        max(0, bytes_before - bytes_after),
+    )
+    logger.info(
+        "[LLM trim] 瘦身率(相对基线累计): %.4f%%  (baseline=%d → now=%d)",
+        cumulative_ratio * 100.0, initial_py_bytes, bytes_after,
+    )
+    logger.info(
+        "[LLM trim] 行瘦身率: %.4f%%  (%d → %d lines)",
+        trim_lines_ratio * 100.0, lines_before, lines_after,
+    )
+    logger.info(
+        "[LLM trim] 非空行瘦身率: %.4f%%  (%d → %d nonempty_lines)",
+        trim_nonempty_ratio * 100.0, nonempty_lines_before, nonempty_lines_after,
+    )
+    logger.info(
+        "[LLM trim] AST 语义语句瘦身率: %.4f%%  (%d → %d stmts)",
+        trim_ast_ratio * 100.0, ast_before, ast_after,
+    )
+    logger.info(
+        "[LLM trim] 包导出名数瘦身率: %.4f%%  (%d → %d export_names)",
+        trim_attr_ratio * 100.0, attrs_before_count, attrs_after_count,
+    )
+
+    ost = artifacts.get("oracle_stats") or {}
+    o_att = int(ost.get("attempts", 0) or 0)
+    o_strict = int(ost.get("pass_strict", 0) or 0)
+    o_fail = int(ost.get("fail_nonzero", 0) or 0)
+    o_to = int(ost.get("timeouts", 0) or 0)
+    o_nb = int(ost.get("nonblocking_failures", 0) or 0)
+    strict_rate = (o_strict / o_att) if o_att else 0.0
+    timeout_rate = (o_to / o_att) if o_att else 0.0
+    logger.info(
+        "[LLM trim] HDD oracle: attempts=%d pass_strict=%d fail_nonzero=%d timeouts=%d "
+        "nonblocking_failures=%d | strict_ok_rate=%.4f%% timeout_rate=%.4f%%",
+        o_att, o_strict, o_fail, o_to, o_nb,
+        strict_rate * 100.0, timeout_rate * 100.0,
+    )
+
+    trim_coverage_hint = artifacts.get("coverage_hint") or {}
+    trim_cov_lines = _coverage_total_lines(artifacts.get("pass_covered") or {})
+    trim_cov_nz = int(trim_coverage_hint.get("num_nonzero_files") or 0)
+    trim_cov_lib = int(trim_coverage_hint.get("num_files_in_lib") or 0)
+    logger.info(
+        "[LLM trim] 覆盖率(Tracer): 覆盖行实例总数=%d | 库内有行覆盖文件数=%d / 库内统计文件数=%d",
+        trim_cov_lines, trim_cov_nz, trim_cov_lib,
+    )
+
+    logger.info("")
+    logger.info("=" * 72)
+    logger.info("%s", "LLM 流程完成".center(72))
+    logger.info("=" * 72)
+    logger.info(
+        "[LLM] 最终结果: total_py_bytes=%d (%.4f%%), nonempty_lines=%d, missing_branch_arcs=%d, tests=%d",
+        bytes_after,
+        cumulative_ratio * 100.0,
+        nonempty_lines_after,
+        best_missing,
+        n_tests_final,
     )

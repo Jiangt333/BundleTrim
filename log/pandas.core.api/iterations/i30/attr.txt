@@ -1,8 +1,0 @@
-Keeping the following attributes:
-UInt16Dtype
-UInt32Dtype
-UInt64Dtype
-UInt8Dtype
-array
-bdate_range
-date_range

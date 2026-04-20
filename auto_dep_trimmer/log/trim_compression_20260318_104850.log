@@ -1,6 +1,0 @@
-2026-03-18 10:48:50,066 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-03-18 10:48:50,066 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260318_104850.log
-2026-03-18 10:48:50,066 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression/auto_trimmer_steps.log
-2026-03-18 10:48:50,066 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['python_snappy']).
-2026-03-18 10:49:28,443 - AutoTrimmer - ERROR - pip install failed: WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/python-snappy/
-WARNING: Retrying (Retry(total=3, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/p

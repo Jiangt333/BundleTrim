@@ -1,3 +1,0 @@
-Keeping the following attributes:
-pandas
-plotting

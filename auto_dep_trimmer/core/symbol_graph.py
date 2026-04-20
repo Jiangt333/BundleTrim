@@ -337,11 +337,19 @@ class LibrarySymbolGraph:
         return required
 
     def _seed_live_symbols(self):
+        import os as _os
         seeds = set()
 
         for filepath, lines in self.covered_lines_map.items():
             info = self.get_module_info_by_path(filepath)
             if not info:
+                continue
+            # __init__.py 在 import 时会被 Python 从头到尾执行，
+            # coverage 对它没有区分能力（所有行都覆盖）。
+            # 跳过 coverage seeding，只用 target_usage seed，
+            # 配合 HDD per-alias DD + oracle 验证保证正确性。
+            is_init = _os.path.basename(filepath) == "__init__.py"
+            if is_init:
                 continue
             for name, record in info.symbols.items():
                 if record.lines.intersection(lines):

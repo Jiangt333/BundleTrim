@@ -1,7 +1,0 @@
-Keeping the following attributes:
-DataFrame
-Index
-IntervalIndex
-MultiIndex
-RangeIndex
-Series

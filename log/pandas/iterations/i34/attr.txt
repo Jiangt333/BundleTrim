@@ -1,4 +1,0 @@
-Keeping the following attributes:
-Series
-_config
-_libs

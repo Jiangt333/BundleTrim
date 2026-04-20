@@ -1,6 +1,0 @@
-Keeping the following attributes:
-option_context
-pandas
-plotting
-tseries
-util

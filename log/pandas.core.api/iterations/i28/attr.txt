@@ -1,8 +1,0 @@
-Keeping the following attributes:
-IntervalIndex
-MultiIndex
-NA
-NaT
-NamedAgg
-Period
-PeriodDtype

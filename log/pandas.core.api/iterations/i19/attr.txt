@@ -1,8 +1,0 @@
-Keeping the following attributes:
-IndexSlice
-Int16Dtype
-Int32Dtype
-Int64Dtype
-Int8Dtype
-Interval
-IntervalDtype

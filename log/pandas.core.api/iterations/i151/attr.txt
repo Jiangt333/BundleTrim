@@ -1,5 +1,0 @@
-Keeping the following attributes:
-Index
-MultiIndex
-RangeIndex
-Series

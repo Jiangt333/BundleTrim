@@ -1,6 +1,0 @@
-DataFrame
-Index
-MultiIndex
-Series
-get_option
-option_context

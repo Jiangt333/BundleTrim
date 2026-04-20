@@ -1,6 +1,0 @@
-2026-03-18 10:43:15,818 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-03-18 10:43:15,818 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260318_104315.log
-2026-03-18 10:43:15,818 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression/auto_trimmer_steps.log
-2026-03-18 10:43:15,818 - AutoTrimmer - INFO - Lambda had no 'if __name__ == "__main__":' block; injected one (data.json -> handler).
-2026-03-18 10:43:15,818 - AutoTrimmer - INFO - Detected 0 libraries to trim: []
-2026-03-18 10:43:15,818 - AutoTrimmer - ERROR - No library paths identified. Aborting.

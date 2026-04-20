@@ -1,7 +1,0 @@
-Keeping the following attributes:
-CategoricalIndex
-DataFrame
-Grouper
-Index
-RangeIndex
-Series

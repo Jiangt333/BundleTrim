@@ -1,8 +1,0 @@
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260323_20260323_112016.log
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/auto_trimmer_steps.log
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/lambda_autotrim_entry.py
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - Requirements already present in target dir; skipping pip install.
-2026-03-23 11:20:16,505 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 2 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
-2026-03-23 11:20:16,506 - AutoTrimmer - INFO - Detected 2 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/cramjam', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression_20260323/snappy']
-2026-03-23 11:20:16,526 - AutoTrimmer - INFO - ==== 总执行时间: 0.02 秒 (0.00 分钟) ====

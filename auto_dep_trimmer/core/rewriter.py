@@ -56,12 +56,19 @@ class ModuleRewriter:
 
     def _keep_alias(self, node, local_name):
         module_is_live = bool(self.symbol_graph.live_symbols.get(self.module_info.module_name)) or bool(self.covered_lines)
-        return (
+        # __init__.py 在 import 时从头到尾执行，coverage 无区分能力。
+        # 对 __init__.py 不使用宽松的条件 (4)（module_is_live + loaded_names），
+        # 只保留基于 live symbol 分析的条件，配合 HDD per-alias DD 保证正确性。
+        is_init = (self.module_info.module_name.endswith(".__init__")
+                   or "." not in self.module_info.module_name)
+        result = (
             _node_is_covered(node, self.covered_lines)
             or self._is_live(local_name)
             or local_name in self.module_info.covered_stmt_refs
-            or (module_is_live and local_name in self.module_info.loaded_names)
         )
+        if not is_init:
+            result = result or (module_is_live and local_name in self.module_info.loaded_names)
+        return result
 
     def _rewrite_import(self, node):
         kept = []

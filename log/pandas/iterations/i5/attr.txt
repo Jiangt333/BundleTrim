@@ -1,6 +1,0 @@
-Keeping the following attributes:
-compat
-core
-errors
-get_option
-io

@@ -1,5 +1,0 @@
-2026-03-18 10:43:30,466 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-03-18 10:43:30,467 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_compression_20260318_104330.log
-2026-03-18 10:43:30,467 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/compression/auto_trimmer_steps.log
-2026-03-18 10:43:30,467 - AutoTrimmer - INFO - Detected 0 libraries to trim: []
-2026-03-18 10:43:30,467 - AutoTrimmer - ERROR - No library paths identified. Aborting.
