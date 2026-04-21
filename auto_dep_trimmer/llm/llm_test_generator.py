@@ -21,6 +21,10 @@ _LLM_LOG = logging.getLogger("AutoTrimmer")
 # HTTP status codes worth retrying (transient server / rate limit).
 _RETRIABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
+# Accumulator for LLM API wait time (seconds).  main.py subtracts this from
+# total wall-clock time so the reported trimming time excludes LLM network latency.
+llm_wait_seconds: float = 0.0
+
 
 DEFAULT_MODEL = os.environ.get("AUTO_TRIMMER_LLM_MODEL", "gpt-4o-mini")
 DEFAULT_BASE_URL = os.environ.get("AUTO_TRIMMER_LLM_BASE_URL", "https://api.openai.com/v1")
@@ -1164,6 +1168,7 @@ def _call_openai_chat(messages: List[Dict[str, str]], model: Optional[str] = Non
     Retries on transient network/TLS and retryable HTTP errors (default 3 attempts).
     Configure via AUTO_TRIMMER_LLM_HTTP_RETRIES (1–10, default 3).
     """
+    global llm_wait_seconds
     api_key = DEFAULT_API_KEY
     if not api_key:
         raise RuntimeError(
@@ -1196,8 +1201,10 @@ def _call_openai_chat(messages: List[Dict[str, str]], model: Optional[str] = Non
 
     for attempt in range(1, max_attempts + 1):
         try:
+            _t_llm_start = time.perf_counter()
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
+            llm_wait_seconds += time.perf_counter() - _t_llm_start
             parsed = json.loads(raw)
             if "choices" not in parsed:
                 raise RuntimeError(

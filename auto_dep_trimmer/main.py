@@ -378,7 +378,17 @@ def main():
         _main_run(args, target_dir, lambda_script)
     finally:
         elapsed = time.perf_counter() - t0
+        # Subtract LLM API wait time so trimming time is reported accurately
+        try:
+            from llm.llm_test_generator import llm_wait_seconds as _llm_wait
+            llm_wait = _llm_wait
+        except Exception:
+            llm_wait = 0.0
+        trim_time = elapsed - llm_wait
         logger.info("==== 总执行时间: %.2f 秒 (%.2f 分钟) ====", elapsed, elapsed / 60.0)
+        if llm_wait > 0:
+            logger.info("==== 其中 LLM API 等待: %.2f 秒 (%.2f 分钟) ====", llm_wait, llm_wait / 60.0)
+            logger.info("==== 实际瘦身时间（扣除 LLM 等待）: %.2f 秒 (%.2f 分钟) ====", trim_time, trim_time / 60.0)
 
 
 def _main_run(args, target_dir, lambda_script):

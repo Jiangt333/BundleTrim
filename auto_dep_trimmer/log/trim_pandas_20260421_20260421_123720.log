@@ -1,0 +1,33 @@
+2026-04-21 12:37:20,095 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
+2026-04-21 12:37:20,095 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_pandas_20260421_20260421_123720.log
+2026-04-21 12:37:20,095 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/auto_trimmer_steps.log
+2026-04-21 12:37:20,096 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/lambda_autotrim_entry.py
+2026-04-21 12:37:20,096 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['numpy', 'pandas']).
+2026-04-21 12:37:28,348 - AutoTrimmer - INFO - pip install -r requirements.txt -t . completed.
+2026-04-21 12:37:28,385 - AutoTrimmer - INFO - library_paths 由 *.dist-info/RECORD 自动聚合得到，共 7 个根: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/__pycache__', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/numpy', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/numpy.libs', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/pandas', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/pytz', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/six.py', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/tzdata']
+2026-04-21 12:37:28,385 - AutoTrimmer - INFO - Detected 7 libraries to trim: ['/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/__pycache__', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/numpy', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/numpy.libs', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/pandas', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/pytz', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/six.py', '/home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/tzdata']
+2026-04-21 12:37:28,408 - AutoTrimmer - INFO - === 阶段 1：生成测试契约草案 (LLM + AST) ===
+2026-04-21 12:42:14,765 - AutoTrimmer - INFO - [LLM prompt] Trimmed reachable context: kept 6/352 library entries (95840 chars)
+2026-04-21 12:42:14,766 - AutoTrimmer - INFO - [LLM tests] full prompt messages saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/.autotrim_prompt_inputs/round00_contract_draft.messages.json
+2026-04-21 12:42:41,753 - AutoTrimmer - INFO - 契约草案路径: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/autotrim_test_contract.json
+2026-04-21 12:42:43,796 - AutoTrimmer - INFO - 已定稿并写入: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/autotrim_test_contract.approved.json
+2026-04-21 12:42:43,797 - AutoTrimmer - INFO - === 阶段 2：按契约生成 data.json 并进入 LLM 外环 ===
+2026-04-21 12:42:43,799 - AutoTrimmer - INFO - [LLM] Loaded approved test contract; AST alignment OK.
+2026-04-21 12:42:43,800 - AutoTrimmer - INFO - 
+2026-04-21 12:42:43,800 - AutoTrimmer - INFO - ========================================================================
+2026-04-21 12:42:43,800 - AutoTrimmer - INFO -                        阶段 A：多轮 LLM 测试生成（覆盖率反馈驱动）                        
+2026-04-21 12:42:43,800 - AutoTrimmer - INFO - ========================================================================
+2026-04-21 12:42:43,800 - AutoTrimmer - INFO - [LLM gen] config: max_gen_rounds=5 no_improve_limit=3 max_new_tests=5
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO - [LLM gen] Reachable library source files: 64
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO - 
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO - ************************************************************************
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO -                    Gen Round 1 · LLM 从零生成初始 data.json                   
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO - ************************************************************************
+2026-04-21 12:42:43,871 - AutoTrimmer - INFO - [LLM gen] Generating initial tests from approved contract...
+2026-04-21 12:42:43,967 - AutoTrimmer - INFO - [LLM prompt] Trimmed reachable context: kept 6/352 library entries (95822 chars)
+2026-04-21 12:42:55,473 - AutoTrimmer - INFO - [LLM tests] contract_initial dynamic sites injected: handler=0 library=0 | handler_by_type={} | library_by_type={} | library_by_uncertainty={}
+2026-04-21 12:42:55,476 - AutoTrimmer - INFO - [LLM tests] prompt inputs saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/.autotrim_prompt_inputs/round01_contract_initial.inputs.json
+2026-04-21 12:42:55,476 - AutoTrimmer - INFO - [LLM tests] full prompt messages saved: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/pandas_20260421/.autotrim_prompt_inputs/round01_contract_initial.messages.json
+2026-04-21 12:43:00,508 - AutoTrimmer - WARNING - [LLM] Network/TLS error on attempt 1/3: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)>; retrying after backoff…
+2026-04-21 12:43:07,056 - AutoTrimmer - WARNING - [LLM] Network/TLS error on attempt 2/3: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)>; retrying after backoff…
+2026-04-21 12:43:15,092 - AutoTrimmer - INFO - ==== 总执行时间: 355.00 秒 (5.92 分钟) ====

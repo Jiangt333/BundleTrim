@@ -98,6 +98,62 @@ def _build_def_use_map(tree):
     return def_names, use_stmts
 
 
+def _build_local_def_use(stmt_list, root_tree):
+    """
+    Build Def-Use map for an arbitrary statement list (not just tree.body).
+    This is the generalized version of _build_def_use_map that works at any nesting level.
+
+    stmt_list: list of ast stmts (e.g., if_node.orelse, try_node.body)
+    root_tree: the module-level tree (used for parent_map)
+
+    Returns:
+      def_names: dict[stmt, set[str]]  -- names defined by each stmt in stmt_list
+      use_stmts: dict[str, set[stmt]]   -- stmts in stmt_list that contain a Load of that name
+    """
+    parent_map = _build_parent_map(root_tree)
+    def_names = {}
+    use_stmts = {}
+
+    for stmt in stmt_list:
+        names = _names_defined_by_stmt(stmt)
+        if names:
+            def_names[stmt] = names
+    for name in set().union(*(def_names.values())) if def_names else set():
+        use_stmts.setdefault(name, set())
+
+    stmt_ids = set(id(s) for s in stmt_list)
+
+    class UseCollector(ast.NodeVisitor):
+        def _enclosing_local(self, node):
+            """Find the enclosing statement in stmt_list."""
+            current = node
+            while current is not None:
+                if id(current) in stmt_ids:
+                    return current
+                current = parent_map.get(current)
+            return None
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, ast.Load):
+                stmt = self._enclosing_local(node)
+                if stmt is not None:
+                    use_stmts.setdefault(node.id, set()).add(stmt)
+            self.generic_visit(node)
+
+        def visit_Attribute(self, node):
+            if isinstance(node.value, ast.Name):
+                stmt = self._enclosing_local(node)
+                if stmt is not None:
+                    use_stmts.setdefault(node.value.id, set()).add(stmt)
+            self.generic_visit(node)
+
+    for stmt in stmt_list:
+        collector = UseCollector()
+        collector.visit(stmt)
+
+    return def_names, use_stmts
+
+
 def _compute_bundle(def_names, use_stmts, decl_stmt):
     """
     Compute the atomic bundle for a declaration: decl_stmt plus all stmts that
@@ -173,6 +229,49 @@ def _apply_bundle_replacement(module_tree, bundle_indices):
             new_body.append(stmt)
     module_tree.body = new_body
     ast.fix_missing_locations(module_tree)
+
+
+def _apply_bundle_replacement_in_list(stmt_list, bundle_indices):
+    """
+    Mutate stmt_list in-place: replace each stmt at index in bundle_indices with safe placeholder.
+    Unlike _apply_bundle_replacement which operates on module_tree.body, this works on any stmt list.
+    Caller must call ast.fix_missing_locations(root_tree) afterwards.
+    """
+    for i in bundle_indices:
+        stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt_list[i])
+
+
+def _get_child_stmt_lists(node):
+    """Return all statement-list fields of a compound AST node (for recursive descent)."""
+    lists = []
+    if isinstance(node, ast.If):
+        lists.append(node.body)
+        lists.append(node.orelse)
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        lists.append(node.body)
+        lists.append(node.orelse)
+    elif isinstance(node, ast.Try):
+        lists.append(node.body)
+        lists.append(node.orelse)
+        lists.append(node.finalbody)
+        for handler in node.handlers:
+            lists.append(handler.body)
+    elif hasattr(ast, "TryStar") and isinstance(node, ast.TryStar):
+        lists.append(node.body)
+        lists.append(node.orelse)
+        lists.append(node.finalbody)
+        for handler in node.handlers:
+            lists.append(handler.body)
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        lists.append(node.body)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        lists.append(node.body)
+    return lists
+
+
+def _is_compound_stmt(node):
+    """True if the node has child statement lists worth recursing into."""
+    return bool(_get_child_stmt_lists(node))
 
 
 def _append_slimmer_marker(filepath):
@@ -620,29 +719,35 @@ class HDDController:
             return type(node).__name__
         return type(node).__name__
 
-    def _prune_file(self, filepath):
-        """Dependency-aware Detailed HDD: Def-Use map + atomic bundle pruning."""
-        self.logger.info(f"HDD detailed pruning file: {filepath}")
-        try:
-            with open(filepath, "r") as f:
-                source = f.read()
-            tree = ast.parse(source)
-        except Exception as e:
-            print(f"Failed to parse {filepath}: {e}")
+    # ------------------------------------------------------------------
+    # SA-HDD: Scope-Aware Hierarchical Delta Debugging
+    # ------------------------------------------------------------------
+    MAX_RECURSE_DEPTH = 10
+
+    def _recursive_prune(self, stmt_list, filepath, root_tree, depth=0):
+        """
+        Recursively prune a statement list at any nesting depth.
+
+        Three phases at each level:
+          Phase 1: Bundle-based greedy pruning (def-use aware)
+          Phase 2: Recurse into compound statement children
+          Phase 3: Merged import DD (whole-statement first, per-alias second)
+        """
+        if depth > self.MAX_RECURSE_DEPTH:
             return
 
-        current_tree = tree
+        prefix = "  " * depth
+
+        # === Phase 1: bundle-based greedy pruning at this level ===
         made_progress = True
         while made_progress:
             made_progress = False
             try:
-                def_names, use_stmts = _build_def_use_map(current_tree)
-            except Exception as e:
-                self.logger.warning(f"  Def-Use build failed for {filepath}: {e}")
+                def_names, use_stmts = _build_local_def_use(stmt_list, root_tree)
+            except Exception:
                 break
-            body = current_tree.body
-            for i in range(len(body) - 1, -1, -1):
-                stmt = body[i]
+            for i in range(len(stmt_list) - 1, -1, -1):
+                stmt = stmt_list[i]
                 if _is_placeholder_stmt(stmt):
                     continue
                 names = _names_defined_by_stmt(stmt)
@@ -651,42 +756,138 @@ class HDDController:
                 bundle = _compute_bundle(def_names, use_stmts, stmt)
                 if not bundle:
                     continue
+                bundle_indices = {j for j, s in enumerate(stmt_list) if s in bundle}
                 n_deps = len(bundle) - 1
                 node_desc = self._stmt_desc(stmt)
-                bundle_indices = {i for i, s in enumerate(current_tree.body) if s in bundle}
-                bundle_descs = [self._stmt_desc(current_tree.body[idx]) for idx in sorted(bundle_indices)]
-                self.logger.info(f"  HDD 触发依赖感知剪枝：节点 {node_desc} 连同其 {n_deps} 个依赖节点被打包测试")
-                self.logger.info(f"  [Detailed HDD] 尝试剪枝: 文件={filepath}, 主节点={node_desc}, 依赖数={n_deps}, body索引={sorted(bundle_indices)}, bundle内容=[{', '.join(bundle_descs)}]")
-                trial = copy.deepcopy(current_tree)
-                _apply_bundle_replacement(trial, bundle_indices)
-                if not self._write_tree(trial, filepath):
-                    self.logger.info(f"  [Detailed HDD] 写入 trial 失败，跳过本 bundle")
-                    continue
-                if self._test():
-                    self.logger.info(f"  [Detailed HDD] Oracle 通过 -> 已应用此次剪枝 (移除 1 个声明及 {n_deps} 个依赖节点)")
-                    self.logger.info(f"  Bundle 剪枝成功：已移除 1 个声明及 {n_deps} 个依赖节点")
-                    current_tree = trial
+                self.logger.info(
+                    f"{prefix}[SA-HDD depth={depth}] Bundle pruning: 主节点={node_desc}, "
+                    f"依赖数={n_deps}, stmt_list索引={sorted(bundle_indices)}"
+                )
+
+                # Snapshot-then-modify approach (avoids deepcopy of entire tree)
+                snapshot = [copy.deepcopy(s) for s in stmt_list]
+                _apply_bundle_replacement_in_list(stmt_list, bundle_indices)
+                ast.fix_missing_locations(root_tree)
+
+                if self._write_tree(root_tree, filepath) and self._test():
+                    self.logger.info(
+                        f"{prefix}[SA-HDD depth={depth}] Oracle 通过 -> 已移除 bundle "
+                        f"(1 个声明 + {n_deps} 个依赖)"
+                    )
                     made_progress = True
                     break
                 else:
-                    self._write_tree(current_tree, filepath)
-                    err_msg = (self._last_oracle_error or "unknown")[:400]
-                    fc = (self._last_failure_meta or {}).get("failed_case_name") or "n/a"
+                    # Rollback from snapshot
+                    stmt_list[:] = snapshot
+                    ast.fix_missing_locations(root_tree)
+                    self._write_tree(root_tree, filepath)
+                    err_msg = (self._last_oracle_error or "unknown")[:200]
                     self.logger.info(
-                        f"  [Detailed HDD] Oracle 失败 -> 已回滚. failed_case={fc} 失败原因摘要: {err_msg}"
+                        f"{prefix}[SA-HDD depth={depth}] Oracle 失败 -> 已回滚. 原因: {err_msg}"
                     )
-        # Per-alias delta debugging for __init__.py ImportFrom nodes.
-        # __init__.py is run-to-completion on import, so static analysis
-        # often over-approximates which aliases are needed.  Oracle-verified
-        # per-alias DD can precisely remove the unnecessary ones.
-        is_init = os.path.basename(filepath) == "__init__.py"
-        if is_init:
-            current_tree = self._dd_aliases_in_tree(current_tree, filepath)
+
+        # === Phase 2: recurse into compound statements ===
+        for stmt in list(stmt_list):  # list() to avoid mutation issues
+            if not _is_placeholder_stmt(stmt) and _is_compound_stmt(stmt):
+                child_lists = _get_child_stmt_lists(stmt)
+                if child_lists:
+                    self.logger.info(
+                        f"{prefix}[SA-HDD depth={depth}] Recursing into "
+                        f"{type(stmt).__name__} ({sum(len(cl) for cl in child_lists)} child stmts)"
+                    )
+                    for child_list in child_lists:
+                        if child_list:  # skip empty lists
+                            self._recursive_prune(child_list, filepath, root_tree, depth + 1)
+
+        # === Phase 3: merged import DD at this level ===
+        self._dd_imports_in_stmt_list(stmt_list, filepath, root_tree, depth)
+
+    def _dd_imports_in_stmt_list(self, stmt_list, filepath, root_tree, depth):
+        """
+        Merged per-statement + per-alias DD for import nodes in stmt_list.
+
+        For each import statement:
+          Step A: Try replacing the entire statement with pass (1 oracle call)
+          Step B: If that fails and it's ImportFrom with >1 alias,
+                  try removing individual aliases (N oracle calls)
+
+        This "whole-first, per-alias-second" strategy is optimal because:
+        - If the whole import can be removed, we save N-1 oracle calls vs per-alias
+        - Removing the whole import also cuts the import chain (prevents .so dlopen)
+        """
+        prefix = "  " * depth
+        made_progress = True
+        while made_progress:
+            made_progress = False
+            for idx in range(len(stmt_list) - 1, -1, -1):
+                stmt = stmt_list[idx]
+                if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                    continue
+                if _is_placeholder_stmt(stmt):
+                    continue
+                if isinstance(stmt, ast.ImportFrom) and any(a.name == "*" for a in stmt.names):
+                    continue
+
+                # --- Step A: try removing the ENTIRE import statement ---
+                original = stmt
+                pass_node = ast.Pass()
+                ast.copy_location(pass_node, original)
+                stmt_list[idx] = pass_node
+                ast.fix_missing_locations(root_tree)
+
+                if self._write_tree(root_tree, filepath) and self._test():
+                    self.logger.info(
+                        f"{prefix}[import DD depth={depth}] Removed ENTIRE import: "
+                        f"{self._stmt_desc(original)} in {os.path.basename(filepath)}"
+                    )
+                    made_progress = True
+                    break  # restart scan with updated list
+
+                # Restore
+                stmt_list[idx] = original
+                ast.fix_missing_locations(root_tree)
+                self._write_tree(root_tree, filepath)
+
+                # --- Step B: try removing individual aliases ---
+                if isinstance(stmt, ast.ImportFrom) and len(stmt.names) > 1:
+                    j = len(stmt.names) - 1
+                    alias_progress = False
+                    while j >= 0 and len(stmt.names) > 1:
+                        removed = stmt.names.pop(j)
+                        ast.fix_missing_locations(root_tree)
+                        if self._write_tree(root_tree, filepath) and self._test():
+                            self.logger.info(
+                                f"{prefix}[import DD depth={depth}] Removed alias '%s' "
+                                f"from import in %s", removed.name, os.path.basename(filepath),
+                            )
+                            alias_progress = True
+                        else:
+                            stmt.names.insert(j, removed)
+                            ast.fix_missing_locations(root_tree)
+                            self._write_tree(root_tree, filepath)
+                        j -= 1
+                    if alias_progress:
+                        made_progress = True
+                        break  # restart outer scan
+
+    def _prune_file(self, filepath):
+        """Dependency-aware Hierarchical HDD (SA-HDD)."""
+        self.logger.info(f"[SA-HDD] Pruning file: {filepath}")
+        try:
+            with open(filepath, "r") as f:
+                source = f.read()
+            tree = ast.parse(source)
+        except Exception as e:
+            self.logger.warning(f"Failed to parse {filepath}: {e}")
+            return
+
+        root_tree = tree
+        self._recursive_prune(root_tree.body, filepath, root_tree, depth=0)
 
         # Write final version and mark as slimmed
-        if self._write_tree(current_tree, filepath):
+        if self._write_tree(root_tree, filepath):
             _append_slimmer_marker(filepath)
-            self.logger.info(f"HDD detailed slimming applied to {filepath}")
+            self.logger.info(f"[SA-HDD] Completed for {filepath}")
 
     def _dd_aliases_in_tree(self, tree, filepath):
         """Per-alias delta debugging for ImportFrom nodes in __init__.py.
@@ -695,19 +896,24 @@ class HDDController:
         individual aliases one-by-one (in reverse order).  If the oracle
         still passes, the alias is genuinely unused by the handler and
         can be dropped.
+
+        Uses ast.walk to find ImportFrom nodes at ALL nesting levels,
+        not just tree.body (critical for numpy/__init__.py where imports
+        are inside if/else blocks).
         """
         made_progress = True
         while made_progress:
             made_progress = False
-            for node in tree.body:
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                if any(alias.name == "*" for alias in node.names):
-                    continue
+            # Collect all ImportFrom nodes with >1 alias across the entire tree.
+            # ast.walk visits every node regardless of nesting depth.
+            import_nodes = [
+                node for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and not any(alias.name == "*" for alias in node.names)
+                and len(node.names) > 1
+            ]
+            for node in import_nodes:
                 names = node.names
-                if len(names) <= 1:
-                    continue
-
                 j = len(names) - 1
                 while j >= 0 and len(names) > 1:
                     removed = names.pop(j)

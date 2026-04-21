@@ -2,3 +2,6 @@
 auto_dep_trimmer_benchmark/
 *benchmark*/
 .env
+/log
+# 忽略超大日志文件（超过 GitHub 100MB 限制）
+auto_dep_trimmer/log/*.log
