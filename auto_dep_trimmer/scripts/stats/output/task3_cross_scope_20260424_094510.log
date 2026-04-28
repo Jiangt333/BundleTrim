@@ -1,0 +1,250 @@
+=== 统计任务 3: 跨作用域 def-use 关系 ===
+时间: 20260424_094510
+目标: /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/numpy /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/pandas
+输出文件: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task3_cross_scope_20260424_094510.log
+
+======================================================================
+  库: numpy
+======================================================================
+
+  顶层 import 语句数: 1116
+  定义的符号总数: 2012
+
+  符号使用分布:
+    仅同作用域使用:        676 个符号
+    跨作用域（同文件）:    207 个符号
+    完全未使用:            1129 个符号
+
+  跨作用域使用者位置分布:
+    ClassDef: 359 处引用
+    If: 167 处引用
+    For: 37 处引用
+    Try: 5 处引用
+    ExceptHandler: 5 处引用
+
+  跨作用域 bundle 大小估算:
+    平均 bundle 大小: 3.1 条语句
+    最大 bundle 大小: 280 条语句
+    其中 bundle > 5 条语句的: 84 个 import
+
+  跨作用域典型案例 (最多 15 条):
+    numpy/ma/core.py:32: import numpy
+      -> 使用者: For.body (行 182, 名称=np)
+      -> 使用者: For.body (行 182, 名称=np)
+      -> 使用者: For.body (行 183, 名称=np)
+      ... 还有 55 处引用
+      bundle 大小: 44
+    numpy/lib/mixins.py:4: from numpy._core import umath
+      -> 使用者: ClassDef.body (行 146, 名称=um)
+      -> 使用者: ClassDef.body (行 146, 名称=um)
+      -> 使用者: ClassDef.body (行 147, 名称=um)
+      ... 还有 47 处引用
+      bundle 大小: 26
+    numpy/lib/_iotools.py:7: import numpy._core.numeric
+      -> 使用者: ClassDef.body (行 499, 名称=nx)
+      -> 使用者: ClassDef.body (行 499, 名称=nx)
+      -> 使用者: ClassDef.body (行 500, 名称=nx)
+      ... 还有 39 处引用
+      bundle 大小: 13
+    numpy/distutils/system_info.py:172: import os
+      -> 使用者: If.body (行 275, 名称=os)
+      -> 使用者: If.body (行 275, 名称=os)
+      -> 使用者: If.body (行 290, 名称=os)
+      ... 还有 33 处引用
+      bundle 大小: 24
+    numpy/polynomial/_polybase.py:10: import abc
+      -> 使用者: ClassDef.body (行 114, 名称=abc)
+      -> 使用者: ClassDef.body (行 114, 名称=abc)
+      -> 使用者: ClassDef.body (行 119, 名称=abc)
+      ... 还有 27 处引用
+      bundle 大小: 17
+    numpy/ma/timer_comparison.py:4: import numpy
+      -> 使用者: ClassDef.body (行 110, 名称=np)
+      -> 使用者: ClassDef.body (行 110, 名称=np)
+      -> 使用者: ClassDef.body (行 121, 名称=np)
+      ... 还有 19 处引用
+      bundle 大小: 13
+    numpy/distutils/ccompiler_opt.py:15: import re
+      -> 使用者: ClassDef.body (行 745, 名称=re)
+      -> 使用者: ClassDef.body (行 745, 名称=re)
+      -> 使用者: ClassDef.body (行 804, 名称=re)
+      ... 还有 17 处引用
+      bundle 大小: 11
+    numpy/lib/_arraysetops_impl.py:21: import numpy
+      -> 使用者: ClassDef.body (行 388, 名称=np)
+      -> 使用者: ClassDef.body (行 388, 名称=np)
+      -> 使用者: ClassDef.body (行 389, 名称=np)
+      ... 还有 13 处引用
+      bundle 大小: 9
+    numpy/lib/_user_array_impl.py:10: from numpy._core import array, asarray, absolute, add, subtract, multiply, divide, remainder, power, left_shift, right_shift, bitwise_and, bitwise_or, bitwise_xor, invert, less, less_equal, not_equal, equal, greater, greater_equal, shape, reshape, arange, sin, sqrt, transpose
+      -> 使用者: If.body (行 275, 名称=reshape)
+      -> 使用者: If.body (行 275, 名称=arange)
+      -> 使用者: If.body (行 280, 名称=shape)
+      ... 还有 9 处引用
+      bundle 大小: 8
+    numpy/linalg/_linalg.py:22: from typing import NamedTuple, Any
+      -> 使用者: ClassDef.body (行 44, 名称=Any)
+      -> 使用者: ClassDef.body (行 45, 名称=Any)
+      -> 使用者: ClassDef.body (行 48, 名称=Any)
+      ... 还有 8 处引用
+      bundle 大小: 17
+    numpy/linalg/_linalg.py:41: from numpy._typing import NDArray
+      -> 使用者: ClassDef.body (行 44, 名称=NDArray)
+      -> 使用者: ClassDef.body (行 45, 名称=NDArray)
+      -> 使用者: ClassDef.body (行 48, 名称=NDArray)
+      ... 还有 8 处引用
+      bundle 大小: 12
+    numpy/_core/_type_aliases.py:20: import numpy._core.multiarray
+      -> 使用者: For.body (行 38, 名称=ma)
+      -> 使用者: For.body (行 107, 名称=ma)
+      -> 使用者: For.body (行 107, 名称=ma)
+      ... 还有 8 处引用
+      bundle 大小: 5
+    numpy/__init__.py:90: import warnings
+      -> 使用者: If.orelse (行 322, 名称=warnings)
+      -> 使用者: If.orelse (行 322, 名称=warnings)
+      -> 使用者: If.orelse (行 323, 名称=warnings)
+      ... 还有 7 处引用
+      bundle 大小: 6
+    numpy/distutils/cpuinfo.py:20: import sys
+      -> 使用者: If.orelse (行 652, 名称=sys)
+      -> 使用者: If.orelse (行 652, 名称=sys)
+      -> 使用者: If.orelse -> If.orelse (行 654, 名称=sys)
+      ... 还有 7 处引用
+      bundle 大小: 7
+    numpy/distutils/system_info.py:171: import sys
+      -> 使用者: If.body (行 369, 名称=sys)
+      -> 使用者: If.body (行 369, 名称=sys)
+      -> 使用者: If.body (行 370, 名称=sys)
+      ... 还有 5 处引用
+      bundle 大小: 7
+
+======================================================================
+  库: pandas
+======================================================================
+
+  顶层 import 语句数: 3331
+  定义的符号总数: 6296
+
+  符号使用分布:
+    仅同作用域使用:        942 个符号
+    跨作用域（同文件）:    1506 个符号
+    完全未使用:            3848 个符号
+
+  跨作用域使用者位置分布:
+    ClassDef: 5350 处引用
+    With: 226 处引用
+    If: 56 处引用
+    For: 56 处引用
+    Try: 17 处引用
+    ExceptHandler: 6 处引用
+
+  跨作用域 bundle 大小估算:
+    平均 bundle 大小: 3.1 条语句
+    最大 bundle 大小: 199 条语句
+    其中 bundle > 5 条语句的: 313 个 import
+
+  跨作用域典型案例 (最多 15 条):
+    pandas/core/generic.py:14: from typing import TYPE_CHECKING, Any, Callable, ClassVar, Literal, NoReturn, cast, final, overload
+      -> 使用者: ClassDef.body (行 272, 名称=Any)
+      -> 使用者: ClassDef.body (行 285, 名称=final)
+      -> 使用者: ClassDef.body (行 316, 名称=final)
+      ... 还有 194 处引用
+      bundle 大小: 199
+    pandas/core/window/rolling.py:76: from pandas.core.window.doc import _shared_docs, create_section_header, kwargs_numeric_only, kwargs_scipy, numba_notes, template_header, template_returns, template_see_also, window_agg_numba_parameters, window_apply_parameters
+      -> 使用者: ClassDef.body (行 1242, 名称=_shared_docs)
+      -> 使用者: ClassDef.body (行 1283, 名称=template_header)
+      -> 使用者: ClassDef.body (行 1284, 名称=create_section_header)
+      ... 还有 186 处引用
+      bundle 大小: 190
+    pandas/core/indexes/base.py:21: import numpy
+      -> 使用者: ClassDef.body (行 382, 名称=np)
+      -> 使用者: ClassDef.body (行 382, 名称=np)
+      -> 使用者: ClassDef.body (行 392, 名称=np)
+      ... 还有 177 处引用
+      bundle 大小: 63
+    pandas/core/window/expanding.py:21: from pandas.core.window.doc import _shared_docs, create_section_header, kwargs_numeric_only, numba_notes, template_header, template_returns, template_see_also, window_agg_numba_parameters, window_apply_parameters
+      -> 使用者: ClassDef.body (行 147, 名称=_shared_docs)
+      -> 使用者: ClassDef.body (行 183, 名称=template_header)
+      -> 使用者: ClassDef.body (行 184, 名称=create_section_header)
+      ... 还有 147 处引用
+      bundle 大小: 151
+    pandas/core/indexes/base.py:48: from pandas._typing import AnyAll, ArrayLike, Axes, Axis, DropKeep, DtypeObj, F, IgnoreRaise, IndexLabel, JoinHow, Level, NaPosition, ReindexMethod, Self, Shape, npt
+      -> 使用者: ClassDef.body (行 382, 名称=npt)
+      -> 使用者: ClassDef.body (行 382, 名称=npt)
+      -> 使用者: ClassDef.body (行 392, 名称=ArrayLike)
+      ... 还有 144 处引用
+      bundle 大小: 76
+    pandas/core/config_init.py:17: import pandas._config.config
+      -> 使用者: With.body (行 74, 名称=cf)
+      -> 使用者: With.body (行 74, 名称=cf)
+      -> 使用者: With.body (行 81, 名称=cf)
+      ... 还有 131 处引用
+      bundle 大小: 92
+    pandas/core/generic.py:45: from pandas._typing import AlignJoin, AnyArrayLike, ArrayLike, Axes, Axis, AxisInt, CompressionOptions, DtypeArg, DtypeBackend, DtypeObj, FilePath, FillnaOptions, FloatFormatType, FormattersType, Frequency, IgnoreRaise, IndexKeyFunc, IndexLabel, InterpolateOptions, IntervalClosedType, JSONSerializable, Level, Manager, NaPosition, NDFrameT, OpenFileErrors, RandomState, ReindexMethod, Renamer, Scalar, Self, SequenceNotStr, SortKind, StorageOptions, Suffixes, T, TimeAmbiguous, TimedeltaConvertibleTypes, TimeNonexistent, TimestampConvertibleTypes, TimeUnit, ValueKeyFunc, WriteBuffer, WriteExcelBuffer, npt
+      -> 使用者: ClassDef.body (行 271, 名称=Manager)
+      -> 使用者: ClassDef.body (行 293, 名称=Manager)
+      -> 使用者: ClassDef.body (行 317, 名称=Self)
+      ... 还有 115 处引用
+      bundle 大小: 117
+    pandas/core/indexes/base.py:8: from typing import TYPE_CHECKING, Any, Callable, ClassVar, Literal, NoReturn, cast, final, overload
+      -> 使用者: ClassDef.body (行 381, 名称=final)
+      -> 使用者: ClassDef.body (行 389, 名称=final)
+      -> 使用者: ClassDef.body (行 400, 名称=final)
+      ... 还有 110 处引用
+      bundle 大小: 115
+    pandas/core/strings/base.py:3: import abc
+      -> 使用者: ClassDef.body (行 43, 名称=abc)
+      -> 使用者: ClassDef.body (行 43, 名称=abc)
+      -> 使用者: ClassDef.body (行 47, 名称=abc)
+      ... 还有 95 处引用
+      bundle 大小: 51
+    pandas/core/frame.py:68: from pandas.util._decorators import Appender, Substitution, deprecate_nonkeyword_arguments, doc
+      -> 使用者: ClassDef.body (行 1310, 名称=deprecate_nonkeyword_arguments)
+      -> 使用者: ClassDef.body (行 1313, 名称=Substitution)
+      -> 使用者: ClassDef.body (行 1323, 名称=Substitution)
+      ... 还有 76 处引用
+      bundle 大小: 80
+    pandas/core/groupby/groupby.py:24: from typing import TYPE_CHECKING, Callable, Literal, TypeVar, Union, cast, final
+      -> 使用者: ClassDef.body (行 785, 名称=final)
+      -> 使用者: ClassDef.body (行 789, 名称=final)
+      -> 使用者: ClassDef.body (行 794, 名称=final)
+      ... 还有 70 处引用
+      bundle 大小: 80
+    pandas/core/series.py:54: from pandas.util._decorators import Appender, Substitution, deprecate_nonkeyword_arguments, doc
+      -> 使用者: ClassDef.body (行 872, 名称=Appender)
+      -> 使用者: ClassDef.body (行 1902, 名称=doc)
+      -> 使用者: ClassDef.body (行 2037, 名称=deprecate_nonkeyword_arguments)
+      ... 还有 57 处引用
+      bundle 大小: 61
+    pandas/core/config_init.py:18: from pandas._config.config import is_bool, is_callable, is_instance_factory, is_int, is_nonnegative_int, is_one_of_factory, is_str, is_text
+      -> 使用者: With.body (行 78, 名称=is_bool)
+      -> 使用者: With.body (行 82, 名称=is_bool)
+      -> 使用者: With.body (行 85, 名称=is_bool)
+      ... 还有 56 处引用
+      bundle 大小: 59
+    pandas/plotting/_matplotlib/core.py:13: from typing import TYPE_CHECKING, Any, Literal, cast, final
+      -> 使用者: ClassDef.body (行 288, 名称=final)
+      -> 使用者: ClassDef.body (行 308, 名称=Literal)
+      -> 使用者: ClassDef.body (行 319, 名称=final)
+      ... 还有 53 处引用
+      bundle 大小: 58
+    pandas/core/generic.py:36: from pandas._libs import lib
+      -> 使用者: ClassDef.body (行 1183, 名称=lib)
+      -> 使用者: ClassDef.body (行 1183, 名称=lib)
+      -> 使用者: ClassDef.body (行 1185, 名称=lib)
+      ... 还有 53 处引用
+      bundle 大小: 29
+
+======================================================================
+  汇总
+======================================================================
+  库名                       符号总数     同作用域     跨作用域      未使用     跨作用域占比
+  ----------------------------------------------------------------------
+  numpy                    2012      676      207     1129      10.3%
+  pandas                   6296      942     1506     3848      23.9%
+  ----------------------------------------------------------------------
+  合计                       8308     1618     1713     4977      20.6%
+
+=== 统计 3 完成 ===
+结果已保存到: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task3_cross_scope_20260424_094510.log

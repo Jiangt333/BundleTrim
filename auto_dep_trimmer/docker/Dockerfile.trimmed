@@ -1,4 +1,4 @@
-FROM public.ecr.aws/lambda/python:3.10
+FROM amazon/aws-lambda-python:3.10
 
 ARG APPDIR
 ARG EXTRA_RUN=""

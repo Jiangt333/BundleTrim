@@ -1,0 +1,105 @@
+=== 统计任务 1: 嵌套 import 深度 ===
+时间: 20260424_094451
+目标: /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/numpy /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/pandas
+输出文件: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task1_nested_imports_20260424_094451.log
+
+======================================================================
+  库: numpy
+======================================================================
+  总 import 数:       1221
+  顶层直接 import:    1116
+  嵌套 import:        105 (8.6%)
+
+  --- 复合语句类型 x 嵌套深度 交叉表 ---
+  类型                         depth=1  depth=2  depth=3 depth>=4       合计
+  -----------------------------------------------------------------
+  顶层直接 import                   1116        0        0        0     1116
+  If.body                          0       51        2        0       53
+  If.orelse                        0       30        0        0       30
+  Try.body                         0       16        3        0       19
+  Try.handlers[i].body             0        3        0        0        3
+  -----------------------------------------------------------------
+  合计                            1116      100        5        0     1221
+
+  --- 深度 >= 3 的路径明细 (共 5 条，展示前 30 条) ---
+  文件: numpy/__init__.py
+    深度=3  类型=Try.body
+    路径: tree.body → [9] → If.orelse → [1] → Try.body → [0]
+    from numpy.__config__ import show_config
+
+  文件: numpy/__init__.py
+    深度=3  类型=If.body
+    路径: tree.body → [9] → If.orelse → [47] → If.body → [0]
+    from .  import exceptions
+
+  文件: numpy/distutils/mingw32ccompiler.py
+    深度=3  类型=Try.body
+    路径: tree.body → [27] → If.body → [0] → Try.body → [0]
+    import msvcrt
+
+  文件: numpy/distutils/core.py
+    深度=3  类型=Try.body
+    路径: tree.body → [2] → If.body → [3] → Try.body → [0]
+    from setuptools.command import bdist_egg
+
+  文件: numpy/distutils/fcompiler/compaq.py
+    深度=3  类型=If.body
+    路径: tree.body → [7] → ClassDef.body → [12] → If.body → [0]
+    from numpy.distutils.msvccompiler import MSVCCompiler
+
+
+======================================================================
+  库: pandas
+======================================================================
+  总 import 数:       3867
+  顶层直接 import:    3331
+  嵌套 import:        536 (13.9%)
+
+  --- 复合语句类型 x 嵌套深度 交叉表 ---
+  类型                         depth=1  depth=2  depth=3 depth>=4       合计
+  -----------------------------------------------------------------
+  顶层直接 import                   3331        0        0        0     3331
+  ClassDef.body                    0        5        0        0        5
+  If.body                          0      518        2        0      520
+  If.orelse                        0        0        2        0        2
+  Try.body                         0        8        0        0        8
+  Try.handlers[i].body             0        1        0        0        1
+  -----------------------------------------------------------------
+  合计                            3331      532        4        0     3867
+
+  --- 深度 >= 3 的路径明细 (共 4 条，展示前 30 条) ---
+  文件: pandas/_typing.py
+    深度=3  类型=If.body
+    路径: tree.body → [7] → If.body → [21] → If.body → [0]
+    from typing import TypeGuard
+
+  文件: pandas/_typing.py
+    深度=3  类型=If.orelse
+    路径: tree.body → [7] → If.body → [21] → If.orelse → [0]
+    from typing_extensions import TypeGuard
+
+  文件: pandas/_typing.py
+    深度=3  类型=If.body
+    路径: tree.body → [7] → If.body → [22] → If.body → [0]
+    from typing import Self
+
+  文件: pandas/_typing.py
+    深度=3  类型=If.orelse
+    路径: tree.body → [7] → If.body → [22] → If.orelse → [0]
+    from typing_extensions import Self
+
+
+======================================================================
+  汇总
+======================================================================
+  总 import 数:       5088
+  顶层直接 import:    4447 (87.4%)
+  嵌套 import:        641 (12.6%)
+
+  库名                                 总数     顶层     嵌套     嵌套占比 depth>=3
+  ----------------------------------------------------------------------
+  numpy                            1221   1116    105     8.6%        5
+  pandas                           3867   3331    536    13.9%        4
+
+=== 统计 1 完成 ===
+结果已保存到: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task1_nested_imports_20260424_094451.log

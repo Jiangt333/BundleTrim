@@ -1,0 +1,93 @@
+=== 统计任务 4: try/except 包裹 import 的情况 ===
+时间: 20260424_094521
+目标: /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/numpy /home/jiangt/agent-venv-python3.10/lib/python3.10/site-packages/pandas
+输出文件: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task4_try_import_20260424_094521.log
+
+======================================================================
+  库: numpy
+======================================================================
+
+  被 try 直接包裹的 import 总数: 19
+  其中 except 捕获 ImportError 的: 13
+    - 有 fallback import 的: 3
+    - 无 fallback import 的: 10
+
+  详情:
+    numpy/_distributor_init.py:13: try: from .  import _distributor_init_local
+      except ImportError: pass [无fallback]
+    numpy/conftest.py:21: try: from scipy_doctest.conftest import dt_config
+      except ModuleNotFoundError: HAVE_SCPDT = ... [无fallback] [非ImportError]
+    numpy/ctypeslib.py:60: try: import ctypes
+      except ImportError: ctypes = ... [无fallback]
+    numpy/__init__.py:114: try: from numpy.__config__ import show_config
+      except ImportError: msg = ..., Raise [无fallback]
+    numpy/compat/py3k.py:24: try: import pickle5
+      except ImportError: import pickle [有fallback]
+    numpy/f2py/crackfortran.py:149: try: import charset_normalizer
+      except ImportError: charset_normalizer = ... [无fallback]
+    numpy/typing/mypy_plugin.py:44: try: import mypy.types
+      except ModuleNotFoundError: MYPY_EX = ... [无fallback] [非ImportError]
+    numpy/typing/mypy_plugin.py:45: try: from mypy.types import Type
+      except ModuleNotFoundError: MYPY_EX = ... [无fallback] [非ImportError]
+    numpy/typing/mypy_plugin.py:46: try: from mypy.plugin import Plugin, AnalyzeTypeContext
+      except ModuleNotFoundError: MYPY_EX = ... [无fallback] [非ImportError]
+    numpy/typing/mypy_plugin.py:47: try: from mypy.nodes import MypyFile, ImportFrom, Statement
+      except ModuleNotFoundError: MYPY_EX = ... [无fallback] [非ImportError]
+    numpy/typing/mypy_plugin.py:48: try: from mypy.build import PRI_MED
+      except ModuleNotFoundError: MYPY_EX = ... [无fallback] [非ImportError]
+    numpy/distutils/mingw32ccompiler.py:29: try: from distutils.msvccompiler import get_build_version
+      except ImportError: FunctionDef [无fallback]
+    numpy/distutils/mingw32ccompiler.py:484: try: import msvcrt
+      except ImportError: ...warn() [无fallback]
+    numpy/distutils/__init__.py:44: try: from .  import __config__
+      except ImportError: pass [无fallback]
+    numpy/distutils/__init__.py:48: try: from numpy._pytesttester import PytestTester
+      except ImportError: pass [无fallback]
+    numpy/distutils/core.py:11: try: from setuptools.command import bdist_egg
+      except ImportError: have_setuptools = ... [无fallback]
+    numpy/_core/arrayprint.py:29: try: from _thread import get_ident
+      except ImportError: from _dummy_thread import get_ident [有fallback]
+    numpy/_core/_internal.py:17: try: import ctypes
+      except ImportError: ctypes = ... [无fallback]
+    numpy/_core/__init__.py:23: try: from .  import multiarray
+      except ImportError: import sys, msg = ..., Raise [有fallback]
+
+======================================================================
+  库: pandas
+======================================================================
+
+  被 try 直接包裹的 import 总数: 8
+  其中 except 捕获 ImportError 的: 8
+    - 有 fallback import 的: 1
+    - 无 fallback import 的: 7
+
+  详情:
+    pandas/conftest.py:90: try: import pyarrow
+      except ImportError: has_pyarrow = ... [无fallback]
+    pandas/__init__.py:26: try: from pandas.compat import is_numpy_dev
+      except ImportError: _module = ..., Raise [无fallback]
+    pandas/__init__.py:182: try: from pandas._version_meson import __version__, __git_version__
+      except ImportError: from pandas._version import get_versions, v = ..., __version__ = ... ... [有fallback]
+    pandas/io/formats/style.py:85: try: import matplotlib
+      except ImportError: has_mpl = ... [无fallback]
+    pandas/io/formats/style.py:86: try: import matplotlib.pyplot
+      except ImportError: has_mpl = ... [无fallback]
+    pandas/compat/pyarrow.py:8: try: import pyarrow
+      except ImportError: pa_version_under10p1 = ..., pa_version_under11p0 = ..., pa_version_under12p0 = ... ... [无fallback]
+    pandas/compat/compressors.py:12: try: import bz2
+      except ImportError: has_bz2 = ... [无fallback]
+    pandas/compat/compressors.py:19: try: import lzma
+      except ImportError: has_lzma = ... [无fallback]
+
+======================================================================
+  汇总
+======================================================================
+  库名                      try包裹  捕获ImportError  有fallback  无fallback
+  ----------------------------------------------------------------------
+  numpy                      19             13          3         10
+  pandas                      8              8          1          7
+  ----------------------------------------------------------------------
+  合计                         27             21          4         17
+
+=== 统计 4 完成 ===
+结果已保存到: /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/stats/output/task4_try_import_20260424_094521.log
