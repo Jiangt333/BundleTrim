@@ -211,6 +211,8 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
     - For stmts in bundle_stmts: replace with safe placeholder (or filter __all__)
     - For defining stmts of names in bundle_names (NOT in bundle_stmts):
       remove specific alias (for imports) or replace stmt (for others)
+
+    Returns True if the tree was actually modified, False if no-op.
     """
     # Collect sids for Step 1 (bundle_stmts) and Step 2 (name-defining stmts)
     step1_sids = set(bundle_stmts)
@@ -220,7 +222,10 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
             if name in names and sid not in step1_sids:
                 step2_sids.add(sid)
 
+    modified = False
+
     def _walk_and_apply(stmt_list):
+        nonlocal modified
         for i, stmt in enumerate(stmt_list):
             sid = id(stmt)
 
@@ -234,35 +239,32 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                         stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
                 else:
                     stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+                modified = True
 
             elif sid in step2_sids:
                 # Step 2: remove specific names from defining stmt
                 if isinstance(stmt, ast.Import):
-                    new_aliases = [a for a in stmt.names
-                                   if (a.asname or a.name.split(".")[0]) not in bundle_names]
-                    if new_aliases:
-                        # Create NEW Import node (don't mutate original)
-                        new_import = ast.Import(names=new_aliases)
-                        ast.copy_location(new_import, stmt)
-                        stmt_list[i] = new_import
+                    keep = [a for a in stmt.names
+                            if (a.asname or a.name.split(".")[0]) not in bundle_names]
+                    if keep:
+                        stmt.names[:] = keep  # in-place mutation — preserves id()
                     else:
                         stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+                    modified = True
                 elif isinstance(stmt, ast.ImportFrom):
-                    new_aliases = [a for a in stmt.names
-                                   if (a.asname or a.name) not in bundle_names]
-                    if new_aliases:
-                        # Create NEW ImportFrom node (don't mutate original)
-                        new_import = ast.ImportFrom(
-                            module=stmt.module, names=new_aliases, level=stmt.level)
-                        ast.copy_location(new_import, stmt)
-                        stmt_list[i] = new_import
+                    keep = [a for a in stmt.names
+                            if (a.asname or a.name) not in bundle_names]
+                    if keep:
+                        stmt.names[:] = keep  # in-place mutation — preserves id()
                     else:
                         stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+                    modified = True
                 else:
                     # Assign, ClassDef, FunctionDef, etc.
                     stmt_def_names = def_names.get(sid, set())
                     if stmt_def_names <= bundle_names:
                         stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+                        modified = True
                     # else: only some names removed, can't partially handle -> skip
 
             # Recurse into compound block children
@@ -271,6 +273,7 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
 
     _walk_and_apply(tree.body)
     ast.fix_missing_locations(tree)
+    return modified
 
 
 def _is_placeholder_stmt(node):
@@ -851,6 +854,13 @@ class HDDController:
                 self._last_failure_meta.get("failed_case_name") or "n/a",
             )
 
+        # Add #slimmer markers AFTER all files are processed (not per-file)
+        if self.ENABLE_DETAILED_HDD:
+            for filepath in files_to_process:
+                if not os.path.exists(filepath):
+                    continue
+                _append_slimmer_marker(filepath)
+
         self.logger.info("HDD pruning completed successfully.")
         return True
 
@@ -939,13 +949,16 @@ class HDDController:
         _visit(tree.body, True)
         return top_level, nested
 
+    MAX_BUNDLE_SIZE = 30
+
     def _prune_file(self, filepath):
         """DA-HDD: unified per-name bundle pruning with def-use graph dump.
 
-        Single phase: iterate over all defined names (per-alias for imports),
-        compute transitive dependency bundle, try removal via oracle.
-        This replaces the old Phase 1 (bundle pruning) + Phase 2 (compound
-        block recurse) + Phase 3 (import DD) with one unified algorithm.
+        Candidates sorted by bundle size ascending — isolated names (bundle=0)
+        come first. On success:
+          - bundle=0: don't break (removing one doesn't affect others' bundles)
+          - bundle>0: break and rebuild def-use graph
+        No round limit — terminates when no progress in a full round.
         """
         self.logger.info(f"[DA-HDD] Pruning file: {filepath}")
         try:
@@ -968,18 +981,16 @@ class HDDController:
         round_num = 0
         while made_progress:
             round_num += 1
-            if round_num > 100:
-                self.logger.warning(f"  [DA-HDD] Safety limit reached (100 rounds) for {filepath}")
-                break
             made_progress = False
             try:
                 def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
             except Exception:
                 break
 
-            # Iterate over tracked stmts front-to-back
+            # Collect ALL candidates upfront, then sort by bundle size
             tracked = _collect_tracked_stmts_ordered(tree)
             self.logger.info(f"  [DA-HDD] Round {round_num}: {len(tracked)} tracked stmts")
+            candidates = []
             for stmt in tracked:
                 if _is_placeholder_stmt(stmt):
                     continue
@@ -987,64 +998,78 @@ class HDDController:
                 names_defined = def_names.get(sid, set())
                 if not names_defined:
                     continue
-                self.logger.info(f"    [DA-HDD] Trying {names_defined} from {self._stmt_desc(stmt)} L{getattr(stmt,'lineno','?')}")
-
                 for name in sorted(names_defined):
-                    # __all__ variable itself is never removed — only its contents
-                    # are filtered via _filter_all_strings when other names are removed
                     if name == "__all__":
                         continue
                     bundle_stmts, bundle_names = _compute_name_bundle(
                         name, def_names, use_stmts
                     )
+                    candidates.append((name, sid, bundle_stmts, bundle_names, stmt))
 
-                    # Collect all stmt ids to save for rollback
-                    all_sids = set(bundle_stmts)
-                    for n in bundle_names:
-                        for s, dns in def_names.items():
-                            if n in dns:
-                                all_sids.add(s)
+            # Sort by bundle size ascending
+            candidates.sort(key=lambda x: len(x[2]))
 
-                    # Save original stmts for rollback (no deepcopy — keep original
-                    # references so stmt_location ids stay valid after restore).
-                    # Safe because _apply_name_bundle_removal only replaces list
-                    # elements (never mutates nodes in-place).
-                    saved = {}
-                    for s in all_sids:
-                        loc = stmt_location.get(s)
-                        if loc is None:
-                            continue
-                        parent_list, idx = loc
-                        saved[s] = (parent_list, idx, parent_list[idx])
+            skipped_large = 0
+            dirty_sids = set()  # sids of stmts replaced by successful removals
+            for name, sid, bundle_stmts, bundle_names, stmt in candidates:
+                # Skip candidates whose stmt was replaced this round (stale id)
+                if sid in dirty_sids:
+                    continue
+                if bundle_stmts and any(s in dirty_sids for s in bundle_stmts):
+                    continue
+                if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
+                    skipped_large += 1
+                    continue
 
-                    # Apply removal
-                    _apply_name_bundle_removal(
-                        tree, name, bundle_stmts, bundle_names,
-                        def_names, stmt_location, all_stmts
+                # Collect all stmt ids to save for rollback
+                all_sids = set(bundle_stmts)
+                for n in bundle_names:
+                    for s, dns in def_names.items():
+                        if n in dns:
+                            all_sids.add(s)
+
+                # Save original stmts for rollback (deepcopy because in-place
+                # mutation like stmt.names[:] = ... modifies the original node)
+                saved = {}
+                for s in all_sids:
+                    loc = stmt_location.get(s)
+                    if loc is None:
+                        continue
+                    parent_list, idx = loc
+                    saved[s] = (parent_list, idx, copy.deepcopy(parent_list[idx]))
+
+                # Apply removal
+                actually_modified = _apply_name_bundle_removal(
+                    tree, name, bundle_stmts, bundle_names,
+                    def_names, stmt_location, all_stmts
+                )
+
+                # Skip oracle if tree wasn't actually modified (e.g. partial tuple unpack)
+                if not actually_modified:
+                    continue
+
+                # Test with oracle
+                if self._write_tree(tree, filepath) and self._test():
+                    desc = self._stmt_desc(stmt)
+                    self.logger.info(
+                        f"    [DA-HDD] Removed '{name}' from {desc} "
+                        f"(bundle: {len(bundle_stmts)} stmts, "
+                        f"{len(bundle_names)} names)"
                     )
+                    made_progress = True
+                    dirty_sids |= all_sids  # mark affected stmts for this round
+                else:
+                    # Restore (deepcopy creates new objects, so old sids are stale)
+                    for s, (pl, idx, orig) in saved.items():
+                        pl[idx] = orig
+                    ast.fix_missing_locations(tree)
+                    self._write_tree(tree, filepath)
+                    dirty_sids |= all_sids  # skip stale-sid candidates this round
 
-                    # Test with oracle
-                    if self._write_tree(tree, filepath) and self._test():
-                        desc = self._stmt_desc(stmt)
-                        self.logger.info(
-                            f"    [DA-HDD] Removed '{name}' from {desc} "
-                            f"(bundle: {len(bundle_stmts)} stmts, "
-                            f"{len(bundle_names)} names)"
-                        )
-                        made_progress = True
-                        break
-                    else:
-                        # Restore
-                        for s, (pl, idx, orig) in saved.items():
-                            pl[idx] = orig
-                        ast.fix_missing_locations(tree)
-                        self._write_tree(tree, filepath)
-
-                if made_progress:
-                    break  # restart outer while loop
+            if skipped_large:
+                self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
 
         if self._write_tree(tree, filepath):
-            _append_slimmer_marker(filepath)
             self.logger.info(f"[DA-HDD] Completed for {filepath}")
 
     def _import_dd_final(self, tree, filepath):
