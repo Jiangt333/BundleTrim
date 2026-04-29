@@ -997,6 +997,7 @@ class HDDController:
         # Unified per-name bundle pruning
         made_progress = True
         round_num = 0
+        fail_cache: set[tuple[str, frozenset[int]]] = set()  # (name, all_sids) of oracle failures
         while made_progress:
             round_num += 1
             made_progress = False
@@ -1046,6 +1047,13 @@ class HDDController:
                         if n in dns:
                             all_sids.add(s)
 
+                # Skip if this exact (name, dependency structure) failed before —
+                # def-use unchanged means result is deterministic, no point retrying.
+                cache_key = (name, frozenset(all_sids))
+                if cache_key in fail_cache:
+                    self.logger.debug(f"    [DA-HDD] Skipping '{name}' (cached failure)")
+                    continue
+
                 # Save original stmt refs for rollback (no deepcopy needed —
                 # _apply_name_bundle_removal only replaces list elements,
                 # never mutates nodes in-place, so original refs stay valid).
@@ -1083,6 +1091,7 @@ class HDDController:
                         pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
+                    fail_cache.add(cache_key)
 
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
