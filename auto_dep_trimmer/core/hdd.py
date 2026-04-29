@@ -202,26 +202,37 @@ def _compute_name_bundle(name, def_names, use_stmts):
 def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                                 def_names, stmt_location, all_stmts):
     """
-    Apply per-name bundle removal via direct stmt_location lookup.
+    Apply per-name bundle removal via direct stmt_location lookup (single pass).
 
-    Step 1 — stmts in bundle_stmts (users of removed names): replace with placeholder
-             (or filter __all__ entries).
-    Step 2 — stmts that define names in bundle_names but are NOT in bundle_stmts:
-             strip the specific alias/assignment (e.g. remove one import alias).
+    For each affected stmt, determined by its role in the dependency:
+      - "user" stmts (bundle_stmts): reference removed names → must neutralize
+        to avoid NameError.  Single-name assignments become ``x = None`` (keeps
+        the name defined as a safety net); __all__ gets string-filtered instead
+        of wholesale removal; everything else becomes ``pass``.
+      - "definer" stmts (define names in bundle_names but not in bundle_stmts):
+        only the unnecessary name is stripped — e.g. one alias removed from an
+        import — so the rest of the statement is preserved.
+
+    The two sets are disjoint by construction, so a single loop suffices.
 
     Returns True if the tree was actually modified, False if no-op.
     """
-    step1_sids = set(bundle_stmts)
-    step2_sids = set()
+    # --- 划分角色：使用者 vs 定义者 ---
+    # user_sids: 引用了被移除名字的 stmt（在 bundle_stmts 中），
+    #   留着会 NameError，必须替换为安全占位符（pass / x = None）。
+    # definer_sids: 定义了被移除名字、但本身不在 bundle_stmts 中的 stmt，
+    #   只需去掉特定的 alias/名字，语句其余部分保留。
+    user_sids = set(bundle_stmts)
+    definer_sids = set()
     for name in bundle_names:
         for sid, names in def_names.items():
-            if name in names and sid not in step1_sids:
-                step2_sids.add(sid)
+            if name in names and sid not in user_sids:
+                definer_sids.add(sid)
 
+    all_target_sids = user_sids | definer_sids
     modified = False
 
-    # Step 1: replace dependent stmts with placeholders
-    for sid in step1_sids:
+    for sid in all_target_sids:
         loc = stmt_location.get(sid)
         if loc is None:
             continue
@@ -229,52 +240,55 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
         stmt = parent_list[idx]
         if id(stmt) != sid:
             continue
-        if _is_all_stmt(stmt) and bundle_names:
-            filtered = _filter_all_strings(stmt, bundle_names)
-            if filtered is not None:
-                parent_list[idx] = filtered
-            else:
-                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
-        else:
-            parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
-        modified = True
 
-    # Step 2: remove specific names from defining stmts
-    for sid in step2_sids:
-        loc = stmt_location.get(sid)
-        if loc is None:
-            continue
-        parent_list, idx = loc
-        stmt = parent_list[idx]
-        if id(stmt) != sid:
-            continue
-        if isinstance(stmt, ast.Import):
-            keep = [a for a in stmt.names
-                    if (a.asname or a.name.split(".")[0]) not in bundle_names]
-            if keep:
-                new_import = ast.Import(names=keep)
-                ast.copy_location(new_import, stmt)
-                parent_list[idx] = new_import
+        if sid in user_sids:
+            # ── 使用者：整句替换为安全占位符 ──
+            # __all__ 特殊处理：只过滤被移除的字符串，保留其余条目
+            # 其他语句：_replace_stmt_with_safe_placeholder 处理
+            #   单变量赋值 a = b → a = None（保留变量名防止 NameError）
+            #   其他（def/class/import/expr）→ pass
+            if _is_all_stmt(stmt) and bundle_names:
+                filtered = _filter_all_strings(stmt, bundle_names)
+                if filtered is not None:
+                    parent_list[idx] = filtered
+                else:
+                    parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
             else:
                 parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
             modified = True
-        elif isinstance(stmt, ast.ImportFrom):
-            keep = [a for a in stmt.names
-                    if (a.asname or a.name) not in bundle_names]
-            if keep:
-                new_import = ast.ImportFrom(
-                    module=stmt.module, names=keep, level=stmt.level)
-                ast.copy_location(new_import, stmt)
-                parent_list[idx] = new_import
-            else:
-                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
-            modified = True
+
         else:
-            stmt_def_names = def_names.get(sid, set())
-            if stmt_def_names <= bundle_names:
-                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+            # ── 定义者：只去掉多余的名字，保留语句其余部分 ──
+            # import os, sys → 去掉 os 后变成 import sys（创建新节点）
+            # 如果去掉后没有 alias 剩余 → 整句变 pass
+            if isinstance(stmt, ast.Import):
+                keep = [a for a in stmt.names
+                        if (a.asname or a.name.split(".")[0]) not in bundle_names]
+                if keep:
+                    new_import = ast.Import(names=keep)
+                    ast.copy_location(new_import, stmt)
+                    parent_list[idx] = new_import
+                else:
+                    parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
-            # else: only some names removed, can't partially handle -> skip
+            elif isinstance(stmt, ast.ImportFrom):
+                keep = [a for a in stmt.names
+                        if (a.asname or a.name) not in bundle_names]
+                if keep:
+                    new_import = ast.ImportFrom(
+                        module=stmt.module, names=keep, level=stmt.level)
+                    ast.copy_location(new_import, stmt)
+                    parent_list[idx] = new_import
+                else:
+                    parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+                modified = True
+            else:
+                # Assign / ClassDef / FunctionDef：仅当该 stmt 定义的所有名字
+                # 都在 bundle_names 中时才整句替换，否则跳过（无法部分移除）
+                stmt_def_names = def_names.get(sid, set())
+                if stmt_def_names <= bundle_names:
+                    parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+                    modified = True
 
     ast.fix_missing_locations(tree)
     return modified
