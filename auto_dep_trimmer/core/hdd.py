@@ -202,19 +202,15 @@ def _compute_name_bundle(name, def_names, use_stmts):
 def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                                 def_names, stmt_location, all_stmts):
     """
-    Apply per-name bundle removal to the tree (mutates tree in-place).
+    Apply per-name bundle removal via direct stmt_location lookup.
 
-    Uses tree-walking to locate stmts by their id(), so it works correctly
-    even when previous failed trials have replaced tree nodes with deepcopies
-    (which makes stmt_location references stale).
-
-    - For stmts in bundle_stmts: replace with safe placeholder (or filter __all__)
-    - For defining stmts of names in bundle_names (NOT in bundle_stmts):
-      remove specific alias (for imports) or replace stmt (for others)
+    Step 1 — stmts in bundle_stmts (users of removed names): replace with placeholder
+             (or filter __all__ entries).
+    Step 2 — stmts that define names in bundle_names but are NOT in bundle_stmts:
+             strip the specific alias/assignment (e.g. remove one import alias).
 
     Returns True if the tree was actually modified, False if no-op.
     """
-    # Collect sids for Step 1 (bundle_stmts) and Step 2 (name-defining stmts)
     step1_sids = set(bundle_stmts)
     step2_sids = set()
     for name in bundle_names:
@@ -224,54 +220,62 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
 
     modified = False
 
-    def _walk_and_apply(stmt_list):
-        nonlocal modified
-        for i, stmt in enumerate(stmt_list):
-            sid = id(stmt)
+    # Step 1: replace dependent stmts with placeholders
+    for sid in step1_sids:
+        loc = stmt_location.get(sid)
+        if loc is None:
+            continue
+        parent_list, idx = loc
+        stmt = parent_list[idx]
+        if id(stmt) != sid:
+            continue
+        if _is_all_stmt(stmt) and bundle_names:
+            filtered = _filter_all_strings(stmt, bundle_names)
+            if filtered is not None:
+                parent_list[idx] = filtered
+            else:
+                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+        else:
+            parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+        modified = True
 
-            if sid in step1_sids:
-                # Step 1: replace dependent stmt with placeholder
-                if _is_all_stmt(stmt) and bundle_names:
-                    filtered = _filter_all_strings(stmt, bundle_names)
-                    if filtered is not None:
-                        stmt_list[i] = filtered
-                    else:
-                        stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
-                else:
-                    stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+    # Step 2: remove specific names from defining stmts
+    for sid in step2_sids:
+        loc = stmt_location.get(sid)
+        if loc is None:
+            continue
+        parent_list, idx = loc
+        stmt = parent_list[idx]
+        if id(stmt) != sid:
+            continue
+        if isinstance(stmt, ast.Import):
+            keep = [a for a in stmt.names
+                    if (a.asname or a.name.split(".")[0]) not in bundle_names]
+            if keep:
+                new_import = ast.Import(names=keep)
+                ast.copy_location(new_import, stmt)
+                parent_list[idx] = new_import
+            else:
+                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+            modified = True
+        elif isinstance(stmt, ast.ImportFrom):
+            keep = [a for a in stmt.names
+                    if (a.asname or a.name) not in bundle_names]
+            if keep:
+                new_import = ast.ImportFrom(
+                    module=stmt.module, names=keep, level=stmt.level)
+                ast.copy_location(new_import, stmt)
+                parent_list[idx] = new_import
+            else:
+                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
+            modified = True
+        else:
+            stmt_def_names = def_names.get(sid, set())
+            if stmt_def_names <= bundle_names:
+                parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
+            # else: only some names removed, can't partially handle -> skip
 
-            elif sid in step2_sids:
-                # Step 2: remove specific names from defining stmt
-                if isinstance(stmt, ast.Import):
-                    keep = [a for a in stmt.names
-                            if (a.asname or a.name.split(".")[0]) not in bundle_names]
-                    if keep:
-                        stmt.names[:] = keep  # in-place mutation — preserves id()
-                    else:
-                        stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
-                    modified = True
-                elif isinstance(stmt, ast.ImportFrom):
-                    keep = [a for a in stmt.names
-                            if (a.asname or a.name) not in bundle_names]
-                    if keep:
-                        stmt.names[:] = keep  # in-place mutation — preserves id()
-                    else:
-                        stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
-                    modified = True
-                else:
-                    # Assign, ClassDef, FunctionDef, etc.
-                    stmt_def_names = def_names.get(sid, set())
-                    if stmt_def_names <= bundle_names:
-                        stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
-                        modified = True
-                    # else: only some names removed, can't partially handle -> skip
-
-            # Recurse into compound block children
-            for child_list in _get_import_executing_child_lists(stmt):
-                _walk_and_apply(child_list)
-
-    _walk_and_apply(tree.body)
     ast.fix_missing_locations(tree)
     return modified
 
@@ -1028,15 +1032,16 @@ class HDDController:
                         if n in dns:
                             all_sids.add(s)
 
-                # Save original stmts for rollback (deepcopy because in-place
-                # mutation like stmt.names[:] = ... modifies the original node)
+                # Save original stmt refs for rollback (no deepcopy needed —
+                # _apply_name_bundle_removal only replaces list elements,
+                # never mutates nodes in-place, so original refs stay valid).
                 saved = {}
                 for s in all_sids:
                     loc = stmt_location.get(s)
                     if loc is None:
                         continue
                     parent_list, idx = loc
-                    saved[s] = (parent_list, idx, copy.deepcopy(parent_list[idx]))
+                    saved[s] = (parent_list, idx, parent_list[idx])
 
                 # Apply removal
                 actually_modified = _apply_name_bundle_removal(
@@ -1059,12 +1064,11 @@ class HDDController:
                     made_progress = True
                     dirty_sids |= all_sids  # mark affected stmts for this round
                 else:
-                    # Restore (deepcopy creates new objects, so old sids are stale)
+                    # Restore (original refs preserved — ids still valid)
                     for s, (pl, idx, orig) in saved.items():
                         pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
-                    dirty_sids |= all_sids  # skip stale-sid candidates this round
 
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
