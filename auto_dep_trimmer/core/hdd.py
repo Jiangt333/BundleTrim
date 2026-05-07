@@ -99,7 +99,7 @@ def _build_unified_def_use(tree):
             return None
 
         def visit_Name(self, node):
-            if isinstance(node.ctx, ast.Load):
+            if isinstance(node.ctx, (ast.Load, ast.Del)):
                 enclosing = self._enclosing_tracked(node)
                 if enclosing is not None:
                     use_stmts.setdefault(node.id, set()).add(id(enclosing))

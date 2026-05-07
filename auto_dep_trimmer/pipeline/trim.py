@@ -174,7 +174,7 @@ def run_trim_passes(
 
         logger.info("==== PackageEntrySlimmer ====")
         logger.info("[PackageEntrySlimmer] 阶段开始")
-        if any(covered_lines_map.values()):
+        if False and any(covered_lines_map.values()):  # DISABLED: let HDD handle __init__.py slimming
 
             def _package_slimmer_oracle() -> tuple[bool, dict]:
                 return run_entry_script_oracle(entry_script)
@@ -189,7 +189,7 @@ def run_trim_passes(
             ).slim()
             logger.info("Package entry slimming completed.")
         else:
-            logger.info("No per-line coverage available; skipping PackageEntrySlimmer (will rely on HDD only).")
+            logger.info("PackageEntrySlimmer DISABLED — will rely on HDD only.")
         logger.info("[PackageEntrySlimmer] 阶段结束")
 
         logger.info("==== 补全 covered_lines_map ====")
