@@ -259,15 +259,13 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
 
         else:
             # ── 定义者：只去掉多余的名字，保留语句其余部分 ──
-            # import os, sys → 去掉 os 后变成 import sys（创建新节点）
+            # import os, sys → 去掉 os 后变成 import sys（原地修改）
             # 如果去掉后没有 alias 剩余 → 整句变 pass
             if isinstance(stmt, ast.Import):
                 keep = [a for a in stmt.names
                         if (a.asname or a.name.split(".")[0]) not in bundle_names]
                 if keep:
-                    new_import = ast.Import(names=keep)
-                    ast.copy_location(new_import, stmt)
-                    parent_list[idx] = new_import
+                    stmt.names[:] = keep  # in-place, id() stable
                 else:
                     parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
@@ -275,10 +273,7 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                 keep = [a for a in stmt.names
                         if (a.asname or a.name) not in bundle_names]
                 if keep:
-                    new_import = ast.ImportFrom(
-                        module=stmt.module, names=keep, level=stmt.level)
-                    ast.copy_location(new_import, stmt)
-                    parent_list[idx] = new_import
+                    stmt.names[:] = keep  # in-place, id() stable
                 else:
                     parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
@@ -364,6 +359,16 @@ def _filter_all_strings(stmt, names_to_remove):
     new_stmt = copy.deepcopy(stmt)
     new_stmt.value.elts = new_elts
     return new_stmt
+
+
+def _import_desc(stmt, name):
+    """Describe an import stmt concisely for logging."""
+    if isinstance(stmt, ast.ImportFrom):
+        return f"from {stmt.module} import ..."
+    elif isinstance(stmt, ast.Import):
+        return f"import {name.split('.')[0]}"
+    else:
+        return type(stmt).__name__
 
 
 def _apply_unified_bundle_replacement(tree, bundle, def_names, stmt_location, all_stmts):
@@ -1029,16 +1034,29 @@ class HDDController:
             candidates.sort(key=lambda x: len(x[2]))
 
             skipped_large = 0
-            dirty_sids = set()  # sids of stmts replaced by successful removals
+            dirty_sids = set()                              # stmts fully replaced this round
+            removed_aliases: set[tuple[str, int]] = set()   # (name, import_sid) removed this round
             for name, sid, bundle_stmts, bundle_names, stmt in candidates:
-                # Skip candidates whose stmt was replaced this round (stale id)
+                # Per-alias: skip if this exact alias already removed this round
+                if (name, sid) in removed_aliases:
+                    continue
+                # Skip if defining stmt was fully replaced this round
                 if sid in dirty_sids:
                     continue
+                # Skip if bundle dependencies already stale
                 if bundle_stmts and any(s in dirty_sids for s in bundle_stmts):
                     continue
                 if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
                     skipped_large += 1
                     continue
+
+                # Compute stable import source for cache key
+                if isinstance(stmt, ast.ImportFrom):
+                    import_source = stmt.module
+                elif isinstance(stmt, ast.Import):
+                    import_source = name.split(".")[0]
+                else:
+                    import_source = None
 
                 # Collect all stmt ids to save for rollback
                 all_sids = set(bundle_stmts)
@@ -1049,21 +1067,32 @@ class HDDController:
 
                 # Skip if this exact (name, dependency structure) failed before —
                 # def-use unchanged means result is deterministic, no point retrying.
-                cache_key = (name, frozenset(all_sids))
+                cache_key = (name, frozenset(bundle_names), import_source)
                 if cache_key in fail_cache:
-                    self.logger.debug(f"    [DA-HDD] Skipping '{name}' (cached failure)")
+                    self.logger.info(
+                        f"    [CACHE] Skipping '{name}' in "
+                        f"{os.path.basename(filepath)}:{stmt.lineno} "
+                        f"(cached failure)"
+                    )
                     continue
 
-                # Save original stmt refs for rollback (no deepcopy needed —
-                # _apply_name_bundle_removal only replaces list elements,
-                # never mutates nodes in-place, so original refs stay valid).
+                # Save original state for rollback.
+                # - Import definers: save both node ref + names copy (handles both
+                #   in-place names[:] modification and full replacement with pass)
+                # - user stmts / non-import definers: whole node ref
                 saved = {}
+                saved_names = {}  # sid -> original alias list (imports only)
                 for s in all_sids:
                     loc = stmt_location.get(s)
                     if loc is None:
                         continue
                     parent_list, idx = loc
-                    saved[s] = (parent_list, idx, parent_list[idx])
+                    cur = parent_list[idx]
+                    if isinstance(cur, (ast.Import, ast.ImportFrom)):
+                        saved[s] = (parent_list, idx, cur)
+                        saved_names[s] = list(cur.names)
+                    else:
+                        saved[s] = (parent_list, idx, cur)
 
                 # Apply removal
                 actually_modified = _apply_name_bundle_removal(
@@ -1077,21 +1106,41 @@ class HDDController:
 
                 # Test with oracle
                 if self._write_tree(tree, filepath) and self._test():
-                    desc = self._stmt_desc(stmt)
+                    stmt_desc = _import_desc(stmt, name)
+                    file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
                     self.logger.info(
-                        f"    [DA-HDD] Removed '{name}' from {desc} "
+                        f"    [DA-HDD] Removed '{name}' from {stmt_desc} in {file_loc} "
                         f"(bundle: {len(bundle_stmts)} stmts, "
                         f"{len(bundle_names)} names)"
                     )
                     made_progress = True
-                    dirty_sids |= all_sids  # mark affected stmts for this round
+                    if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                        # import: per-alias, mark alias removed, only dirty bundle user stmts
+                        removed_aliases.add((name, sid))
+                        dirty_sids |= bundle_stmts
+                    else:
+                        # non-import: full stmt replacement, mark all affected
+                        dirty_sids |= all_sids
                 else:
-                    # Restore (original refs preserved — ids still valid)
+                    # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
-                        pl[idx] = orig
+                        if s in saved_names:
+                            if isinstance(pl[idx], (ast.Import, ast.ImportFrom)):
+                                pl[idx].names[:] = saved_names[s]
+                            else:
+                                pl[idx] = orig
+                        else:
+                            pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
                     fail_cache.add(cache_key)
+                    stmt_desc = _import_desc(stmt, name)
+                    file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
+                    self.logger.info(
+                        f"    [DA-HDD] Failed to remove '{name}' from {stmt_desc} in {file_loc} "
+                        f"(bundle: {len(bundle_stmts)} stmts, "
+                        f"{len(bundle_names)} names)"
+                    )
 
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")

@@ -43,8 +43,7 @@ if [ ! -f "$ZIP_FILE_PATH" ]; then
     exit 1
 fi
 
-# 清除代理环境变量（防止企业环境下 AWS CLI 连不上）
-export http_proxy="" https_proxy="" HTTP_PROXY="" HTTPS_PROXY="" all_proxy="" ALL_PROXY=""
+# 保留代理环境变量（需要代理才能访问 AWS）
 
 echo "Checking Lambda function status..."
 
