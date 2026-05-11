@@ -236,7 +236,8 @@ def run_trim_passes(
             for info in symbol_graph.module_infos.values()
             if symbol_graph.live_symbols.get(info.module_name)
         }
-        hdd = HDDController(entry_script, library_paths, protected_files=protected_files)
+        hdd = HDDController(entry_script, library_paths, protected_files=protected_files,
+                           symbol_graph=symbol_graph)
         try:
             success = hdd.prune(covered_lines_map)
         finally:
