@@ -514,10 +514,11 @@ class HDDController:
             "failed_trace_file_line": "",
         }
         # Blocker-based failure cache
-        self._failure_entries: dict[str, dict] = {}    # name -> {blockers, epoch}
+        self._failure_entries: dict[str, dict] = {}    # name -> {blockers, epoch, filepath}
         self._blocked_by: dict[str, set[str]] = {}     # blocker_id -> {blocked names}
         self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
-        self._referrers_cache: dict | None = None       # built lazily via _get_or_build_referrers
+        self._referrers_cache: dict | None = None      # built lazily via _get_or_build_referrers
+        self._dirty_files: set[str] = set()            # files to re-visit after wake-up
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -881,7 +882,15 @@ class HDDController:
             self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
             # Build cross-file import graph for blocker-based caching
             self._build_cross_imports(files_to_process)
-            for filepath in files_to_process:
+            # Worklist loop — successes in _wake_up_blocked may mark files
+            # whose blockers were resolved as dirty, so re-visit them until
+            # no more pending re-tries.  Each re-visit either removes at
+            # least one name (finite total) or produces no further dirty
+            # files (worklist dries up), so termination is guaranteed.
+            self._dirty_files.clear()
+            worklist = list(files_to_process)
+            while worklist:
+                filepath = worklist.pop(0)
                 if not os.path.exists(filepath):
                     continue
                 if self.enable_alive_shrink:
@@ -891,6 +900,11 @@ class HDDController:
                         continue
                 # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
                 self._prune_file(filepath)
+                # Enqueue any files that were dirtied during this file's processing
+                while self._dirty_files:
+                    dirty = self._dirty_files.pop()
+                    if dirty not in worklist and dirty != filepath:
+                        worklist.append(dirty)
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
@@ -1166,7 +1180,7 @@ class HDDController:
                         dirty_sids |= all_sids
                     # Wake up: names blocked by this symbol can now be retried
                     module = self._resolve_current_module_name(filepath)
-                    self._wake_up_blocked(module, name)
+                    self._wake_up_blocked(module, name, current_filepath=filepath)
                 else:
                     # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
@@ -1179,17 +1193,19 @@ class HDDController:
                             pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
-                    # Build blockers from three sources
+                    # Build blockers from three sources.
+                    # Always cache (even with empty blockers) to avoid
+                    # redundant oracle calls for genuinely unremovable names.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                    if blockers:
-                        self._failure_entries[name] = {
-                            "blockers": blockers, "epoch": round_num
-                        }
-                        for b in blockers:
-                            self._blocked_by.setdefault(b, set()).add(name)
-                        self.logger.info(
-                            f"    [BLOCKER] '{name}' blocked by: {blockers}"
-                        )
+                    self._failure_entries[name] = {
+                        "blockers": blockers, "epoch": round_num,
+                        "filepath": filepath
+                    }
+                    for b in blockers:
+                        self._blocked_by.setdefault(b, set()).add(name)
+                    self.logger.info(
+                        f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
+                    )
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
                     self.logger.info(
@@ -1565,7 +1581,9 @@ class HDDController:
         Returns (alive: bool, reason: str).
         """
         if not blockers:
-            return False, "empty blockers"
+            # No blockers were identified → conservatively treat as alive.
+            # The epoch fallback (stale ≥ 5 rounds) is the sole retry driver.
+            return True, "no blockers (conservative: assume alive)"
         dead = []
         for b in blockers:
             if b.startswith("<live>:"):
@@ -1617,7 +1635,7 @@ class HDDController:
         return os.path.join(root, *rel_parts) + ".py"
 
     def _invalidate_entry(self, name):
-        """Remove a FailureEntry and clean up reverse index."""
+        """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None."""
         entry = self._failure_entries.pop(name, None)
         if entry:
             blockers = entry.get("blockers", set())
@@ -1626,8 +1644,9 @@ class HDDController:
             self.logger.debug(
                 f"    [CACHE-INVAL] '{name}': entry removed (was blocked by {blockers})"
             )
+        return entry
 
-    def _wake_up_blocked(self, module, removed_name):
+    def _wake_up_blocked(self, module, removed_name, current_filepath=None):
         """After successful removal, wake up all names blocked by this symbol.
 
         Tries all blocker key formats that _build_blockers may have produced:
@@ -1635,6 +1654,10 @@ class HDDController:
           - <static-import>:module (cross-file import reference)
           - <cycle>:module         (circular import marker)
           - module.name            (bare qualified name)
+
+        When the woken entry belongs to a *different* file than the one
+        currently being processed, marks that file as dirty so prune() can
+        re-visit it later.
         """
         keys = [
             f"{module}.{removed_name}" if module else removed_name,
@@ -1650,7 +1673,11 @@ class HDDController:
                 hits.append(f"{key}→{len(blocked)}names")
             all_blocked |= blocked
         for name in all_blocked:
-            self._invalidate_entry(name)
+            entry = self._invalidate_entry(name)
+            if entry and current_filepath:
+                fp = entry.get("filepath")
+                if fp and fp != current_filepath:
+                    self._dirty_files.add(fp)
         if all_blocked:
             self.logger.info(
                 f"    [WAKE] '{module}.{removed_name}' removed → "
