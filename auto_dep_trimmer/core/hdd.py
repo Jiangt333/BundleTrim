@@ -371,6 +371,23 @@ def _import_desc(stmt, name):
         return type(stmt).__name__
 
 
+def _name_imported_in_file(filepath, name):
+    """Check whether a .py file currently imports 'name' (reads disk)."""
+    try:
+        with open(filepath) as f:
+            tree = ast.parse(f.read())
+    except Exception:
+        return False
+    for stmt in ast.walk(tree):
+        if isinstance(stmt, ast.ImportFrom):
+            if any((a.asname or a.name) == name for a in stmt.names):
+                return True
+        elif isinstance(stmt, ast.Import):
+            if any(a.name.split(".")[0] == name for a in stmt.names):
+                return True
+    return False
+
+
 def _apply_unified_bundle_replacement(tree, bundle, def_names, stmt_location, all_stmts):
     """
     Mutate tree: replace each statement in bundle with safe placeholder.
@@ -1083,16 +1100,21 @@ class HDDController:
                 # Blocker-based cache: skip if blockers still alive
                 entry = self._failure_entries.get(name)
                 if entry is not None:
-                    if self._blockers_still_alive(entry.get("blockers", set())):
-                        if self._current_epoch - entry.get("epoch", 0) < 5:
+                    alive, reason = self._blockers_still_alive(name, entry.get("blockers", set()))
+                    if alive:
+                        epochs_stale = self._current_epoch - entry.get("epoch", 0)
+                        if epochs_stale < 5:
                             self.logger.info(
                                 f"    [CACHE] Skipping '{name}' in "
                                 f"{os.path.basename(filepath)}:{stmt.lineno} "
-                                f"(blocked by: {entry.get('blockers', set())})"
+                                f"(reason: {reason}, epoch={entry.get('epoch',0)}/"
+                                f"{self._current_epoch}, stale={epochs_stale})"
                             )
                             continue
                         else:
-                            # epoch retry: blockers unchanged for 5 rounds → force retry
+                            self.logger.info(
+                                f"    [CACHE-EPOCH] '{name}' stale {epochs_stale} rounds → force retry"
+                            )
                             self._invalidate_entry(name)
                     else:
                         # blocker disappeared → invalidate and retry
@@ -1381,6 +1403,7 @@ class HDDController:
     def _build_cross_imports(self, files_to_process):
         """Build static cross-file import map: {target_module: {importer: {names}}}."""
         self._cross_imports.clear()
+        total_edges = 0
         for fpath in files_to_process:
             importer_mod = self._resolve_current_module_name(fpath)
             if not importer_mod:
@@ -1396,13 +1419,18 @@ class HDDController:
                 for alias in stmt.names:
                     if isinstance(stmt, ast.Import):
                         imported_name = alias.asname or alias.name.split(".")[0]
-                        # For 'import numpy', the target module is 'numpy'
                         target_mod = alias.name.split(".")[0]
                     else:
                         imported_name = alias.asname or alias.name
                         target_mod = self._resolve_import_target(stmt, fpath)
                     if target_mod and target_mod != importer_mod:
                         self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, set()).add(imported_name)
+                        total_edges += 1
+        self.logger.info(
+            f"  [CROSS-IMPORT] scanned {len(files_to_process)} files, "
+            f"found {total_edges} cross-file import edges "
+            f"across {len(self._cross_imports)} target modules"
+        )
 
     def _resolve_import_target(self, stmt, filepath):
         """Resolve an ImportFrom's target module name. Returns None if not in-library."""
@@ -1420,28 +1448,40 @@ class HDDController:
         return base
 
     def _build_blockers(self, name, filepath, oracle_error):
-        """Build blocker set from three sources."""
+        """Build blocker set from three sources. Logs per-source detail."""
         blockers = set()
         module = self._resolve_current_module_name(filepath)
+        sources = []  # (source_tag, detail)
 
         # Source 1: active symbol dependencies (SymbolGraph)
         if self._symbol_graph is not None and module:
             roots = self._find_root_active_dependents(module, name)
             for root_mod, root_name in roots:
-                blockers.add(f"<live>:{root_mod}.{root_name}")
+                bid = f"<live>:{root_mod}.{root_name}"
+                blockers.add(bid)
+                sources.append(("live", f"{root_mod}.{root_name}"))
 
         # Source 2: static cross-file import references
         if module:
             for importer, names in self._cross_imports.get(module, {}).items():
                 if name in names:
-                    blockers.add(f"<static-import>:{importer}")
+                    bid = f"<static-import>:{importer}"
+                    blockers.add(bid)
+                    sources.append(("static-import", importer))
 
         # Source 3: circular import marker
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
-            blockers.add(f"<cycle>:{module or 'unknown'}")
+            bid = f"<cycle>:{module or 'unknown'}"
+            blockers.add(bid)
+            sources.append(("cycle", module or "unknown"))
 
+        summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
+        self.logger.info(
+            f"    [BLOCKER] '{name}' in {os.path.basename(filepath)} "
+            f"→ {len(blockers)} blockers: {summary}"
+        )
         return blockers
 
     def _find_root_active_dependents(self, module, name):
@@ -1480,10 +1520,17 @@ class HDDController:
                 else:
                     self._collect_transitive_refs(mod, ref_name, collected, depth + 1, max_depth)
 
-    def _blockers_still_alive(self, blockers):
-        """Check if any blocker in the set is still alive."""
+    def _blockers_still_alive(self, name, blockers):
+        """Check if any blocker in the set is still alive.
+
+        For <static-import> and <cycle> blockers, reads the importer file from
+        disk and checks whether the import still exists.
+
+        Returns (alive: bool, reason: str).
+        """
         if not blockers:
-            return False
+            return False, "empty blockers"
+        dead = []
         for b in blockers:
             if b.startswith("<live>:"):
                 sym_id = b[len("<live>:"):]
@@ -1491,31 +1538,58 @@ class HDDController:
                 if len(parts) == 2 and self._symbol_graph:
                     mod, sname = parts
                     if sname in self._symbol_graph.live_symbols.get(mod, set()):
-                        return True
+                        return True, f"{b} still in live_symbols"
+                    dead.append(f"{b}(gone from live)")
+                else:
+                    dead.append(f"{b}(no symbol_graph)")
             elif b.startswith("<static-import>:"):
-                # Static import blocker is alive if the importer module's
-                # file still exists and has the import (checked via cross_imports)
-                # Simplified: always consider alive since files may not be re-scanned
                 importer_mod = b[len("<static-import>:"):]
-                target_mod = self._resolve_current_module_name("")  # won't work well
-                # We use a simpler check: if cross_imports hasn't been rebuilt, assume alive
-                if self._cross_imports:
-                    for tgt_mod, importers in self._cross_imports.items():
-                        if importer_mod in importers:
-                            return True
+                fpath = self._module_to_filepath(importer_mod)
+                if not fpath or not os.path.exists(fpath):
+                    dead.append(f"{b}(file removed: {fpath})")
+                elif _name_imported_in_file(fpath, name):
+                    return True, f"{b}: '{name}' still imported by {os.path.basename(fpath)}"
+                else:
+                    dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
             elif b.startswith("<cycle>:"):
-                # Cycle blocker: alive if any static-import involving the module still exists
                 cyc_mod = b[len("<cycle>:"):]
-                if self._cross_imports and cyc_mod in self._cross_imports:
-                    return True
-        return False
+                if self._name_still_imported_by(cyc_mod, name):
+                    return True, f"{b}: '{name}' still imported by {cyc_mod}"
+                dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
+        if dead:
+            self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone → {', '.join(dead)}")
+        return False, f"all dead: {dead}"
+
+    def _name_still_imported_by(self, importer_mod, name):
+        """Check if importer_mod still imports 'name' (reads disk, not cache)."""
+        filepath = self._module_to_filepath(importer_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        return _name_imported_in_file(filepath, name)
+
+    def _module_to_filepath(self, module_name):
+        """Convert a dotted module name to its .py filepath using package_roots."""
+        if not module_name:
+            return None
+        base = module_name.split(".", 1)[0]
+        root = self._package_roots.get(base)
+        if not root:
+            return None
+        rel_parts = module_name.split(".")[1:]
+        if not rel_parts:
+            return os.path.join(root, "__init__.py")
+        return os.path.join(root, *rel_parts) + ".py"
 
     def _invalidate_entry(self, name):
         """Remove a FailureEntry and clean up reverse index."""
         entry = self._failure_entries.pop(name, None)
         if entry:
-            for b in entry.get("blockers", set()):
+            blockers = entry.get("blockers", set())
+            for b in blockers:
                 self._blocked_by.get(b, set()).discard(name)
+            self.logger.debug(
+                f"    [CACHE-INVAL] '{name}': entry removed (was blocked by {blockers})"
+            )
 
     def _wake_up_blocked(self, module, removed_name):
         """After successful removal, wake up all names blocked by this symbol.
@@ -1533,17 +1607,27 @@ class HDDController:
             f"<cycle>:{module}",
         ]
         all_blocked = set()
+        hits = []
         for key in keys:
             blocked = self._blocked_by.pop(key, set())
+            if blocked:
+                hits.append(f"{key}→{len(blocked)}names")
             all_blocked |= blocked
         for name in all_blocked:
             self._invalidate_entry(name)
         if all_blocked:
             self.logger.info(
-                f"    [WAKE] '{module}.{removed_name}' removed → waking "
-                f"{len(all_blocked)} blocked: "
+                f"    [WAKE] '{module}.{removed_name}' removed → "
+                f"tried {len(keys)} keys, hit {len(hits)}: {', '.join(hits)}, "
+                f"waking {len(all_blocked)} blocked: "
                 f"{', '.join(sorted(all_blocked)[:5])}"
                 f"{'...' if len(all_blocked) > 5 else ''}"
+            )
+        elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
+            # Log even when no hits — helps verify wake-up was attempted
+            self.logger.debug(
+                f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
+                f"(tried {[k for k in keys if not k.startswith(module+'')][:3]})"
             )
 
     def _resolve_current_module_name(self, filepath):
