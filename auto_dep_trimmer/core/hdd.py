@@ -517,7 +517,6 @@ class HDDController:
         self._failure_entries: dict[str, dict] = {}    # name -> {blockers, epoch}
         self._blocked_by: dict[str, set[str]] = {}     # blocker_id -> {blocked names}
         self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
-        self._current_epoch = 0                         # global round counter
         self._referrers_cache: dict | None = None       # built lazily via _get_or_build_referrers
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
@@ -1031,7 +1030,6 @@ class HDDController:
         round_num = 0
         while made_progress:
             round_num += 1
-            self._current_epoch += 1
             made_progress = False
             try:
                 def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
@@ -1103,13 +1101,13 @@ class HDDController:
                 if entry is not None:
                     alive, reason = self._blockers_still_alive(name, entry.get("blockers", set()))
                     if alive:
-                        epochs_stale = self._current_epoch - entry.get("epoch", 0)
+                        epochs_stale = round_num - entry.get("epoch", 0)
                         if epochs_stale < 5:
                             self.logger.info(
                                 f"    [CACHE] Skipping '{name}' in "
                                 f"{os.path.basename(filepath)}:{stmt.lineno} "
                                 f"(reason: {reason}, epoch={entry.get('epoch',0)}/"
-                                f"{self._current_epoch}, stale={epochs_stale})"
+                                f"{round_num}, stale={epochs_stale})"
                             )
                             continue
                         else:
@@ -1185,7 +1183,7 @@ class HDDController:
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
                     if blockers:
                         self._failure_entries[name] = {
-                            "blockers": blockers, "epoch": self._current_epoch
+                            "blockers": blockers, "epoch": round_num
                         }
                         for b in blockers:
                             self._blocked_by.setdefault(b, set()).add(name)
