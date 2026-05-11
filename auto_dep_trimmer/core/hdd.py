@@ -518,6 +518,7 @@ class HDDController:
         self._blocked_by: dict[str, set[str]] = {}     # blocker_id -> {blocked names}
         self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
         self._current_epoch = 0                         # global round counter
+        self._referrers_cache: dict | None = None       # built lazily via _get_or_build_referrers
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -1485,40 +1486,72 @@ class HDDController:
         return blockers
 
     def _find_root_active_dependents(self, module, name):
-        """Find root active symbols that depend (directly or transitively) on (module.name)."""
+        """Find root live symbols that use (module.name), going upward through referrers.
+
+        BFS upward: start from the symbol being deleted, follow referrers
+        (who references this symbol), stop when encountering a live symbol.
+        This is the correct direction — downward from all live symbols
+        would be both slower and unable to module-qualify the match.
+        """
         if not self._symbol_graph:
             return set()
+        referrers = self._get_or_build_referrers()
         roots = set()
-        for live_mod, live_names in self._symbol_graph.live_symbols.items():
-            for live_name in live_names:
-                refs = set()
-                self._collect_transitive_refs(live_mod, live_name, refs, depth=0, max_depth=20)
-                if name in refs:
-                    roots.add((live_mod, live_name))
+        seen = set()
+        queue = [(module, name)]
+        while queue:
+            cur_mod, cur_name = queue.pop(0)
+            if (cur_mod, cur_name) in seen:
+                continue
+            seen.add((cur_mod, cur_name))
+            for ref_mod, ref_name in referrers.get((cur_mod, cur_name), set()):
+                if (ref_mod, ref_name) in seen:
+                    continue
+                live_names = self._symbol_graph.live_symbols.get(ref_mod, set())
+                if ref_name in live_names:
+                    roots.add((ref_mod, ref_name))
+                else:
+                    queue.append((ref_mod, ref_name))
         return roots
 
-    def _collect_transitive_refs(self, mod, sym_name, collected, depth, max_depth):
-        """Recursively collect all names transitively referenced by (mod.sym_name)."""
-        if depth >= max_depth or (mod, sym_name) in collected:
-            return
-        info = self._symbol_graph.module_infos.get(mod)
+    def _get_or_build_referrers(self):
+        """Build and cache reverse index: (module, name) -> {(referrer_module, referrer_name)}."""
+        if hasattr(self, '_referrers_cache'):
+            return self._referrers_cache
+        referrers = {}
+        for mod_name, info in self._symbol_graph.module_infos.items():
+            for sym_name, record in info.symbols.items():
+                for ref_name in record.refs:
+                    # Resolve which (module, name) the ref_name points to
+                    target = self._resolve_ref_target(mod_name, ref_name, info)
+                    if target:
+                        referrers.setdefault(target, set()).add((mod_name, sym_name))
+        self._referrers_cache = referrers
+        self.logger.info(
+            f"  [REFERRERS] built reverse index: {len(referrers)} symbols "
+            f"with inbound references across {len(self._symbol_graph.module_infos)} modules"
+        )
+        return referrers
+
+    def _resolve_ref_target(self, module, ref_name, info=None):
+        """Resolve a referenced name to its (module, name) definition.
+
+        Follows import_symbol / import_module providers to find the origin.
+        """
+        if info is None:
+            info = self._symbol_graph.module_infos.get(module)
         if not info:
-            return
-        record = info.symbols.get(sym_name)
-        if not record:
-            return
-        for ref_name in record.refs:
-            if (mod, ref_name) not in collected:
-                collected.add(ref_name)
-                # Follow import chain: find where ref_name comes from
-                if ref_name in info.providers:
-                    prov = info.providers[ref_name]
-                    if prov.kind in ("import_symbol", "import_module"):
-                        self._collect_transitive_refs(prov.module_name or mod, prov.symbol_name or ref_name, collected, depth + 1, max_depth)
-                    else:
-                        self._collect_transitive_refs(mod, ref_name, collected, depth + 1, max_depth)
-                else:
-                    self._collect_transitive_refs(mod, ref_name, collected, depth + 1, max_depth)
+            return (module, ref_name)
+        prov = info.providers.get(ref_name)
+        if prov is None:
+            return (module, ref_name)
+        if prov.kind == "import_symbol":
+            if prov.module_name and prov.symbol_name:
+                return (prov.module_name, prov.symbol_name)
+            return (prov.module_name or module, prov.symbol_name or ref_name)
+        if prov.kind == "import_module":
+            return (prov.module_name or module, ref_name)
+        return (module, ref_name)
 
     def _blockers_still_alive(self, name, blockers):
         """Check if any blocker in the set is still alive.
