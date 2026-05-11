@@ -1498,7 +1498,12 @@ class HDDController:
         referrers = self._get_or_build_referrers()
         roots = set()
         seen = set()
-        queue = [(module, name)]
+
+        # Resolve the starting (module, name) to its canonical target, so the
+        # lookup key matches the keys used when building the referrers index.
+        # Example: ("pandas", "ArrowDtype") → ("pandas.core.api", "ArrowDtype")
+        start = self._resolve_ref_target(module, name)
+        queue = [start]
         while queue:
             cur_mod, cur_name = queue.pop(0)
             if (cur_mod, cur_name) in seen:
