@@ -1518,15 +1518,32 @@ class HDDController:
                 self._blocked_by.get(b, set()).discard(name)
 
     def _wake_up_blocked(self, module, removed_name):
-        """After successful removal, wake up all names blocked by this symbol."""
-        sym_id = f"{module}.{removed_name}" if module else removed_name
-        blocked = self._blocked_by.pop(sym_id, set())
-        for name in list(blocked):
+        """After successful removal, wake up all names blocked by this symbol.
+
+        Tries all blocker key formats that _build_blockers may have produced:
+          - <live>:module.name     (active symbol dependency)
+          - <static-import>:module (cross-file import reference)
+          - <cycle>:module         (circular import marker)
+          - module.name            (bare qualified name)
+        """
+        keys = [
+            f"{module}.{removed_name}" if module else removed_name,
+            f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
+            f"<static-import>:{module}",
+            f"<cycle>:{module}",
+        ]
+        all_blocked = set()
+        for key in keys:
+            blocked = self._blocked_by.pop(key, set())
+            all_blocked |= blocked
+        for name in all_blocked:
             self._invalidate_entry(name)
-        if blocked:
+        if all_blocked:
             self.logger.info(
-                f"    [WAKE] '{sym_id}' removed → waking {len(blocked)} blocked: "
-                f"{', '.join(sorted(blocked)[:5])}{'...' if len(blocked) > 5 else ''}"
+                f"    [WAKE] '{module}.{removed_name}' removed → waking "
+                f"{len(all_blocked)} blocked: "
+                f"{', '.join(sorted(all_blocked)[:5])}"
+                f"{'...' if len(all_blocked) > 5 else ''}"
             )
 
     def _resolve_current_module_name(self, filepath):
