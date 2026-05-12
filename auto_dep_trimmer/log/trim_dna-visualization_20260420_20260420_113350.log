@@ -1,9 +1,0 @@
-2026-04-20 11:33:50,791 - AutoTrimmer - INFO - Log directory (timestamped): /home/jiangt/Agent-Slicer/auto_dep_trimmer/log
-2026-04-20 11:33:50,792 - AutoTrimmer - INFO - Timestamped run log: /home/jiangt/Agent-Slicer/auto_dep_trimmer/log/trim_dna-visualization_20260420_20260420_113350.log
-2026-04-20 11:33:50,792 - AutoTrimmer - INFO - Target-dir log: /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/dna-visualization_20260420/auto_trimmer_steps.log
-2026-04-20 11:33:50,792 - AutoTrimmer - INFO - Prepared auto-trim entry script (for tracer/oracle): /home/jiangt/Agent-Slicer/auto_dep_trimmer_benchmark/dna-visualization_20260420/lambda_autotrim_entry.py
-2026-04-20 11:33:50,884 - AutoTrimmer - INFO - Installing dependencies from requirements.txt into target dir (missing: ['requests', 'squiggle']).
-2026-04-20 11:34:48,889 - AutoTrimmer - ERROR - 依赖安装失败: WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/requests/
-WARNING: Retrying (Retry(total=3, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1017)'))': /simple/reques
-2026-04-20 11:34:48,889 - AutoTrimmer - ERROR - 请手动将依赖安装到当前工程目录下，例如在工程目录下执行: pip install -r requirements.txt -t .
-2026-04-20 11:34:48,889 - AutoTrimmer - INFO - ==== 总执行时间: 58.10 秒 (0.97 分钟) ====

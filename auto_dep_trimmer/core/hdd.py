@@ -106,10 +106,21 @@ def _build_unified_def_use(tree):
             self.generic_visit(node)
 
         def visit_Attribute(self, node):
-            if isinstance(node.value, ast.Name):
+            # Walk down the attribute chain to find the root Name and collect
+            # all intermediate attr names.  This ensures that class members
+            # accessed via chained attributes (e.g. DisplayModes.stdout.value)
+            # are tracked as dependencies, not just the root Name.
+            chain = []
+            cur = node
+            while isinstance(cur, ast.Attribute):
+                chain.append(cur.attr)
+                cur = cur.value
+            if isinstance(cur, ast.Name):
                 enclosing = self._enclosing_tracked(node)
                 if enclosing is not None:
-                    use_stmts.setdefault(node.value.id, set()).add(id(enclosing))
+                    use_stmts.setdefault(cur.id, set()).add(id(enclosing))
+                    for attr_name in chain:
+                        use_stmts.setdefault(attr_name, set()).add(id(enclosing))
             self.generic_visit(node)
 
         def visit_Constant(self, node):
@@ -519,6 +530,7 @@ class HDDController:
         self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
         self._referrers_cache: dict | None = None      # built lazily via _get_or_build_referrers
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
+        self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -867,8 +879,25 @@ class HDDController:
         # Fast path: first try collapsing non-covered modules to `pass`.
         if uncovered_files:
             self.logger.info(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
+            fast_pruned = []
             for filepath in uncovered_files:
-                self._fast_prune_file(filepath)
+                if self._fast_prune_file(filepath):
+                    fast_pruned.append(filepath)
+            # Write summary (relative paths) instead of per-file log
+            if fast_pruned:
+                if self._target_dir:
+                    summary_path = os.path.join(self._target_dir, "fast_pruned_files.txt")
+                else:
+                    summary_path = os.path.join(os.path.dirname(uncovered_files[0]), "fast_pruned_files.txt") if uncovered_files else None
+                if summary_path:
+                    try:
+                        with open(summary_path, "w") as f:
+                            for fp in sorted(fast_pruned):
+                                rel = os.path.relpath(fp, os.path.dirname(summary_path))
+                                f.write(f"{rel}\n")
+                        self.logger.info(f"  Fast-pruned {len(fast_pruned)} files → {summary_path}")
+                    except Exception:
+                        self.logger.info(f"  Fast-pruned {len(fast_pruned)} files (summary write failed)")
 
         if self.ENABLE_DETAILED_HDD:
             self._candidate_modules = set()
@@ -888,6 +917,7 @@ class HDDController:
             # least one name (finite total) or produces no further dirty
             # files (worklist dries up), so termination is guaranteed.
             self._dirty_files.clear()
+            self._import_cache.clear()
             worklist = list(files_to_process)
             while worklist:
                 filepath = worklist.pop(0)
@@ -899,7 +929,12 @@ class HDDController:
                         self.logger.info("HDD detailed skip not-alive module: %s (%s)", mn, filepath)
                         continue
                 # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
-                self._prune_file(filepath)
+                try:
+                    self._prune_file(filepath)
+                except Exception as e:
+                    self.logger.error(
+                        f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
+                    )
                 # Enqueue any files that were dirtied during this file's processing
                 while self._dirty_files:
                     dirty = self._dirty_files.pop()
@@ -1047,7 +1082,10 @@ class HDDController:
             made_progress = False
             try:
                 def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
-            except Exception:
+            except Exception as e:
+                self.logger.warning(
+                    f"  [DA-HDD] _build_unified_def_use failed in round {round_num}: {e}"
+                )
                 break
 
             # Collect ALL candidates upfront, then sort by bundle size
@@ -1181,7 +1219,12 @@ class HDDController:
                         dirty_sids |= all_sids
                     # Wake up: names blocked by this symbol can now be retried
                     module = self._resolve_current_module_name(filepath)
-                    self._wake_up_blocked(module, name, current_filepath=filepath)
+                    try:
+                        self._wake_up_blocked(module, name, current_filepath=filepath)
+                    except Exception as e:
+                        self.logger.warning(
+                            f"    [WAKE] _wake_up_blocked({module}, {name}) failed: {e}"
+                        )
                 else:
                     # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
@@ -1195,19 +1238,20 @@ class HDDController:
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
                     # Build blockers from three sources.
-                    # Always cache (even with empty blockers) to avoid
-                    # redundant oracle calls for genuinely unremovable names.
+                    # Skip caching when no blockers found — retry every round.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                    cache_key = (filepath, name)
-                    self._failure_entries[cache_key] = {
-                        "blockers": blockers, "epoch": round_num,
-                        "filepath": filepath
-                    }
-                    for b in blockers:
-                        self._blocked_by.setdefault(b, set()).add(cache_key)
-                    self.logger.info(
-                        f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
-                    )
+                    if blockers:
+                        cache_key = (filepath, name)
+                        self._failure_entries[cache_key] = {
+                            "blockers": blockers, "epoch": round_num,
+                            "filepath": filepath
+                        }
+                        for b in blockers:
+                            self._blocked_by.setdefault(b, set()).add(cache_key)
+                    if blockers:
+                        self.logger.info(
+                            f"    [BLOCKER] '{name}' blocked by: {blockers}"
+                        )
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
                     self.logger.info(
@@ -1375,39 +1419,42 @@ class HDDController:
 
     def _fast_prune_file(self, filepath):
         if not os.path.exists(filepath):
-            return
+            return False
         if os.path.abspath(filepath) in self.protected_files:
-            return
+            return False
         try:
             with open(filepath, "r") as f:
                 original = f.read()
         except Exception:
-            return
+            return False
 
         if not original.strip():
-            return
+            return False
 
         try:
             with open(filepath, "w") as f:
                 f.write("pass\n")
             if self._test():
-                # Mark as slimmed only after successful oracle test.
                 _append_slimmer_marker(filepath)
-                self.logger.info(f"  Fast-pruned module to pass: {filepath}")
+                return True
             else:
                 with open(filepath, "w") as f:
                     f.write(original)
+                return False
         except Exception:
             try:
                 with open(filepath, "w") as f:
                     f.write(original)
             except Exception:
                 pass
+            return False
 
     def _write_tree(self, tree, filepath):
         try:
             with open(filepath, "w") as f:
                 f.write(ast.unparse(tree))
+            # file changed — stale import cache must be invalidated
+            self._import_cache.pop(filepath, None)
             return True
         except Exception as e:
             print(f"Unparse failed: {e}")
@@ -1537,7 +1584,7 @@ class HDDController:
 
     def _get_or_build_referrers(self):
         """Build and cache reverse index: (module, name) -> {(referrer_module, referrer_name)}."""
-        if hasattr(self, '_referrers_cache'):
+        if self._referrers_cache is not None:
             return self._referrers_cache
         referrers = {}
         for mod_name, info in self._symbol_graph.module_infos.items():
@@ -1583,9 +1630,9 @@ class HDDController:
         Returns (alive: bool, reason: str).
         """
         if not blockers:
-            # No blockers were identified → conservatively treat as alive.
-            # The epoch fallback (stale ≥ 5 rounds) is the sole retry driver.
-            return True, "no blockers (conservative: assume alive)"
+            # No blockers were identified → reason unknown, treat as not-alive
+            # so the cache entry is invalidated and the name is retried.
+            return False, "no blockers (reason unknown — retry)"
         dead = []
         for b in blockers:
             if b.startswith("<live>:"):
@@ -1603,7 +1650,7 @@ class HDDController:
                 fpath = self._module_to_filepath(importer_mod)
                 if not fpath or not os.path.exists(fpath):
                     dead.append(f"{b}(file removed: {fpath})")
-                elif _name_imported_in_file(fpath, name):
+                elif _name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {os.path.basename(fpath)}"
                 else:
                     dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
@@ -1616,12 +1663,30 @@ class HDDController:
             self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone → {', '.join(dead)}")
         return False, f"all dead: {dead}"
 
-    def _name_still_imported_by(self, importer_mod, name):
-        """Check if importer_mod still imports 'name' (reads disk, not cache)."""
-        filepath = self._module_to_filepath(importer_mod)
+    def _name_imported_in_file_cached(self, filepath, name):
+        """Check whether 'filepath' imports 'name' — uses per-prune-cycle cache."""
         if not filepath or not os.path.exists(filepath):
             return False
-        return _name_imported_in_file(filepath, name)
+        if filepath not in self._import_cache:
+            try:
+                with open(filepath) as f:
+                    tree = ast.parse(f.read())
+            except Exception:
+                self._import_cache[filepath] = set()
+                return False
+            names = set()
+            for stmt in ast.walk(tree):
+                if isinstance(stmt, ast.ImportFrom):
+                    names.update(a.asname or a.name for a in stmt.names)
+                elif isinstance(stmt, ast.Import):
+                    names.update(a.name.split(".")[0] for a in stmt.names)
+            self._import_cache[filepath] = names
+        return name in self._import_cache[filepath]
+
+    def _name_still_imported_by(self, importer_mod, name):
+        """Check if importer_mod still imports 'name' (reads disk, cached per prune cycle)."""
+        filepath = self._module_to_filepath(importer_mod)
+        return self._name_imported_in_file_cached(filepath, name)
 
     def _module_to_filepath(self, module_name):
         """Convert a dotted module name to its .py filepath using package_roots."""

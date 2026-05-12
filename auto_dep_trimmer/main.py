@@ -370,12 +370,24 @@ def main():
     target_dir = os.path.abspath(args.target_dir)
     lambda_script = os.path.join(target_dir, "lambda.py")
 
+    case_name = os.path.basename(target_dir.rstrip(os.sep)) or "run"
+    safe_case = "".join(c if c.isalnum() or c in "._-" else "_" for c in case_name)
+
     t0 = time.perf_counter()
     try:
         if not os.path.exists(lambda_script):
             logger.error(f"Target script not found: {lambda_script}")
             return
         _main_run(args, target_dir, lambda_script)
+    except Exception:
+        logger.exception("Pipeline crashed — removing timestamped log.")
+        import glob as _glob
+        for _f in _glob.glob(os.path.join(LOG_DIR, f"trim_{safe_case}_*.log")):
+            try:
+                os.remove(_f)
+            except Exception:
+                pass
+        raise
     finally:
         elapsed = time.perf_counter() - t0
         # Subtract LLM API wait time so trimming time is reported accurately
@@ -422,13 +434,12 @@ def _main_run(args, target_dir, lambda_script):
     except Exception as e:
         logger.warning(f"Failed to attach timestamped log handler ({e}).")
 
-    # 2) File log in target_dir
+    # 2) File log in target_dir (always written)
     log_path = os.path.join(target_dir, "auto_trimmer_steps.log")
     try:
         file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
         file_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
         logger.addHandler(file_handler)
-        logger.info(f"Target-dir log: {log_path}")
     except Exception as e:
         logger.warning(f"Failed to attach file log handler ({e}); continuing with console-only.")
 
@@ -532,8 +543,15 @@ def _main_run(args, target_dir, lambda_script):
         max_trim_passes=max_trim_passes,
     )
     if not success:
+        logger.error("Pipeline failed — removing timestamped log.")
+        try:
+            if os.path.exists(detailed_log_path):
+                os.remove(detailed_log_path)
+        except Exception:
+            pass
         return
     logger.info("Auto-Trimmer completed successfully.")
+    logger.info(f"Full log saved to: {detailed_log_path}")
 
 if __name__ == "__main__":
     main()
