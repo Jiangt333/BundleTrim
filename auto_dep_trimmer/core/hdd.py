@@ -1111,7 +1111,8 @@ class HDDController:
                 # so its removability depends on whether other names have been
                 # removed first.  Let it retry each round.
                 # Blocker-based cache: skip if blockers still alive
-                entry = self._failure_entries.get(name)
+                cache_key = (filepath, name)
+                entry = self._failure_entries.get(cache_key)
                 if entry is not None:
                     alive, reason = self._blockers_still_alive(name, entry.get("blockers", set()))
                     if alive:
@@ -1128,10 +1129,10 @@ class HDDController:
                             self.logger.info(
                                 f"    [CACHE-EPOCH] '{name}' stale {epochs_stale} rounds → force retry"
                             )
-                            self._invalidate_entry(name)
+                            self._invalidate_entry(cache_key)
                     else:
                         # blocker disappeared → invalidate and retry
-                        self._invalidate_entry(name)
+                        self._invalidate_entry(cache_key)
 
                 # Save original state for rollback.
                 # - Import definers: save both node ref + names copy (handles both
@@ -1197,12 +1198,13 @@ class HDDController:
                     # Always cache (even with empty blockers) to avoid
                     # redundant oracle calls for genuinely unremovable names.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                    self._failure_entries[name] = {
+                    cache_key = (filepath, name)
+                    self._failure_entries[cache_key] = {
                         "blockers": blockers, "epoch": round_num,
                         "filepath": filepath
                     }
                     for b in blockers:
-                        self._blocked_by.setdefault(b, set()).add(name)
+                        self._blocked_by.setdefault(b, set()).add(cache_key)
                     self.logger.info(
                         f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
                     )
@@ -1634,15 +1636,19 @@ class HDDController:
             return os.path.join(root, "__init__.py")
         return os.path.join(root, *rel_parts) + ".py"
 
-    def _invalidate_entry(self, name):
-        """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None."""
-        entry = self._failure_entries.pop(name, None)
+    def _invalidate_entry(self, cache_key):
+        """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None.
+
+        cache_key is (filepath, name) — ensures files with same-named symbols
+        don't share cache entries.
+        """
+        entry = self._failure_entries.pop(cache_key, None)
         if entry:
             blockers = entry.get("blockers", set())
             for b in blockers:
-                self._blocked_by.get(b, set()).discard(name)
+                self._blocked_by.get(b, set()).discard(cache_key)
             self.logger.debug(
-                f"    [CACHE-INVAL] '{name}': entry removed (was blocked by {blockers})"
+                f"    [CACHE-INVAL] '{cache_key}': entry removed (was blocked by {blockers})"
             )
         return entry
 
@@ -1672,8 +1678,8 @@ class HDDController:
             if blocked:
                 hits.append(f"{key}→{len(blocked)}names")
             all_blocked |= blocked
-        for name in all_blocked:
-            entry = self._invalidate_entry(name)
+        for cache_key in all_blocked:
+            entry = self._invalidate_entry(cache_key)
             if entry and current_filepath:
                 fp = entry.get("filepath")
                 if fp and fp != current_filepath:
