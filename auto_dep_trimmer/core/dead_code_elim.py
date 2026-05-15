@@ -578,6 +578,8 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
 
     logger.info("[DCE] 阶段开始（函数内死代码清除）")
     files = _iter_library_py_files(library_paths)
+    dce_removed_lines = 0
+    dce_written_files = 0
     for filepath in files:
         try:
             with open(filepath, "r", encoding="utf-8") as f:
@@ -594,7 +596,7 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
             continue
 
         for line in file_logs:
-            logger.info("[DCE] %s", line)
+            logger.debug("[DCE] %s", line)
 
         try:
             ast.fix_missing_locations(tree)
@@ -612,8 +614,11 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(new_source)
-            logger.info("[DCE] 已写回 %s", os.path.abspath(filepath))
+            dce_written_files += 1
+            dce_removed_lines += len(file_logs)
+            logger.debug("[DCE] 已写回 %s", os.path.abspath(filepath))
         except Exception as e:
             logger.warning("[DCE] 写回失败 %s: %s", filepath, e)
 
-    logger.info("[DCE] 阶段结束")
+    logger.info("[DCE] 阶段结束，共修改 %d 个文件、移除 %d 处死代码",
+                dce_written_files, dce_removed_lines)

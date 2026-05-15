@@ -211,7 +211,8 @@ def _compute_name_bundle(name, def_names, use_stmts):
 
 
 def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
-                                def_names, stmt_location, all_stmts):
+                                def_names, stmt_location, all_stmts,
+                                target_sid=None):
     """
     Apply per-name bundle removal via direct stmt_location lookup (single pass).
 
@@ -223,6 +224,11 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
       - "definer" stmts (define names in bundle_names but not in bundle_stmts):
         only the unnecessary name is stripped — e.g. one alias removed from an
         import — so the rest of the statement is preserved.
+
+    target_sid: when removing '*', only the specific import statement identified
+    by this sid is treated as the definer; other import * statements in the same
+    file that also define '*' are NOT collected as definers.  This prevents
+    accidentally turning all ``from .x import *`` into pass at once.
 
     The two sets are disjoint by construction, so a single loop suffices.
 
@@ -238,6 +244,10 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
     for name in bundle_names:
         for sid, names in def_names.items():
             if name in names and sid not in user_sids:
+                # When removing '*', only target the specific import statement
+                # — do NOT collect every import * in the file as a definer.
+                if name == "*" and target_sid is not None and sid != target_sid:
+                    continue
                 definer_sids.add(sid)
 
     all_target_sids = user_sids | definer_sids
@@ -515,6 +525,7 @@ class HDDController:
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._symbol_graph = symbol_graph
+        self._target_dir = output_dir
         self._last_oracle_error = None
         self._oracle_case_list_logged = False
         self._last_failure_meta = {
@@ -525,11 +536,12 @@ class HDDController:
             "failed_trace_file_line": "",
         }
         # Blocker-based failure cache
-        self._failure_entries: dict[str, dict] = {}    # name -> {blockers, epoch, filepath}
-        self._blocked_by: dict[str, set[str]] = {}     # blocker_id -> {blocked names}
+        self._failure_entries: dict[tuple, dict] = {}  # (filepath, name) -> {blockers, epoch, filepath}
+        self._blocked_by: dict[str, set[tuple]] = {}   # blocker_id -> {(filepath, name)}
         self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
         self._referrers_cache: dict | None = None      # built lazily via _get_or_build_referrers
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
+        self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
@@ -917,9 +929,11 @@ class HDDController:
             # least one name (finite total) or produces no further dirty
             # files (worklist dries up), so termination is guaranteed.
             self._dirty_files.clear()
+            self._woke_names.clear()
             self._import_cache.clear()
             worklist = list(files_to_process)
-            while worklist:
+            while True:
+              while worklist:
                 filepath = worklist.pop(0)
                 if not os.path.exists(filepath):
                     continue
@@ -930,7 +944,11 @@ class HDDController:
                         continue
                 # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
                 try:
-                    self._prune_file(filepath)
+                    woke_names = self._woke_names.pop(filepath, None)
+                    if woke_names:
+                        self._prune_file_retry_woke(filepath, woke_names)
+                    else:
+                        self._prune_file(filepath)
                 except Exception as e:
                     self.logger.error(
                         f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
@@ -940,6 +958,56 @@ class HDDController:
                     dirty = self._dirty_files.pop()
                     if dirty not in worklist and dirty != filepath:
                         worklist.append(dirty)
+
+              # Global fixed point reached — no more dirty files.
+              # Try expanding remaining import * that failed as a whole,
+              # so individual aliases can be pruned in subsequent rounds.
+              star_expanded = False
+              if self.ENABLE_DETAILED_HDD:
+                  for cache_key, entry in list(self._failure_entries.items()):
+                      filepath_star, name = cache_key
+                      if name != "*":
+                          continue
+                      if not os.path.exists(filepath_star):
+                          continue
+                      try:
+                          with open(filepath_star) as f:
+                              tree_star = ast.parse(f.read())
+                      except Exception:
+                          continue
+                      for stmt_star in ast.walk(tree_star):
+                          if not isinstance(stmt_star, ast.ImportFrom):
+                              continue
+                          if not any(a.name == "*" for a in stmt_star.names):
+                              continue
+                          exports = self._candidate_exports_for_star_import(
+                              stmt_star, filepath_star
+                          )
+                          if not exports:
+                              continue
+                          # Save original for rollback
+                          orig_names = list(stmt_star.names)
+                          stmt_star.names = [
+                              ast.alias(name=n, asname=None) for n in exports
+                          ]
+                          ast.fix_missing_locations(tree_star)
+                          if self._write_tree(tree_star, filepath_star) and self._test():
+                              self.logger.info(
+                                  f"  [DA-HDD-STAR] Expanded '*' into {len(exports)} "
+                                  f"explicit names in "
+                                  f"{os.path.basename(filepath_star)}"
+                              )
+                              self._invalidate_entry(cache_key)
+                              star_expanded = True
+                              worklist.append(filepath_star)
+                              break  # one expansion per iteration
+                          else:
+                              stmt_star.names = orig_names
+                              ast.fix_missing_locations(tree_star)
+                              self._write_tree(tree_star, filepath_star)
+                  if star_expanded:
+                      continue  # re-enter the worklist loop
+              break  # no expansion — exit outer while True
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
@@ -1049,6 +1117,173 @@ class HDDController:
 
     MAX_BUNDLE_SIZE = 30
 
+    def _prune_file_retry_woke(self, filepath, woke_names):
+        """Fast-path per-name retry for names whose blockers were resolved.
+
+        Only rebuilds def-use once, only tests woke-up names, and greedily
+        re-scans for newly-unblocked bundle=0 import aliases after each success.
+        Does NOT re-run the full while-made-progress loop over all candidates.
+        """
+        self.logger.info(
+            f"[DA-HDD-FAST] Retrying {len(woke_names)} woke names in "
+            f"{os.path.basename(filepath)}: {', '.join(sorted(woke_names))}"
+        )
+        try:
+            with open(filepath, "r") as f:
+                tree = ast.parse(f.read())
+        except Exception as e:
+            self.logger.warning(f"[DA-HDD-FAST] Failed to parse {filepath}: {e}")
+            return
+
+        # Build def-use once (shared across all retries)
+        try:
+            def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
+        except Exception as e:
+            self.logger.warning(f"[DA-HDD-FAST] def-use build failed: {e}")
+            return
+
+        made_progress = False
+        retry_queue = set(woke_names)
+
+        while retry_queue:
+            name = retry_queue.pop()
+
+            # Find defining stmt for this name
+            defining_sid = None
+            for sid, names in def_names.items():
+                if name in names:
+                    defining_sid = sid
+                    break
+            if defining_sid is None:
+                continue  # name already gone (e.g. removed by prior cascade)
+
+            stmt = all_stmts.get(defining_sid)
+            if stmt is None or _is_placeholder_stmt(stmt):
+                continue
+
+            # Compute current bundle
+            # When name is *, expand to actual exports so the bundle reflects
+            # whether any exported name is referenced, not whether * itself is.
+            if name == "*" and isinstance(stmt, ast.ImportFrom):
+                exports = self._candidate_exports_for_star_import(stmt, filepath)
+                merged_stmts = set()
+                merged_names = {"*"}
+                for exp_name in exports:
+                    b_s, b_n = _compute_name_bundle(exp_name, def_names, use_stmts)
+                    merged_stmts |= b_s
+                    merged_names |= b_n
+                bundle_stmts, bundle_names = merged_stmts, merged_names
+            else:
+                bundle_stmts, bundle_names = _compute_name_bundle(name, def_names, use_stmts)
+
+            if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
+                continue
+
+            # Save state for rollback
+            all_affected_sids = set(bundle_stmts)
+            for n in bundle_names:
+                for s, dns in def_names.items():
+                    if n in dns:
+                        all_affected_sids.add(s)
+
+            saved = {}
+            saved_names = {}
+            for s in all_affected_sids:
+                loc = stmt_location.get(s)
+                if loc is None:
+                    continue
+                pl, idx = loc
+                cur = pl[idx]
+                if isinstance(cur, (ast.Import, ast.ImportFrom)):
+                    saved[s] = (pl, idx, cur)
+                    saved_names[s] = list(cur.names)
+                else:
+                    saved[s] = (pl, idx, cur)
+
+            # Apply and test
+            actually_modified = _apply_name_bundle_removal(
+                tree, name, bundle_stmts, bundle_names,
+                def_names, stmt_location, all_stmts,
+                target_sid=defining_sid
+            )
+            if not actually_modified:
+                continue
+
+            if self._write_tree(tree, filepath) and self._test():
+                stmt_desc = _import_desc(stmt, name)
+                self.logger.info(
+                    f"    [DA-HDD-FAST] Removed '{name}' from {stmt_desc} "
+                    f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
+                )
+                made_progress = True
+                module = self._resolve_current_module_name(filepath)
+                try:
+                    self._wake_up_blocked(module, name, current_filepath=filepath)
+                except Exception as e:
+                    self.logger.warning(
+                        f"    [DA-HDD-FAST] _wake_up_blocked failed: {e}"
+                    )
+
+                # Re-scan for newly-unblocked bundle=0 import aliases
+                # (names that depended on what we just removed are now free)
+                try:
+                    new_def, new_use, new_loc, new_all = _build_unified_def_use(tree)
+                except Exception:
+                    continue
+                def_names, use_stmts, stmt_location, all_stmts = new_def, new_use, new_loc, new_all
+                for sid_, names_ in def_names.items():
+                    stmt_ = all_stmts.get(sid_)
+                    if stmt_ is None or _is_placeholder_stmt(stmt_):
+                        continue
+                    if not isinstance(stmt_, (ast.Import, ast.ImportFrom)):
+                        continue
+                    for n_ in names_:
+                        if n_ == "__all__" or n_ in retry_queue:
+                            continue
+                        b_s, _ = _compute_name_bundle(n_, def_names, use_stmts)
+                        if len(b_s) == 0:
+                            retry_queue.add(n_)
+            else:
+                # Rollback
+                for s, (pl, idx, orig) in saved.items():
+                    if s in saved_names:
+                        if isinstance(pl[idx], (ast.Import, ast.ImportFrom)):
+                            pl[idx].names[:] = saved_names[s]
+                        else:
+                            pl[idx] = orig
+                    else:
+                        pl[idx] = orig
+                ast.fix_missing_locations(tree)
+                self._write_tree(tree, filepath)
+                # Re-cache with fresh blockers
+                blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
+                if blockers:
+                    ck = (filepath, name)
+                    self._failure_entries[ck] = {
+                        "blockers": blockers, "epoch": 0, "filepath": filepath
+                    }
+                    for b in blockers:
+                        self._blocked_by.setdefault(b, set()).add(ck)
+                    self.logger.info(
+                        f"    [BLOCKER] '{name}' blocked by: {blockers}"
+                    )
+                stmt_desc = _import_desc(stmt, name)
+                self.logger.info(
+                    f"    [DA-HDD-FAST] Failed to remove '{name}' from {stmt_desc} "
+                    f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
+                )
+
+        if made_progress:
+            self.logger.info(
+                f"[DA-HDD-FAST] Completed fast retry for {os.path.basename(filepath)} "
+                f"— made progress"
+            )
+        else:
+            self.logger.info(
+                f"[DA-HDD-FAST] Completed fast retry for {os.path.basename(filepath)} "
+                f"— no progress"
+            )
+
     def _prune_file(self, filepath):
         """DA-HDD: unified per-name bundle pruning with def-use graph dump.
 
@@ -1102,10 +1337,24 @@ class HDDController:
                 for name in sorted(names_defined):
                     if name == "__all__":
                         continue
-                    bundle_stmts, bundle_names = _compute_name_bundle(
-                        name, def_names, use_stmts
-                    )
-                    candidates.append((name, sid, bundle_stmts, bundle_names, stmt))
+                    if name == "*" and isinstance(stmt, ast.ImportFrom):
+                        # Expand * to actual exported names from the target module.
+                        # The bundle for * should reflect whether any of its
+                        # exported names are referenced — not whether * itself
+                        # is referenced (it never is).
+                        exports = self._candidate_exports_for_star_import(stmt, filepath)
+                        merged_stmts = set()
+                        merged_names = {"*"}
+                        for exp_name in exports:
+                            b_s, b_n = _compute_name_bundle(exp_name, def_names, use_stmts)
+                            merged_stmts |= b_s
+                            merged_names |= b_n
+                        candidates.append((name, sid, merged_stmts, merged_names, stmt))
+                    else:
+                        bundle_stmts, bundle_names = _compute_name_bundle(
+                            name, def_names, use_stmts
+                        )
+                        candidates.append((name, sid, bundle_stmts, bundle_names, stmt))
 
             # Sort by bundle size ascending
             candidates.sort(key=lambda x: len(x[2]))
@@ -1152,7 +1401,10 @@ class HDDController:
                 cache_key = (filepath, name)
                 entry = self._failure_entries.get(cache_key)
                 if entry is not None:
-                    alive, reason = self._blockers_still_alive(name, entry.get("blockers", set()))
+                    alive, reason = self._blockers_still_alive(
+                        name, entry.get("blockers", set()),
+                        entry_filepath=entry.get("filepath")
+                    )
                     if alive:
                         epochs_stale = round_num - entry.get("epoch", 0)
                         if epochs_stale < 5:
@@ -1193,7 +1445,8 @@ class HDDController:
                 # Apply removal
                 actually_modified = _apply_name_bundle_removal(
                     tree, name, bundle_stmts, bundle_names,
-                    def_names, stmt_location, all_stmts
+                    def_names, stmt_location, all_stmts,
+                    target_sid=sid
                 )
 
                 # Skip oracle if tree wasn't actually modified (e.g. partial tuple unpack)
@@ -1237,8 +1490,8 @@ class HDDController:
                             pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
+
                     # Build blockers from three sources.
-                    # Skip caching when no blockers found — retry every round.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
                     if blockers:
                         cache_key = (filepath, name)
@@ -1621,11 +1874,15 @@ class HDDController:
             return (prov.module_name or module, ref_name)
         return (module, ref_name)
 
-    def _blockers_still_alive(self, name, blockers):
+    def _blockers_still_alive(self, name, blockers, entry_filepath=None):
         """Check if any blocker in the set is still alive.
 
         For <static-import> and <cycle> blockers, reads the importer file from
         disk and checks whether the import still exists.
+
+        entry_filepath: the correct filepath from the FailureEntry, used as a
+        direct lookup for <cycle> blockers instead of re-deriving via
+        _module_to_filepath (which has a package-vs-module ambiguity).
 
         Returns (alive: bool, reason: str).
         """
@@ -1650,13 +1907,17 @@ class HDDController:
                 fpath = self._module_to_filepath(importer_mod)
                 if not fpath or not os.path.exists(fpath):
                     dead.append(f"{b}(file removed: {fpath})")
-                elif _name_imported_in_file_cached(fpath, name):
+                elif self._name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {os.path.basename(fpath)}"
                 else:
                     dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
             elif b.startswith("<cycle>:"):
                 cyc_mod = b[len("<cycle>:"):]
-                if self._name_still_imported_by(cyc_mod, name):
+                # Prefer the stored filepath from the entry (guaranteed correct)
+                # over re-deriving via _module_to_filepath which may resolve
+                # packages to .py instead of __init__.py.
+                fpath = entry_filepath or self._module_to_filepath(cyc_mod)
+                if fpath and self._name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {cyc_mod}"
                 dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
         if dead:
@@ -1689,7 +1950,11 @@ class HDDController:
         return self._name_imported_in_file_cached(filepath, name)
 
     def _module_to_filepath(self, module_name):
-        """Convert a dotted module name to its .py filepath using package_roots."""
+        """Convert a dotted module name to its .py filepath using package_roots.
+
+        Handles both modules (numpy._core.numeric → numpy/_core/numeric.py)
+        and packages (numpy._core → numpy/_core/__init__.py).
+        """
         if not module_name:
             return None
         base = module_name.split(".", 1)[0]
@@ -1699,7 +1964,10 @@ class HDDController:
         rel_parts = module_name.split(".")[1:]
         if not rel_parts:
             return os.path.join(root, "__init__.py")
-        return os.path.join(root, *rel_parts) + ".py"
+        candidate = os.path.join(root, *rel_parts)
+        if os.path.isdir(candidate):
+            return os.path.join(candidate, "__init__.py")
+        return candidate + ".py"
 
     def _invalidate_entry(self, cache_key):
         """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None.
@@ -1749,13 +2017,18 @@ class HDDController:
                 fp = entry.get("filepath")
                 if fp and fp != current_filepath:
                     self._dirty_files.add(fp)
+                    # Record which names to retry for this file (fast path)
+                    woke_name = cache_key[1]  # cache_key is (filepath, name)
+                    self._woke_names.setdefault(fp, set()).add(woke_name)
         if all_blocked:
+            # all_blocked contains (filepath, name) tuples — extract names for logging
+            woke_display = sorted(set(ck[1] for ck in all_blocked))
             self.logger.info(
                 f"    [WAKE] '{module}.{removed_name}' removed → "
                 f"tried {len(keys)} keys, hit {len(hits)}: {', '.join(hits)}, "
                 f"waking {len(all_blocked)} blocked: "
-                f"{', '.join(sorted(all_blocked)[:5])}"
-                f"{'...' if len(all_blocked) > 5 else ''}"
+                f"{', '.join(woke_display[:5])}"
+                f"{'...' if len(woke_display) > 5 else ''}"
             )
         elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
             # Log even when no hits — helps verify wake-up was attempted
