@@ -556,7 +556,7 @@ class HDDController:
         )
         if self.oracle_timeout_seconds <= 0:
             self.oracle_timeout_seconds = 180
-        self.enable_alive_shrink = (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_SHRINK") or "1").strip().lower() in {
+        self.enable_alive_shrink = (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_SHRINK") or "0").strip().lower() in {
             "1",
             "true",
             "yes",
@@ -1782,9 +1782,9 @@ class HDDController:
         if module:
             for importer, names in self._cross_imports.get(module, {}).items():
                 if name in names:
-                    bid = f"<static-import>:{importer}"
+                    bid = f"<static-import>:{importer}.{name}"
                     blockers.add(bid)
-                    sources.append(("static-import", importer))
+                    sources.append(("static-import", f"{importer}.{name}"))
 
         # Source 3: circular import marker
         if not blockers and oracle_error and (
@@ -1903,7 +1903,8 @@ class HDDController:
                 else:
                     dead.append(f"{b}(no symbol_graph)")
             elif b.startswith("<static-import>:"):
-                importer_mod = b[len("<static-import>:"):]
+                full = b[len("<static-import>:"):]    # e.g. "pandas.Categorical"
+                importer_mod = full.rsplit('.', 1)[0]  # e.g. "pandas"
                 fpath = self._module_to_filepath(importer_mod)
                 if not fpath or not os.path.exists(fpath):
                     dead.append(f"{b}(file removed: {fpath})")
@@ -2001,7 +2002,7 @@ class HDDController:
         keys = [
             f"{module}.{removed_name}" if module else removed_name,
             f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
-            f"<static-import>:{module}",
+            f"<static-import>:{module}.{removed_name}",
             f"<cycle>:{module}",
         ]
         all_blocked = set()
