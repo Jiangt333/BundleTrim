@@ -23,18 +23,19 @@ def _log_tracer_coverage_detail(
     if not covered_lines_map:
         log.info("%s 覆盖明细: (无库内文件条目)", label)
         return
-    log.info("%s 覆盖明细: 共 %d 个路径", label, len(covered_lines_map))
+    n_nonzero = sum(1 for lines in covered_lines_map.values() if lines)
+    log.info("%s 覆盖明细: 共 %d 个路径，其中 %d 个有覆盖行", label, len(covered_lines_map), n_nonzero)
     for path in sorted(covered_lines_map.keys()):
         lines = covered_lines_map[path]
         n = len(lines) if lines else 0
-        log.info("%s   文件=%s  覆盖行数=%d", label, path, n)
+        log.debug("%s   文件=%s  覆盖行数=%d", label, path, n)
         if not lines:
             continue
         sorted_lines = sorted(lines)
         if n <= 30:
-            log.info("%s     行号: %s", label, sorted_lines)
+            log.debug("%s     行号: %s", label, sorted_lines)
         else:
-            log.info("%s     行号(前20): %s ... (共 %d 行)", label, sorted_lines[:20], n)
+            log.debug("%s     行号(前20): %s ... (共 %d 行)", label, sorted_lines[:20], n)
 
 
 def _compute_coverage_hint(

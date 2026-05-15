@@ -949,7 +949,7 @@ class HDDController:
                         self._prune_file_retry_woke(filepath, woke_names)
                     else:
                         self._prune_file(filepath)
-                except Exception as e:
+                except (SyntaxError, OSError, RecursionError, MemoryError) as e:
                     self.logger.error(
                         f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
                     )
