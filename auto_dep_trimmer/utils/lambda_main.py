@@ -46,6 +46,7 @@ import os
 import time
 import importlib.util
 import sys
+import io
 
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
@@ -120,11 +121,46 @@ def main():
             print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False))
             _t0 = time.perf_counter()
             try:
+                # Capture handler stdout for golden comparison
+                _stdout_buf = io.StringIO()
+                _old_stdout = sys.stdout
+                sys.stdout = _stdout_buf
                 try:
-                    handler(event, context)
-                except TypeError:
-                    # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
-                    handler(event)
+                    try:
+                        handler(event, context)
+                    except TypeError:
+                        # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
+                        handler(event)
+                finally:
+                    sys.stdout = _old_stdout
+                    _handler_stdout = _stdout_buf.getvalue()
+                # Print captured stdout so HDD can still see it in logs
+                if _handler_stdout:
+                    sys.stdout.write(_handler_stdout)
+                # Verify output matches golden baseline
+                _golden_cached = os.environ.get("AUTO_TRIM_GOLDEN_STDOUT", "")
+                if _golden_cached:
+                    if _handler_stdout != _golden_cached:
+                        raise RuntimeError(
+                            f"Output mismatch for case '{{case_name}}': "
+                            f"handler stdout differs from golden baseline"
+                        )
+                else:
+                    _golden_dir = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_golden")
+                    _golden_path = os.path.join(_golden_dir, f"case_{{idx}}.txt")
+                    if os.path.exists(_golden_path):
+                        with open(_golden_path, "r", encoding="utf-8") as _gf:
+                            _golden = _gf.read()
+                        if _handler_stdout != _golden:
+                            raise RuntimeError(
+                                f"Output mismatch for case '{{case_name}}': "
+                                f"handler stdout differs from golden baseline"
+                            )
+                    else:
+                        # First successful run — record golden
+                        os.makedirs(_golden_dir, exist_ok=True)
+                        with open(_golden_path, "w", encoding="utf-8") as _gf:
+                            _gf.write(_handler_stdout)
                 # Handler succeeded.
                 if expect_failure:
                     raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")

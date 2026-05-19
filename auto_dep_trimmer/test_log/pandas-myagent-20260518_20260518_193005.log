@@ -1,0 +1,155 @@
+============================== EXPERIMENT METADATA ==============================
+Function Name:   pandas-myagent-20260518
+Mode:            Cold Start
+Start Timestamp: 2026-05-18 19:30:05
+Requested:       100
+Valid Samples:   100
+
+============================== STATISTICAL SUMMARY ==============================
+
+Init Duration (ms) [AWS measured]:
+  Mean:   827.693
+  Std:    123.626
+  Median: 804.255
+  P90:    955.426
+  P99:    1311.642
+  Min:    608.730
+  Max:    1366.260
+
+Handler Duration (ms) [AWS measured]:
+  Mean:   121.927
+  Std:    20.664
+  Median: 117.165
+  P90:    147.473
+  P99:    182.786
+  Min:    88.110
+  Max:    207.120
+
+E2E Latency (ms) [client measured]:
+  Mean:   1504.003
+  Std:    191.044
+  Median: 1452.820
+  P90:    1737.574
+  P99:    2109.349
+  Min:    1156.695
+  Max:    2287.014
+
+Max Memory Used (MB):
+  Mean:   82.740
+  Std:    0.461
+  Median: 83.000
+  P90:    83.000
+  P99:    83.010
+  Min:    82.000
+  Max:    84.000
+
+App Init/Import Time (ms) [app self-reported]:
+  Mean:   642.790
+  Std:    94.966
+  Median: 633.546
+  P90:    706.606
+  P99:    1114.289
+  Min:    491.737
+  Max:    1186.097
+
+============================== DETAILED INVOCATION LOG ==============================
+Iter 001: | Init= 1311.09ms | Duration=  101.21ms | E2E= 2107.55ms | Mem=83MB
+Iter 002: | Init= 1366.26ms | Duration=  182.54ms | E2E= 2287.01ms | Mem=83MB
+Iter 003: | Init= 1087.76ms | Duration=  165.80ms | E2E= 1910.63ms | Mem=83MB
+Iter 004: | Init=  679.30ms | Duration=   92.60ms | E2E= 1314.86ms | Mem=83MB
+Iter 005: | Init=  933.59ms | Duration=  145.99ms | E2E= 1599.18ms | Mem=82MB
+Iter 006: | Init=  766.92ms | Duration=  110.38ms | E2E= 1379.67ms | Mem=82MB
+Iter 007: | Init=  776.59ms | Duration=  122.33ms | E2E= 1412.15ms | Mem=83MB
+Iter 008: | Init=  953.63ms | Duration=  161.64ms | E2E= 1814.57ms | Mem=83MB
+Iter 009: | Init=  890.93ms | Duration=  131.16ms | E2E= 1692.23ms | Mem=83MB
+Iter 010: | Init= 1010.43ms | Duration=  126.31ms | E2E= 1677.31ms | Mem=83MB
+Iter 011: | Init=  701.09ms | Duration=  108.65ms | E2E= 1319.78ms | Mem=83MB
+Iter 012: | Init=  923.14ms | Duration=  146.65ms | E2E= 1645.06ms | Mem=83MB
+Iter 013: | Init=  742.40ms | Duration=  104.29ms | E2E= 1414.22ms | Mem=82MB
+Iter 014: | Init=  954.29ms | Duration=  119.16ms | E2E= 1588.70ms | Mem=82MB
+Iter 015: | Init=  826.15ms | Duration=  107.97ms | E2E= 1469.84ms | Mem=83MB
+Iter 016: | Init=  795.08ms | Duration=  112.01ms | E2E= 1461.44ms | Mem=82MB
+Iter 017: | Init= 1113.97ms | Duration=  177.32ms | E2E= 1834.31ms | Mem=83MB
+Iter 018: | Init=  849.72ms | Duration=  140.59ms | E2E= 1505.94ms | Mem=83MB
+Iter 019: | Init=  742.60ms | Duration=  118.65ms | E2E= 1396.71ms | Mem=83MB
+Iter 020: | Init= 1016.64ms | Duration=  157.84ms | E2E= 2012.51ms | Mem=83MB
+Iter 021: | Init=  997.08ms | Duration=  141.82ms | E2E= 1673.34ms | Mem=82MB
+Iter 022: | Init=  794.27ms | Duration=  207.12ms | E2E= 1523.10ms | Mem=83MB
+Iter 023: | Init=  860.92ms | Duration=  128.67ms | E2E= 1550.52ms | Mem=83MB
+Iter 024: | Init=  623.95ms | Duration=   88.11ms | E2E= 1214.83ms | Mem=83MB
+Iter 025: | Init=  803.73ms | Duration=  114.97ms | E2E= 1449.83ms | Mem=83MB
+Iter 026: | Init=  863.29ms | Duration=  117.80ms | E2E= 1514.68ms | Mem=82MB
+Iter 027: | Init=  901.36ms | Duration=  117.23ms | E2E= 1677.20ms | Mem=83MB
+Iter 028: | Init=  746.99ms | Duration=  114.05ms | E2E= 1371.23ms | Mem=83MB
+Iter 029: | Init=  788.79ms | Duration=  116.58ms | E2E= 1399.59ms | Mem=83MB
+Iter 030: | Init=  909.76ms | Duration=  145.40ms | E2E= 1561.93ms | Mem=83MB
+Iter 031: | Init=  829.70ms | Duration=  109.45ms | E2E= 1487.19ms | Mem=83MB
+Iter 032: | Init=  919.95ms | Duration=  134.91ms | E2E= 1590.89ms | Mem=82MB
+Iter 033: | Init=  857.00ms | Duration=  114.90ms | E2E= 1458.59ms | Mem=83MB
+Iter 034: | Init=  807.18ms | Duration=  112.30ms | E2E= 1413.17ms | Mem=82MB
+Iter 035: | Init=  750.00ms | Duration=  111.01ms | E2E= 1418.07ms | Mem=83MB
+Iter 036: | Init=  740.46ms | Duration=  106.55ms | E2E= 1369.11ms | Mem=82MB
+Iter 037: | Init=  648.82ms | Duration=   89.74ms | E2E= 1301.47ms | Mem=83MB
+Iter 038: | Init=  753.30ms | Duration=  108.98ms | E2E= 1485.13ms | Mem=83MB
+Iter 039: | Init=  936.43ms | Duration=  139.65ms | E2E= 1633.05ms | Mem=83MB
+Iter 040: | Init=  787.97ms | Duration=  117.17ms | E2E= 1397.89ms | Mem=82MB
+Iter 041: | Init=  801.60ms | Duration=  111.56ms | E2E= 1449.88ms | Mem=82MB
+Iter 042: | Init=  799.15ms | Duration=  111.51ms | E2E= 1380.90ms | Mem=83MB
+Iter 043: | Init=  951.17ms | Duration=  136.93ms | E2E= 1587.27ms | Mem=82MB
+Iter 044: | Init=  755.23ms | Duration=  111.91ms | E2E= 1383.31ms | Mem=83MB
+Iter 045: | Init=  782.74ms | Duration=  113.31ms | E2E= 1438.34ms | Mem=83MB
+Iter 046: | Init=  784.98ms | Duration=  114.88ms | E2E= 1405.60ms | Mem=83MB
+Iter 047: | Init=  804.31ms | Duration=  105.86ms | E2E= 1448.82ms | Mem=83MB
+Iter 048: | Init=  971.78ms | Duration=  156.10ms | E2E= 1656.90ms | Mem=84MB
+Iter 049: | Init=  851.75ms | Duration=  125.31ms | E2E= 1554.07ms | Mem=83MB
+Iter 050: | Init=  842.79ms | Duration=  110.21ms | E2E= 1450.03ms | Mem=83MB
+Iter 051: | Init=  703.18ms | Duration=  106.24ms | E2E= 1316.86ms | Mem=82MB
+Iter 052: | Init=  608.73ms | Duration=   90.46ms | E2E= 1156.69ms | Mem=82MB
+Iter 053: | Init=  868.96ms | Duration=  130.15ms | E2E= 1564.91ms | Mem=83MB
+Iter 054: | Init=  804.20ms | Duration=  110.70ms | E2E= 1452.03ms | Mem=83MB
+Iter 055: | Init=  697.08ms | Duration=  106.42ms | E2E= 1280.26ms | Mem=83MB
+Iter 056: | Init=  779.72ms | Duration=  111.29ms | E2E= 1390.04ms | Mem=82MB
+Iter 057: | Init=  858.60ms | Duration=  117.86ms | E2E= 1443.41ms | Mem=83MB
+Iter 058: | Init=  756.18ms | Duration=  113.67ms | E2E= 1453.17ms | Mem=83MB
+Iter 059: | Init=  825.54ms | Duration=  118.59ms | E2E= 1393.78ms | Mem=83MB
+Iter 060: | Init=  792.97ms | Duration=  113.01ms | E2E= 1382.26ms | Mem=83MB
+Iter 061: | Init=  815.93ms | Duration=  116.56ms | E2E= 1433.42ms | Mem=82MB
+Iter 062: | Init=  795.70ms | Duration=  132.93ms | E2E= 1404.87ms | Mem=83MB
+Iter 063: | Init=  866.46ms | Duration=  129.55ms | E2E= 1499.50ms | Mem=83MB
+Iter 064: | Init=  675.44ms | Duration=   92.50ms | E2E= 1464.55ms | Mem=83MB
+Iter 065: | Init=  781.79ms | Duration=  107.21ms | E2E= 1455.32ms | Mem=83MB
+Iter 066: | Init=  629.82ms | Duration=   91.50ms | E2E= 1204.60ms | Mem=83MB
+Iter 067: | Init=  737.48ms | Duration=  108.60ms | E2E= 1356.91ms | Mem=82MB
+Iter 068: | Init=  832.03ms | Duration=  134.68ms | E2E= 1436.20ms | Mem=82MB
+Iter 069: | Init=  751.29ms | Duration=  127.30ms | E2E= 1365.93ms | Mem=83MB
+Iter 070: | Init=  943.76ms | Duration=  134.42ms | E2E= 1720.46ms | Mem=83MB
+Iter 071: | Init=  895.34ms | Duration=  130.25ms | E2E= 1654.63ms | Mem=83MB
+Iter 072: | Init=  716.29ms | Duration=  107.03ms | E2E= 1393.02ms | Mem=82MB
+Iter 073: | Init=  747.36ms | Duration=  109.43ms | E2E= 1382.61ms | Mem=83MB
+Iter 074: | Init=  755.95ms | Duration=  118.10ms | E2E= 1371.19ms | Mem=83MB
+Iter 075: | Init=  766.20ms | Duration=  117.72ms | E2E= 1450.95ms | Mem=82MB
+Iter 076: | Init=  714.77ms | Duration=  107.14ms | E2E= 1291.26ms | Mem=83MB
+Iter 077: | Init=  925.11ms | Duration=  150.11ms | E2E= 1648.68ms | Mem=83MB
+Iter 078: | Init=  877.50ms | Duration=  116.82ms | E2E= 1738.31ms | Mem=83MB
+Iter 079: | Init=  873.52ms | Duration=  155.42ms | E2E= 1542.01ms | Mem=83MB
+Iter 080: | Init=  779.15ms | Duration=  117.16ms | E2E= 1419.99ms | Mem=83MB
+Iter 081: | Init=  705.68ms | Duration=  104.31ms | E2E= 1288.35ms | Mem=82MB
+Iter 082: | Init=  726.92ms | Duration=  138.11ms | E2E= 1349.01ms | Mem=83MB
+Iter 083: | Init=  738.33ms | Duration=  104.30ms | E2E= 1330.90ms | Mem=82MB
+Iter 084: | Init=  627.58ms | Duration=   97.50ms | E2E= 1196.61ms | Mem=83MB
+Iter 085: | Init=  821.57ms | Duration=  119.67ms | E2E= 1758.72ms | Mem=83MB
+Iter 086: | Init=  787.32ms | Duration=  112.34ms | E2E= 1450.62ms | Mem=83MB
+Iter 087: | Init= 1004.74ms | Duration=  146.21ms | E2E= 1774.68ms | Mem=83MB
+Iter 088: | Init=  820.77ms | Duration=  119.50ms | E2E= 1495.97ms | Mem=83MB
+Iter 089: | Init=  743.42ms | Duration=  101.68ms | E2E= 2047.25ms | Mem=82MB
+Iter 090: | Init=  830.84ms | Duration=  119.20ms | E2E= 1480.01ms | Mem=82MB
+Iter 091: | Init=  941.98ms | Duration=  152.10ms | E2E= 1578.87ms | Mem=83MB
+Iter 092: | Init=  859.91ms | Duration=  124.11ms | E2E= 1514.93ms | Mem=83MB
+Iter 093: | Init=  818.97ms | Duration=  117.37ms | E2E= 1584.97ms | Mem=83MB
+Iter 094: | Init=  661.12ms | Duration=   94.59ms | E2E= 1239.37ms | Mem=83MB
+Iter 095: | Init=  965.65ms | Duration=  147.18ms | E2E= 1591.92ms | Mem=82MB
+Iter 096: | Init=  907.96ms | Duration=  141.04ms | E2E= 1737.49ms | Mem=82MB
+Iter 097: | Init=  687.02ms | Duration=  101.27ms | E2E= 1452.47ms | Mem=83MB
+Iter 098: | Init=  834.28ms | Duration=  118.44ms | E2E= 1421.73ms | Mem=83MB
+Iter 099: | Init=  768.01ms | Duration=  126.82ms | E2E= 1495.14ms | Mem=83MB
+Iter 100: | Init=  833.11ms | Duration=  117.06ms | E2E= 1453.88ms | Mem=83MB

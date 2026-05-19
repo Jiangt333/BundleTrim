@@ -526,6 +526,7 @@ class HDDController:
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._symbol_graph = symbol_graph
         self._target_dir = output_dir
+        self._golden_cache: str | None = None  # cached golden stdout, passed via env to avoid disk I/O
         self._last_oracle_error = None
         self._oracle_case_list_logged = False
         self._last_failure_meta = {
@@ -780,6 +781,9 @@ class HDDController:
             env["AUTO_TRIM_EMIT_MODULES"] = "1" if self.enable_alive_shrink else "0"
             if self._package_roots:
                 env["AUTO_TRIM_LIB_PREFIXES"] = ",".join(sorted(self._package_roots.keys()))
+            # Pass cached golden stdout via env to avoid per-call disk I/O
+            if self._golden_cache is not None:
+                env["AUTO_TRIM_GOLDEN_STDOUT"] = self._golden_cache
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
@@ -803,6 +807,17 @@ class HDDController:
 
             self._log_oracle_case_failures(out + "\n" + err)
             self._update_alive_modules_from_output(out + "\n" + err)
+
+            # Cache golden stdout after first successful run so subsequent
+            # oracle invocations don't need to read it from disk every time.
+            if self._golden_cache is None and ret.returncode == 0:
+                golden_dir = os.path.join(script_dir, ".autotrim_golden")
+                for idx in range(100):  # bounded scan for golden files
+                    gp = os.path.join(golden_dir, f"case_{idx}.txt")
+                    if os.path.exists(gp):
+                        with open(gp, "r", encoding="utf-8") as gf:
+                            self._golden_cache = gf.read()
+                        break
 
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
@@ -1000,7 +1015,10 @@ class HDDController:
                               self._invalidate_entry(cache_key)
                               star_expanded = True
                               worklist.append(filepath_star)
-                              break  # one expansion per iteration
+                              # Expand all remaining * entries in one pass
+                              # instead of breaking after each one — prevents
+                              # re-entering the full worklist loop between
+                              # expansions.
                           else:
                               stmt_star.names = orig_names
                               ast.fix_missing_locations(tree_star)
@@ -1255,18 +1273,18 @@ class HDDController:
                         pl[idx] = orig
                 ast.fix_missing_locations(tree)
                 self._write_tree(tree, filepath)
-                # Re-cache with fresh blockers
+                # Re-cache with fresh blockers (always cache, even with
+                # 0 blockers — so epoch mechanism and STAR expansion can track it).
                 blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                if blockers:
-                    ck = (filepath, name)
-                    self._failure_entries[ck] = {
-                        "blockers": blockers, "epoch": 0, "filepath": filepath
-                    }
-                    for b in blockers:
-                        self._blocked_by.setdefault(b, set()).add(ck)
-                    self.logger.info(
-                        f"    [BLOCKER] '{name}' blocked by: {blockers}"
-                    )
+                ck = (filepath, name)
+                self._failure_entries[ck] = {
+                    "blockers": blockers, "epoch": 0, "filepath": filepath
+                }
+                for b in blockers:
+                    self._blocked_by.setdefault(b, set()).add(ck)
+                self.logger.info(
+                    f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
+                )
                 stmt_desc = _import_desc(stmt, name)
                 self.logger.info(
                     f"    [DA-HDD-FAST] Failed to remove '{name}' from {stmt_desc} "
@@ -1406,8 +1424,10 @@ class HDDController:
                         entry_filepath=entry.get("filepath")
                     )
                     if alive:
-                        epochs_stale = round_num - entry.get("epoch", 0)
-                        if epochs_stale < 5:
+                        # epoch may be from a previous _prune_file call where
+                        # round_num was higher; guard against negative stale.
+                        epochs_stale = max(0, round_num - entry.get("epoch", 0))
+                        if epochs_stale < 3:
                             self.logger.info(
                                 f"    [CACHE] Skipping '{name}' in "
                                 f"{os.path.basename(filepath)}:{stmt.lineno} "
@@ -1492,19 +1512,21 @@ class HDDController:
                     self._write_tree(tree, filepath)
 
                     # Build blockers from three sources.
+                    # Always cache — even with 0 blockers — so epoch tracking
+                    # and STAR expansion can reach it.  Empty blockers mean the
+                    # oracle failed for an unknown reason; retrying every round
+                    # wastes oracle calls.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                    if blockers:
-                        cache_key = (filepath, name)
-                        self._failure_entries[cache_key] = {
-                            "blockers": blockers, "epoch": round_num,
-                            "filepath": filepath
-                        }
-                        for b in blockers:
-                            self._blocked_by.setdefault(b, set()).add(cache_key)
-                    if blockers:
-                        self.logger.info(
-                            f"    [BLOCKER] '{name}' blocked by: {blockers}"
-                        )
+                    cache_key = (filepath, name)
+                    self._failure_entries[cache_key] = {
+                        "blockers": blockers, "epoch": round_num,
+                        "filepath": filepath
+                    }
+                    for b in blockers:
+                        self._blocked_by.setdefault(b, set()).add(cache_key)
+                    self.logger.info(
+                        f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
+                    )
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
                     self.logger.info(
@@ -1998,6 +2020,11 @@ class HDDController:
         When the woken entry belongs to a *different* file than the one
         currently being processed, marks that file as dirty so prune() can
         re-visit it later.
+
+        IMPORTANT: Does NOT fully invalidate cache entries that still have
+        remaining (unresolved) blockers.  Only removes the matched blocker
+        key(s) from each entry's blocker set.  This ensures that a later
+        wake-up from a different blocker can still find and wake the entry.
         """
         keys = [
             f"{module}.{removed_name}" if module else removed_name,
@@ -2007,29 +2034,55 @@ class HDDController:
         ]
         all_blocked = set()
         hits = []
+        matched_blocker_keys = set()  # keys whose _blocked_by entries were non-empty
         for key in keys:
             blocked = self._blocked_by.pop(key, set())
             if blocked:
                 hits.append(f"{key}→{len(blocked)}names")
+                matched_blocker_keys.add(key)
             all_blocked |= blocked
+
+        fully_woken = set()
+        partially_woken = set()
         for cache_key in all_blocked:
-            entry = self._invalidate_entry(cache_key)
-            if entry and current_filepath:
-                fp = entry.get("filepath")
-                if fp and fp != current_filepath:
-                    self._dirty_files.add(fp)
-                    # Record which names to retry for this file (fast path)
-                    woke_name = cache_key[1]  # cache_key is (filepath, name)
-                    self._woke_names.setdefault(fp, set()).add(woke_name)
+            entry = self._failure_entries.get(cache_key)
+            if not entry:
+                continue
+
+            old_blockers = entry.get("blockers", set())
+            remaining = old_blockers - matched_blocker_keys
+
+            if remaining:
+                # Keep the entry alive — other blockers may still wake it later.
+                entry["blockers"] = remaining
+                partially_woken.add(cache_key)
+            else:
+                # All blockers resolved — safe to fully invalidate and dirty.
+                self._invalidate_entry(cache_key)
+                fully_woken.add(cache_key)
+                if current_filepath:
+                    fp = entry.get("filepath")
+                    if fp and fp != current_filepath:
+                        self._dirty_files.add(fp)
+                        woke_name = cache_key[1]  # cache_key is (filepath, name)
+                        self._woke_names.setdefault(fp, set()).add(woke_name)
+
         if all_blocked:
-            # all_blocked contains (filepath, name) tuples — extract names for logging
             woke_display = sorted(set(ck[1] for ck in all_blocked))
+            parts = []
+            if fully_woken:
+                full_names = sorted(set(ck[1] for ck in fully_woken))
+                parts.append(f"fully-woken {len(fully_woken)}: {', '.join(full_names[:5])}")
+            if partially_woken:
+                partial_names = sorted(set(ck[1] for ck in partially_woken))
+                parts.append(
+                    f"partial-woken {len(partially_woken)}: {', '.join(partial_names[:5])}"
+                )
+            detail = "; ".join(parts) if parts else ""
             self.logger.info(
                 f"    [WAKE] '{module}.{removed_name}' removed → "
                 f"tried {len(keys)} keys, hit {len(hits)}: {', '.join(hits)}, "
-                f"waking {len(all_blocked)} blocked: "
-                f"{', '.join(woke_display[:5])}"
-                f"{'...' if len(woke_display) > 5 else ''}"
+                f"{detail}"
             )
         elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
             # Log even when no hits — helps verify wake-up was attempted

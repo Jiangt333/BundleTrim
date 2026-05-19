@@ -18,11 +18,8 @@ RUN pip install "coverage>=6.3"
 RUN cd /opt/auto_dep_trimmer && \
     python main.py --target-dir ${LAMBDA_TASK_ROOT} ${TRIM_FLAGS}
 
-# 5) 清理瘦身中间产物 + 工具源码
-RUN rm -rf ${LAMBDA_TASK_ROOT}/__pycache__ \
-           ${LAMBDA_TASK_ROOT}/*/__pycache__ \
-           ${LAMBDA_TASK_ROOT}/*/*/__pycache__ \
-           ${LAMBDA_TASK_ROOT}/*.origbak \
+# 5) 清理瘦身中间产物 + 工具源码（保留 __pycache__，oracle 运行已生成有效 .pyc）
+RUN rm -rf ${LAMBDA_TASK_ROOT}/*.origbak \
            ${LAMBDA_TASK_ROOT}/*/*.origbak \
            ${LAMBDA_TASK_ROOT}/*/*/*.origbak \
            ${LAMBDA_TASK_ROOT}/.autotrim_* \

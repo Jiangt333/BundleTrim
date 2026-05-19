@@ -254,6 +254,17 @@ def run_trim_passes(
             logger.info("==== DCE (function-local) ====")
             run_function_dead_code_elimination(library_paths, logger)
 
+            # DCE 修改了 .py 文件，需要重新运行 oracle 以生成有效的 .pyc
+            logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
+            final_ok, final_detail = run_entry_script_oracle(entry_script)
+            if not final_ok:
+                logger.warning(
+                    "[Final Oracle] DCE may have broken correctness: %s",
+                    final_detail.get("reason_snippet", "")[:500],
+                )
+            else:
+                logger.info("[Final Oracle] correctness verified, .pyc regenerated")
+
         if not success:
             _restore_original_libraries(library_paths)
             _cleanup_original_backups(library_paths)

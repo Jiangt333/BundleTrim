@@ -304,7 +304,7 @@ def _run_trace_subprocess(
                 covered_lines.setdefault(filepath, [])
 
     branch_summary: dict = {"enabled": branch_on, "files": {}, "totals": {}}
-    if branch_on and data.has_arcs():
+    if branch_on and data.has_arcs:
         total_missing_arcs = 0
         files_with_missing = 0
         for filename in sorted(data.measured_files()):
@@ -315,7 +315,7 @@ def _run_trace_subprocess(
                 analysis = cov._analyze(filename)
             except Exception:
                 continue
-            if not analysis.has_arcs():
+            if not analysis.has_arcs:
                 continue
             missing_arcs = analysis.arcs_missing()
             total_missing_arcs += len(missing_arcs)

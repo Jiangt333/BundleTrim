@@ -1,0 +1,262 @@
+"""
+Test for _wake_up_blocked fix: partial invalidation.
+
+Simulates the scenario from the pandas_20260518 trimming log:
+  (__init__.py, "ArrowDtype") is blocked by 4 static-import blockers:
+    - <static-import>:pandas._testing.ArrowDtype
+    - <static-import>:pandas.core.reshape.merge.ArrowDtype
+    - <static-import>:pandas.io.json._json.ArrowDtype
+    - <static-import>:pandas.io.parsers.base_parser.ArrowDtype
+
+When _testing removes ArrowDtype (wake-up 1), only that blocker should be removed.
+The cache entry should survive with the other 3 blockers, so that when merge.py
+later removes ArrowDtype (wake-up 2), the entry can still be found and woken.
+
+BUG (before fix):
+  wake-up 1 → _invalidate_entry → removes cache_key from ALL 4 blocker keys
+  → wake-up 2 finds empty _blocked_by → silent failure → __init__.py never re-dirtied
+
+FIX:
+  wake-up 1 → only removes <static-import>:pandas._testing.ArrowDtype from entry's blockers
+  → entry retained in _failure_entries with remaining 3 blockers
+  → wake-up 2 correctly finds and removes another blocker
+  → ... after all 4 removed → full invalidate + dirty
+
+This test directly exercises _wake_up_blocked on a minimally-configured HDDController.
+"""
+
+import logging
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+from core.hdd import HDDController
+
+
+def _make_controller():
+    """Create a minimal HDDController in a temp directory for testing."""
+    tmp = tempfile.mkdtemp(prefix="hdd_test_")
+    lib_dir = os.path.join(tmp, "pkg")
+    os.makedirs(lib_dir)
+    # Create minimal files so constructor doesn't crash
+    with open(os.path.join(lib_dir, "__init__.py"), "w") as f:
+        f.write("pass\n")
+    with open(os.path.join(tmp, "lambda.py"), "w") as f:
+        f.write("import pkg\n")
+    ctrl = HDDController(
+        target_script=os.path.join(tmp, "lambda.py"),
+        library_paths=[lib_dir],
+        symbol_graph=None,
+    )
+    ctrl._tmpdir = tmp  # for cleanup
+    _TMPDIRS.append(tmp)
+    return ctrl
+
+
+_TMPDIRS = []
+
+
+def test_partial_wake_up():
+    """
+    Simulate the ArrowDtype bug scenario.
+    """
+    ctrl = _make_controller()
+    # Enable INFO logging to see WAKE messages
+    ctrl.logger.setLevel(logging.DEBUG)
+
+    # Setup: a cache entry for (__init__.py, "ArrowDtype") with 4 blockers
+    init_py = os.path.join(ctrl._tmpdir, "pandas", "__init__.py")
+    cache_key = (init_py, "ArrowDtype")
+
+    blocker_keys = [
+        "<static-import>:pandas._testing.ArrowDtype",
+        "<static-import>:pandas.core.reshape.merge.ArrowDtype",
+        "<static-import>:pandas.io.json._json.ArrowDtype",
+        "<static-import>:pandas.io.parsers.base_parser.ArrowDtype",
+    ]
+
+    blockers = set(blocker_keys)
+    ctrl._failure_entries[cache_key] = {
+        "blockers": blockers,
+        "epoch": 4,
+        "filepath": init_py,
+    }
+    for bk in blocker_keys:
+        ctrl._blocked_by.setdefault(bk, set()).add(cache_key)
+
+    print("=== Initial state ===")
+    print(f"_failure_entries: {list(ctrl._failure_entries.keys())}")
+    for bk in sorted(blocker_keys):
+        print(f"  _blocked_by[{bk}] = {ctrl._blocked_by.get(bk, set())}")
+    print()
+
+    # --- Wake-up 1: _testing removes ArrowDtype ---
+    print("=== Wake-up 1: _testing removes ArrowDtype ===")
+    ctrl._wake_up_blocked("pandas._testing", "ArrowDtype")
+
+    # After wake-up 1: entry should STILL be in _failure_entries (partial wake)
+    still_in_cache = cache_key in ctrl._failure_entries
+    print(f"Entry still in _failure_entries: {still_in_cache}")
+    if still_in_cache:
+        remaining = ctrl._failure_entries[cache_key]["blockers"]
+        print(f"Remaining blockers ({len(remaining)}): {sorted(remaining)}")
+    print()
+
+    # Check: remaining blockers should be 3 (testing removed, merge/json/parsers remain)
+    assert still_in_cache, (
+        "BUG: cache entry was fully invalidated after wake-up 1! "
+        "Should still have 3 remaining blockers."
+    )
+    remaining = ctrl._failure_entries[cache_key]["blockers"]
+    assert "<static-import>:pandas._testing.ArrowDtype" not in remaining, (
+        f"Testing blocker should be removed, but remaining={remaining}"
+    )
+    assert len(remaining) == 3, (
+        f"Expected 3 remaining blockers, got {len(remaining)}: {remaining}"
+    )
+    print("✓ Wake-up 1 correctly removed only the _testing blocker\n")
+
+    # Check _blocked_by state
+    print("_blocked_by state after wake-up 1:")
+    for bk in sorted(blocker_keys):
+        print(f"  _blocked_by[{bk}] = {ctrl._blocked_by.get(bk, 'KEY GONE')}")
+    print()
+
+    # --- Wake-up 2: merge removes ArrowDtype ---
+    print("=== Wake-up 2: merge removes ArrowDtype ===")
+    ctrl._wake_up_blocked("pandas.core.reshape.merge", "ArrowDtype")
+
+    still_in_cache2 = cache_key in ctrl._failure_entries
+    print(f"Entry still in _failure_entries: {still_in_cache2}")
+    if still_in_cache2:
+        remaining2 = ctrl._failure_entries[cache_key]["blockers"]
+        print(f"Remaining blockers ({len(remaining2)}): {sorted(remaining2)}")
+    print()
+
+    assert still_in_cache2, (
+        "BUG: cache entry invalidated after wake-up 2! "
+        "Should still have 2 remaining blockers."
+    )
+    remaining2 = ctrl._failure_entries[cache_key]["blockers"]
+    assert "<static-import>:pandas.core.reshape.merge.ArrowDtype" not in remaining2
+    assert len(remaining2) == 2
+
+    # Verify _dirty_files is NOT set (partial wake — not fully resolved yet)
+    assert init_py not in ctrl._dirty_files, (
+        f"BUG: file dirtied before all blockers resolved! _dirty_files={ctrl._dirty_files}"
+    )
+    print("✓ Wake-up 2 correctly removed only the merge blocker")
+    print("✓ __init__.py NOT dirtied (still has 2 blockers)\n")
+
+    # --- Wake-up 3: json._json removes ArrowDtype ---
+    print("=== Wake-up 3: json._json removes ArrowDtype ===")
+    ctrl._wake_up_blocked("pandas.io.json._json", "ArrowDtype")
+
+    still_in_cache3 = cache_key in ctrl._failure_entries
+    remaining3 = ctrl._failure_entries[cache_key]["blockers"] if still_in_cache3 else set()
+    print(f"Remaining blockers: {len(remaining3)}: {sorted(remaining3)}")
+    assert still_in_cache3
+    assert len(remaining3) == 1
+    print("✓ Wake-up 3: 1 blocker remaining\n")
+
+    # --- Wake-up 4: base_parser removes ArrowDtype (LAST blocker) ---
+    print("=== Wake-up 4: base_parser removes ArrowDtype (FINAL) ===")
+    # Pass current_filepath to simulate being called from base_parser.py pruning
+    ctrl._wake_up_blocked(
+        "pandas.io.parsers.base_parser", "ArrowDtype",
+        current_filepath="/tmp/pandas/io/parsers/base_parser.py"
+    )
+
+    # After wake-up 4: entry should be FULLY invalidated
+    still_in_cache4 = cache_key in ctrl._failure_entries
+    print(f"Entry still in _failure_entries: {still_in_cache4}")
+
+    assert not still_in_cache4, (
+        "BUG: cache entry NOT invalidated after all blockers resolved!"
+    )
+    # Check that the file was dirtied for re-processing
+    assert init_py in ctrl._dirty_files, (
+        f"BUG: file NOT dirtied after all blockers resolved! _dirty_files={ctrl._dirty_files}"
+    )
+    assert ctrl._woke_names.get(init_py) == {"ArrowDtype"}, (
+        f"BUG: _woke_names not set! _woke_names={ctrl._woke_names}"
+    )
+    print("✓ All 4 blockers resolved → entry invalidated, file dirtied")
+    print("✓ __init__.py will be re-processed\n")
+
+    # --- Bonus: verify that _blocked_by is clean ---
+    for bk in blocker_keys:
+        assert cache_key not in ctrl._blocked_by.get(bk, set()), (
+            f"Leaked reference in _blocked_by[{bk}]"
+        )
+    print("✓ No leaked references in _blocked_by")
+
+    print("\n=== ALL CHECKS PASSED ===")
+
+
+def test_cycle_wake_up():
+    """
+    When the same cache_key is woken by a <cycle> blocker, only the cycle
+    blocker should be removed.  <live> blockers should remain untouched.
+    """
+    ctrl = _make_controller()
+    ctrl.logger.setLevel(logging.DEBUG)
+
+    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "__init__.py"), "some_import")
+    blockers = {
+        "<live>:pkg.core.SomeClass",
+        "<cycle>:pkg",
+    }
+    ctrl._failure_entries[cache_key] = {
+        "blockers": blockers,
+        "epoch": 0,
+        "filepath": cache_key[0],
+    }
+    ctrl._blocked_by["<live>:pkg.core.SomeClass"] = {cache_key}
+    ctrl._blocked_by["<cycle>:pkg"] = {cache_key}
+
+    print("=== Cycle wake-up test ===")
+    print(f"Initial blockers: {ctrl._failure_entries[cache_key]['blockers']}")
+
+    # Wake-up: the cycle is resolved (some_import in __init__ no longer
+    # causes circular import)
+    ctrl._wake_up_blocked("pkg", "some_import")
+
+    still_there = cache_key in ctrl._failure_entries
+    print(f"Entry still in _failure_entries: {still_there}")
+    if still_there:
+        rem = ctrl._failure_entries[cache_key]["blockers"]
+        print(f"Remaining blockers: {rem}")
+
+    assert still_there, "Should still have the <live> blocker"
+    assert ctrl._failure_entries[cache_key]["blockers"] == {"<live>:pkg.core.SomeClass"}
+    assert cache_key not in ctrl._dirty_files  # not fully resolved
+
+    # Now resolve the <live> blocker
+    ctrl._wake_up_blocked("pkg.core", "SomeClass",
+                          current_filepath="/tmp/other_file.py")
+    assert cache_key not in ctrl._failure_entries  # fully invalidated
+    assert cache_key[0] in ctrl._dirty_files
+
+    print("✓ Cycle + live partial wake-up works correctly\n")
+    print("=== ALL CHECKS PASSED ===")
+
+
+if __name__ == "__main__":
+    import shutil
+
+    # Setup logging to stdout
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s - %(message)s",
+        stream=sys.stdout,
+    )
+
+    try:
+        test_partial_wake_up()
+        test_cycle_wake_up()
+    finally:
+        for d in _TMPDIRS:
+            shutil.rmtree(d, ignore_errors=True)
