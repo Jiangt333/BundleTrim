@@ -9,6 +9,8 @@ import subprocess
 import sys
 import logging
 
+from support.stage_marker import append_stage_marker_to_file
+
 
 # ---------------------------------------------------------------------------
 # Def-Use map (local scope, ast-only). Built on survivor AST after Tracer+Rewriter.
@@ -487,31 +489,9 @@ def _names_used_in_list(stmt_list):
     return names
 
 
-def _append_slimmer_marker(filepath):
-    """Append a '#slimmer' marker as the last meaningful line if not already present."""
-    try:
-        with open(filepath, "r") as f:
-            content = f.read()
-    except Exception:
-        return
-    lines = content.splitlines()
-    last_nonempty_idx = None
-    for idx in range(len(lines) - 1, -1, -1):
-        if lines[idx].strip():
-            last_nonempty_idx = idx
-            break
-    last_line_stripped = lines[last_nonempty_idx].strip() if last_nonempty_idx is not None else ""
-    if last_line_stripped == "#slimmer":
-        return
-    # Append marker
-    if not content.endswith("\n"):
-        content += "\n"
-    content += "#slimmer\n"
-    try:
-        with open(filepath, "w") as f:
-            f.write(content)
-    except Exception:
-        return
+def _append_stage_marker(filepath):
+    """Append a '# DA-HDD done' marker as the last meaningful line if not already present."""
+    append_stage_marker_to_file(filepath, "DA-HDD")
 
 
 class HDDController:
@@ -1043,7 +1023,7 @@ class HDDController:
             for filepath in files_to_process:
                 if not os.path.exists(filepath):
                     continue
-                _append_slimmer_marker(filepath)
+                _append_stage_marker(filepath)
 
         self.logger.info("HDD pruning completed successfully.")
         return True
@@ -1710,7 +1690,7 @@ class HDDController:
             with open(filepath, "w") as f:
                 f.write("pass\n")
             if self._test():
-                _append_slimmer_marker(filepath)
+                _append_stage_marker(filepath)
                 return True
             else:
                 with open(filepath, "w") as f:

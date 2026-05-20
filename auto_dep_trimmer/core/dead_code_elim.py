@@ -14,6 +14,8 @@ import logging
 import os
 from typing import Any, List, Set, Tuple, Union
 
+from support.stage_marker import append_stage_marker_to_source
+
 _LOG = logging.getLogger("AutoTrimmer")
 
 _MISSING = object()
@@ -553,19 +555,8 @@ def _iter_library_py_files(library_paths: List[str]) -> List[str]:
     return sorted(set(out))
 
 
-def _append_slimmer_marker_if_needed(new_source: str) -> str:
-    lines = new_source.splitlines()
-    last_nonempty_idx = None
-    for idx in range(len(lines) - 1, -1, -1):
-        if lines[idx].strip():
-            last_nonempty_idx = idx
-            break
-    last_line_stripped = lines[last_nonempty_idx].strip() if last_nonempty_idx is not None else ""
-    if last_line_stripped != "#slimmer":
-        if not new_source.endswith("\n"):
-            new_source += "\n"
-        new_source += "#slimmer\n"
-    return new_source
+def _append_dce_marker(new_source: str) -> str:
+    return append_stage_marker_to_source(new_source, "DCE")
 
 
 def run_function_dead_code_elimination(library_paths: List[str], logger: logging.Logger) -> None:
@@ -610,7 +601,7 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
         if new_source.strip() == source.strip():
             continue
 
-        new_source = _append_slimmer_marker_if_needed(new_source)
+        new_source = _append_dce_marker(new_source)
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(new_source)

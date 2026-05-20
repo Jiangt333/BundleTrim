@@ -4,6 +4,8 @@ import os
 import logging
 from typing import Callable, Optional
 
+from support.stage_marker import append_stage_marker_to_source
+
 
 SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
 
@@ -233,19 +235,7 @@ class ASTRewriter:
 
                 # Only mark as slimmed and overwrite when content actually changes.
                 if new_source.strip() != source.strip():
-                    lines = new_source.splitlines()
-                    # Find last non-empty line for marker check
-                    last_nonempty_idx = None
-                    for idx in range(len(lines) - 1, -1, -1):
-                        if lines[idx].strip():
-                            last_nonempty_idx = idx
-                            break
-                    last_line_stripped = lines[last_nonempty_idx].strip() if last_nonempty_idx is not None else ""
-                    if last_line_stripped != "#slimmer":
-                        # Ensure file ends with a newline before appending marker
-                        if not new_source.endswith("\n"):
-                            new_source += "\n"
-                        new_source += "#slimmer\n"
+                    new_source = append_stage_marker_to_source(new_source, "ASTRewriter")
                     with open(filename, "w") as f:
                         f.write(new_source)
                     # Guard against over-aggressive rewrites: validate each file-level change immediately.
