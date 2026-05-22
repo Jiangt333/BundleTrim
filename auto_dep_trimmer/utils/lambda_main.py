@@ -127,10 +127,12 @@ def main():
                 sys.stdout = _stdout_buf
                 try:
                     try:
-                        handler(event, context)
+                        _handler_result = handler(event, context)
                     except TypeError:
                         # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
-                        handler(event)
+                        _handler_result = handler(event)
+                    # Print return value to stdout so it's captured for golden comparison (like ltrim's driver)
+                    print(_handler_result)
                 finally:
                     sys.stdout = _old_stdout
                     _handler_stdout = _stdout_buf.getvalue()

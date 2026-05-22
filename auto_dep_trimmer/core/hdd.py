@@ -1102,6 +1102,11 @@ class HDDController:
                               # re-entering the full worklist loop between
                               # expansions.
                           else:
+                              self.logger.debug(
+                                  f"  [DA-HDD-STAR] Expansion failed for '*' in "
+                                  f"{os.path.basename(filepath_star)} "
+                                  f"(tried {len(exports)} names), rolling back"
+                              )
                               stmt_star.names = orig_names
                               ast.fix_missing_locations(tree_star)
                               self._write_tree(tree_star, filepath_star)
@@ -2232,15 +2237,89 @@ class HDDController:
         target_module = self._resolve_import_from_module(node, filepath)
         if not target_module:
             return []
+        # Step 1: importlib 获取完整导出名候选（运行时命名空间，含 __all__、动态生成名）
+        export_candidates = None
         try:
             mod = importlib.import_module(target_module)
             if hasattr(mod, "__all__") and isinstance(mod.__all__, (list, tuple)):
-                exports = [name for name in mod.__all__ if isinstance(name, str)]
+                export_candidates = set(name for name in mod.__all__ if isinstance(name, str))
             else:
-                exports = [name for name in dir(mod) if isinstance(name, str) and not name.startswith("_")]
-            return sorted(set(exports))
+                export_candidates = set(
+                    name for name in dir(mod) if isinstance(name, str) and not name.startswith("_")
+                )
         except Exception:
+            pass
+        # Step 2: AST 解析当前文件，获取实际存在的顶层定义名
+        current_defined = self._get_current_defined_names(target_module)
+        # Step 3: 取交集（importlib 完整性 ∩ AST 当前状态）
+        if export_candidates is not None and current_defined is not None:
+            result = export_candidates & current_defined
+        elif current_defined is not None:
+            result = current_defined
+        elif export_candidates is not None:
+            result = export_candidates
+        else:
             return []
+        return sorted(result)
+
+    def _resolve_module_filepath(self, module_name):
+        """将点分模块名（如 numpy._core.numeric）解析为 .py 文件路径。"""
+        parts = module_name.split(".")
+        for lib_dir in self.library_paths:
+            # library_paths 已经包含顶层包名（如 .../numpy），
+            # 需要去掉模块名中与 lib_dir 基名匹配的前缀
+            pkg_name = os.path.basename(lib_dir.rstrip(os.sep))
+            rel_parts = parts
+            if parts[0] == pkg_name and len(parts) > 1:
+                rel_parts = parts[1:]
+            elif parts[0] == pkg_name and len(parts) == 1:
+                # 模块就是包本身 → __init__.py
+                init = os.path.join(lib_dir, "__init__.py")
+                if os.path.exists(init):
+                    return init
+                continue
+            # package/__init__.py
+            pkg_path = os.path.join(lib_dir, *rel_parts, "__init__.py")
+            if os.path.exists(pkg_path):
+                return pkg_path
+            # module.py
+            if rel_parts:
+                mod_path = os.path.join(lib_dir, *rel_parts[:-1], rel_parts[-1] + ".py")
+                if os.path.exists(mod_path):
+                    return mod_path
+        return None
+
+    def _get_current_defined_names(self, module_name):
+        """解析目标模块的当前 .py 文件，返回顶层定义名集合。"""
+        target_path = self._resolve_module_filepath(module_name)
+        if not target_path or not os.path.exists(target_path):
+            return None
+        try:
+            with open(target_path) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            return None
+        defined = set()
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defined.add(stmt.name)
+            elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                t = stmt.targets[0]
+                if isinstance(t, ast.Name) and not t.id.startswith("_"):
+                    defined.add(t.id)
+            elif isinstance(stmt, ast.ImportFrom):
+                for alias in stmt.names:
+                    if alias.name == "*":
+                        continue
+                    name = alias.asname if alias.asname else alias.name
+                    if not name.startswith("_"):
+                        defined.add(name)
+            elif isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    name = alias.asname if alias.asname else alias.name
+                    if not name.startswith("_"):
+                        defined.add(name)
+        return defined
 
     def _dd_list(self, nodes_list, root_tree, filepath):
         i = len(nodes_list) - 1
