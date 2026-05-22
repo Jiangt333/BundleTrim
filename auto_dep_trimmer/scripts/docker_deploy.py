@@ -146,7 +146,10 @@ def detect_os_deps(app_dir: str) -> str:
 
 def app_name_to_function_name(app_name: str, suffix: str) -> str:
     """将应用名转为 Lambda 函数名（下划线→连字符 + 后缀）"""
-    return f"{app_name.replace('_', '-')}-{suffix}"
+    base = app_name.replace('_', '-')
+    if suffix:
+        return f"{base}-{suffix}"
+    return base
 
 
 def load_first_test_event(app_dir: str) -> dict:
@@ -385,15 +388,12 @@ def main():
 
     # 确定后缀和 Dockerfile
     if args.skip_trim:
-        suffix = args.suffix  # 必须用户手动指定后缀
-        if not suffix:
-            print("[ERROR] --skip-trim 模式必须通过 --suffix 指定后缀（如 --suffix agent-trimmed 或 --suffix baseline）")
-            sys.exit(1)
+        suffix = args.suffix  # None = 无后缀
         dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.baseline")
         trim_flags = ""
         include_tool = False
     else:
-        suffix = args.suffix or "trimmed"
+        suffix = args.suffix or "trimmed"  # trim 模式默认后缀为 "trimmed"
         dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.trimmed")
         # 组装瘦身参数
         flags = []
@@ -410,7 +410,7 @@ def main():
 
     # 2. 确定 Lambda 函数名和镜像标签
     function_name = app_name_to_function_name(app_basename, suffix)
-    image_tag = f"{app_basename}:{suffix}"
+    image_tag = f"{app_basename.lower()}:{suffix.lower()}" if suffix else f"{app_basename.lower()}:latest"
     print(f"[INFO] 函数名: {function_name}")
     print(f"[INFO] 镜像标签: {image_tag}")
 
@@ -418,7 +418,7 @@ def main():
     if args.output_dir:
         output_dir = args.output_dir
     else:
-        output_dir = os.path.join(os.path.dirname(app_dir), f"{app_basename}_{suffix}")
+        output_dir = os.path.join(os.path.dirname(app_dir), f"{app_basename}_{suffix}" if suffix else app_basename)
 
     # 4. 准备 Docker build context
     ctx_dir = prepare_build_context(app_dir, include_tool)
@@ -435,7 +435,7 @@ def main():
 
         # 8. 获取 AWS 账号 ID 并推送 ECR
         aws_id = get_aws_id(args.region)
-        ecr_repo = function_name
+        ecr_repo = function_name.lower()
         ecr_uri = f"{aws_id}.dkr.ecr.{args.region}.amazonaws.com/{ecr_repo}:latest"
 
         ecr_login(aws_id, args.region)

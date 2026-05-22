@@ -215,7 +215,12 @@ def run_trim_passes(
 
         logger.info("==== ASTRewriter ====")
         logger.info("[ASTRewriter] 阶段开始")
-        if any(covered_lines_map.values()):
+        _skip_ast = os.environ.get("AUTO_TRIMMER_SKIP_ASTREWRITER", "").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        if _skip_ast:
+            logger.info("[ASTRewriter] Skipped (AUTO_TRIMMER_SKIP_ASTREWRITER=1)")
+        elif any(covered_lines_map.values()):
             def _ast_rewriter_oracle_test() -> tuple[bool, dict]:
                 return run_entry_script_oracle(entry_script)
 
@@ -246,6 +251,17 @@ def run_trim_passes(
         st = hdd.get_oracle_stats()
         last_hdd_error = hdd.get_last_oracle_error()
         fail_meta = hdd.get_last_failure_metadata()
+        stmt_type_stats = hdd.get_stmt_type_stats()
+        logger.info(hdd.dump_stmt_type_report())
+        # Write structured stats to JSON in target directory
+        try:
+            import json as _json
+            stmt_stats_path = os.path.join(os.path.dirname(entry_script), "hdd_stmt_type_stats.json")
+            with open(stmt_stats_path, "w", encoding="utf-8") as _f:
+                _json.dump(stmt_type_stats, _f, indent=2, ensure_ascii=False)
+            logger.info(f"[HDD] Statement-type stats written to {stmt_stats_path}")
+        except Exception as _e:
+            logger.warning(f"[HDD] Failed to write stmt_type_stats.json: {_e}")
         for k in oracle_stats_total:
             oracle_stats_total[k] += int(st.get(k, 0))
         logger.info("[HDD] 阶段结束")

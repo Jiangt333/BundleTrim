@@ -9,7 +9,7 @@ import subprocess
 import sys
 import logging
 
-from support.stage_marker import append_stage_marker_to_file
+from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +47,16 @@ def _names_defined_by_stmt(node):
         for a in node.names:
             out.add(a.asname or a.name)
     return out
+
+
+def _star_cache_key(filepath, stmt):
+    """Build a unique, stable cache_key for an ``from X import *`` statement.
+
+    Uses ``stmt.module`` + ``stmt.level`` instead of line number, which shifts
+    as the file is rewritten during trimming.  For non-star names the regular
+    ``(filepath, name)`` 2-tuple is used.
+    """
+    return (filepath, "*", stmt.module or "", stmt.level)
 
 
 def _build_unified_def_use(tree):
@@ -532,6 +542,9 @@ class HDDController:
             "timeouts": 0,
             "nonblocking_failures": 0,
         }
+        # Per-statement-type statistics for HDD pruning.
+        # Keys are type codes (#N): {"#1": {"type": "Import", "attempts": N, "removed": N, "failed": N}, ...}
+        self._stmt_type_stats: dict[str, dict] = {}
         self.oracle_timeout_seconds = int(
             (os.environ.get("AUTO_TRIMMER_HDD_ORACLE_TIMEOUT_SECONDS") or "180").strip() or "180"
         )
@@ -604,6 +617,94 @@ class HDDController:
 
     def get_last_failure_metadata(self) -> dict:
         return dict(self._last_failure_meta)
+
+    # ------------------------------------------------------------------
+    # Per-statement-type statistics
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _stmt_type_code(stmt, name: str = "") -> str:
+        """Map an AST statement to a type code (#N) matching ASTRewriter convention."""
+        if isinstance(stmt, ast.Import):
+            return "#1"
+        if isinstance(stmt, ast.ImportFrom):
+            if name == "*":
+                return "#3"
+            return "#2"
+        if isinstance(stmt, ast.FunctionDef):
+            return "#4"
+        if isinstance(stmt, ast.AsyncFunctionDef):
+            return "#5"
+        if isinstance(stmt, ast.ClassDef):
+            return "#6"
+        if isinstance(stmt, ast.Assign) or isinstance(stmt, ast.AnnAssign):
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                if isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == "__all__":
+                    return "#8"
+            return "#7"
+        if isinstance(stmt, ast.Expr):
+            return "#11"
+        return "#12"
+
+    @staticmethod
+    def _stmt_type_label(code: str) -> str:
+        """Human-readable label for a type code."""
+        return {
+            "#1": "Import",
+            "#2": "ImportFrom",
+            "#3": "ImportFrom(*)",
+            "#4": "FunctionDef",
+            "#5": "AsyncFunctionDef",
+            "#6": "ClassDef",
+            "#7": "Assign",
+            "#8": "__all__",
+            "#11": "Expr",
+            "#12": "Other",
+            "#99": "FastPrune(file)",
+        }.get(code, code)
+
+    def _record_stmt_attempt(self, stmt, removed: bool, name: str = ""):
+        """Record per-statement-type attempt for statistics."""
+        code = self._stmt_type_code(stmt, name)
+        if code not in self._stmt_type_stats:
+            self._stmt_type_stats[code] = {
+                "type": self._stmt_type_label(code),
+                "attempts": 0,
+                "removed": 0,
+                "failed": 0,
+            }
+        bucket = self._stmt_type_stats[code]
+        bucket["attempts"] += 1
+        bucket["removed" if removed else "failed"] += 1
+
+    def get_stmt_type_stats(self) -> dict:
+        """Return per-statement-type statistics after prune() completes."""
+        return dict(self._stmt_type_stats)
+
+    def dump_stmt_type_report(self) -> str:
+        """Human-readable table of statement-type statistics."""
+        code_order = ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#11", "#12", "#99"]
+        lines = ["\n=== HDD Statement-Type Statistics ==="]
+        lines.append(f"{'#N':<5} {'Type':<20} {'Attempts':>10} {'Removed':>10} {'Failed':>10} {'Removal%':>10}")
+        lines.append("-" * 67)
+        for code in code_order:
+            if code not in self._stmt_type_stats:
+                continue
+            s = self._stmt_type_stats[code]
+            attempts = s["attempts"]
+            removed = s["removed"]
+            failed = s["failed"]
+            pct = f"{100.0 * removed / attempts:.1f}" if attempts > 0 else "N/A"
+            label = s.get("type", code)
+            lines.append(f"{code:<5} {label:<20} {attempts:>10} {removed:>10} {failed:>10} {pct:>10}")
+        # Total row
+        total_a = sum(s["attempts"] for s in self._stmt_type_stats.values())
+        total_r = sum(s["removed"] for s in self._stmt_type_stats.values())
+        total_f = sum(s["failed"] for s in self._stmt_type_stats.values())
+        pct = f"{100.0 * total_r / total_a:.1f}" if total_a > 0 else "N/A"
+        lines.append("=" * 67)
+        lines.append(f"{'':<5} {'TOTAL':<20} {total_a:>10} {total_r:>10} {total_f:>10} {pct:>10}")
+        return "\n".join(lines)
 
     def _classify_oracle_failure(self, snippet: str, is_timeout: bool = False) -> dict:
         txt = (snippet or "").strip()
@@ -960,9 +1061,10 @@ class HDDController:
               star_expanded = False
               if self.ENABLE_DETAILED_HDD:
                   for cache_key, entry in list(self._failure_entries.items()):
-                      filepath_star, name = cache_key
+                      name = cache_key[1]
                       if name != "*":
                           continue
+                      filepath_star = cache_key[0]
                       if not os.path.exists(filepath_star):
                           continue
                       try:
@@ -1210,9 +1312,10 @@ class HDDController:
             if self._write_tree(tree, filepath) and self._test():
                 stmt_desc = _import_desc(stmt, name)
                 self.logger.info(
-                    f"    [DA-HDD-FAST] Removed '{name}' from {stmt_desc} "
+                    f"    [DA-HDD-FAST {self._stmt_type_code(stmt, name)}] Removed '{name}' from {stmt_desc} "
                     f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
                 )
+                self._record_stmt_attempt(stmt, removed=True, name=name)
                 made_progress = True
                 module = self._resolve_current_module_name(filepath)
                 try:
@@ -1256,7 +1359,10 @@ class HDDController:
                 # Re-cache with fresh blockers (always cache, even with
                 # 0 blockers — so epoch mechanism and STAR expansion can track it).
                 blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                ck = (filepath, name)
+                if name == "*" and isinstance(stmt, ast.ImportFrom):
+                    ck = _star_cache_key(filepath, stmt)
+                else:
+                    ck = (filepath, name)
                 self._failure_entries[ck] = {
                     "blockers": blockers, "epoch": 0, "filepath": filepath
                 }
@@ -1267,9 +1373,10 @@ class HDDController:
                 )
                 stmt_desc = _import_desc(stmt, name)
                 self.logger.info(
-                    f"    [DA-HDD-FAST] Failed to remove '{name}' from {stmt_desc} "
+                    f"    [DA-HDD-FAST {self._stmt_type_code(stmt, name)}] Failed to remove '{name}' from {stmt_desc} "
                     f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
                 )
+                self._record_stmt_attempt(stmt, removed=False, name=name)
 
         if made_progress:
             self.logger.info(
@@ -1396,7 +1503,10 @@ class HDDController:
                 # so its removability depends on whether other names have been
                 # removed first.  Let it retry each round.
                 # Blocker-based cache: skip if blockers still alive
-                cache_key = (filepath, name)
+                if name == "*" and isinstance(stmt, ast.ImportFrom):
+                    cache_key = _star_cache_key(filepath, stmt)
+                else:
+                    cache_key = (filepath, name)
                 entry = self._failure_entries.get(cache_key)
                 if entry is not None:
                     alive, reason = self._blockers_still_alive(
@@ -1457,11 +1567,13 @@ class HDDController:
                 if self._write_tree(tree, filepath) and self._test():
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
+                    code = self._stmt_type_code(stmt, name)
                     self.logger.info(
-                        f"    [DA-HDD] Removed '{name}' from {stmt_desc} in {file_loc} "
+                        f"    [DA-HDD {code}] Removed '{name}' from {stmt_desc} in {file_loc} "
                         f"(bundle: {len(bundle_stmts)} stmts, "
                         f"{len(bundle_names)} names)"
                     )
+                    self._record_stmt_attempt(stmt, removed=True, name=name)
                     made_progress = True
                     if isinstance(stmt, (ast.Import, ast.ImportFrom)):
                         # import: per-alias, mark alias removed, only dirty bundle user stmts
@@ -1497,7 +1609,10 @@ class HDDController:
                     # oracle failed for an unknown reason; retrying every round
                     # wastes oracle calls.
                     blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
-                    cache_key = (filepath, name)
+                    if name == "*" and isinstance(stmt, ast.ImportFrom):
+                        cache_key = _star_cache_key(filepath, stmt)
+                    else:
+                        cache_key = (filepath, name)
                     self._failure_entries[cache_key] = {
                         "blockers": blockers, "epoch": round_num,
                         "filepath": filepath
@@ -1509,11 +1624,13 @@ class HDDController:
                     )
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
+                    code = self._stmt_type_code(stmt, name)
                     self.logger.info(
-                        f"    [DA-HDD] Failed to remove '{name}' from {stmt_desc} in {file_loc} "
+                        f"    [DA-HDD {code}] Failed to remove '{name}' from {stmt_desc} in {file_loc} "
                         f"(bundle: {len(bundle_stmts)} stmts, "
                         f"{len(bundle_names)} names)"
                     )
+                    self._record_stmt_attempt(stmt, removed=False, name=name)
 
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
@@ -1691,10 +1808,16 @@ class HDDController:
                 f.write("pass\n")
             if self._test():
                 _append_stage_marker(filepath)
+                self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
+                self._stmt_type_stats["#99"]["attempts"] += 1
+                self._stmt_type_stats["#99"]["removed"] += 1
                 return True
             else:
                 with open(filepath, "w") as f:
                     f.write(original)
+                self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
+                self._stmt_type_stats["#99"]["attempts"] += 1
+                self._stmt_type_stats["#99"]["failed"] += 1
                 return False
         except Exception:
             try:
@@ -1706,8 +1829,15 @@ class HDDController:
 
     def _write_tree(self, tree, filepath):
         try:
-            with open(filepath, "w") as f:
-                f.write(ast.unparse(tree))
+            # Preserve existing stage markers before unparse (which strips comments)
+            existing_markers = []
+            if os.path.exists(filepath):
+                with open(filepath, "r", encoding="utf-8") as f:
+                    _, existing_markers = strip_markers(f.read())
+            new_source = ast.unparse(tree)
+            new_source = reapply_markers(new_source, existing_markers)
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(new_source)
             # file changed — stale import cache must be invalidated
             self._import_cache.pop(filepath, None)
             return True

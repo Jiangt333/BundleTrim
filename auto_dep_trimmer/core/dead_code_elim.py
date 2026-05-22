@@ -14,7 +14,7 @@ import logging
 import os
 from typing import Any, List, Set, Tuple, Union
 
-from support.stage_marker import append_stage_marker_to_source
+from support.stage_marker import append_stage_marker_to_source, strip_markers, reapply_markers
 
 _LOG = logging.getLogger("AutoTrimmer")
 
@@ -575,7 +575,9 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 source = f.read()
-            tree = ast.parse(source, filename=filepath)
+            # Preserve existing stage markers before parse (unparse strips comments)
+            source_clean, existing_markers = strip_markers(source)
+            tree = ast.parse(source_clean, filename=filepath)
         except Exception as e:
             logger.warning("[DCE] 跳过无法解析的文件 %s: %s", filepath, e)
             continue
@@ -598,10 +600,10 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
             logger.warning("[DCE] unparse 失败 %s: %s", filepath, e)
             continue
 
-        if new_source.strip() == source.strip():
+        if new_source.strip() == source_clean.strip():
             continue
 
-        new_source = _append_dce_marker(new_source)
+        new_source = reapply_markers(new_source, existing_markers, "DCE")
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(new_source)

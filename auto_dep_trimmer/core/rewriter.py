@@ -4,7 +4,7 @@ import os
 import logging
 from typing import Callable, Optional
 
-from support.stage_marker import append_stage_marker_to_source
+from support.stage_marker import append_stage_marker_to_source, strip_markers, reapply_markers
 
 
 SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
@@ -224,7 +224,9 @@ class ASTRewriter:
                 with open(filename, "r") as f:
                     source = f.read()
 
-                tree = ast.parse(source)
+                # Preserve existing stage markers before parse (unparse strips comments)
+                source_clean, existing_markers = strip_markers(source)
+                tree = ast.parse(source_clean)
                 module_info = self.symbol_graph.get_module_info_by_path(filename)
                 if not module_info:
                     continue
@@ -234,8 +236,8 @@ class ASTRewriter:
                 new_source = ast.unparse(new_tree)
 
                 # Only mark as slimmed and overwrite when content actually changes.
-                if new_source.strip() != source.strip():
-                    new_source = append_stage_marker_to_source(new_source, "ASTRewriter")
+                if new_source.strip() != source_clean.strip():
+                    new_source = reapply_markers(new_source, existing_markers, "ASTRewriter")
                     with open(filename, "w") as f:
                         f.write(new_source)
                     # Guard against over-aggressive rewrites: validate each file-level change immediately.
