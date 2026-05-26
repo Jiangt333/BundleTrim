@@ -46,7 +46,6 @@ import os
 import time
 import importlib.util
 import sys
-import io
 
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
@@ -98,7 +97,7 @@ def main():
     test_path = os.path.join(os.path.dirname(LAMBDA_PATH), {test_file!r})
     with open(test_path, "r", encoding="utf-8") as f:
         data = json.load(f)
-    # Print testcase list for oracle/debug (HDD baseline + final verification).
+    # Print testcase list to stderr for oracle/debug.
     case_summaries = []
     if isinstance(data, dict) and "tests" in data and isinstance(data["tests"], list):
         for i, entry in enumerate(data["tests"]):
@@ -111,72 +110,42 @@ def main():
             else:
                 n = "<non-dict>"
                 ef = False
-            # Keep it compact to avoid truncation (avoid nested f-strings inside the outer template).
             case_summaries.append(str(i) + ":" + str(n) + ":expFail=" + str(int(ef)))
     else:
         case_summaries.append("<single>")
-    print("[AUTO_TRIM][CASES] " + ", ".join(case_summaries))
+    print("[AUTO_TRIM][CASES] " + ", ".join(case_summaries), file=sys.stderr)
     try:
         for idx, case_name, event, context, expect_failure in _iter_tests(data):
-            print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False))
+            print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False), file=sys.stderr)
             _t0 = time.perf_counter()
             try:
-                # Capture handler stdout for golden comparison
-                _stdout_buf = io.StringIO()
-                _old_stdout = sys.stdout
-                sys.stdout = _stdout_buf
+                # Like ltrim's driver: call handler directly, print return to stdout.
+                # Handler's internal print() goes to stdout naturally (no redirect).
                 try:
-                    try:
-                        _handler_result = handler(event, context)
-                    except TypeError:
-                        # Backwards compatibility: some lambdas declare handler(event) or handler(event, context=None)
-                        _handler_result = handler(event)
-                    # Print return value to stdout so it's captured for golden comparison (like ltrim's driver)
-                    print(_handler_result)
-                finally:
-                    sys.stdout = _old_stdout
-                    _handler_stdout = _stdout_buf.getvalue()
-                # Print captured stdout so HDD can still see it in logs
-                if _handler_stdout:
-                    sys.stdout.write(_handler_stdout)
-                # Verify output matches golden baseline
-                _golden_cached = os.environ.get("AUTO_TRIM_GOLDEN_STDOUT", "")
-                if _golden_cached:
-                    if _handler_stdout != _golden_cached:
-                        raise RuntimeError(
-                            f"Output mismatch for case '{{case_name}}': "
-                            f"handler stdout differs from golden baseline"
-                        )
-                else:
-                    _golden_dir = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_golden")
-                    _golden_path = os.path.join(_golden_dir, f"case_{{idx}}.txt")
-                    if os.path.exists(_golden_path):
-                        with open(_golden_path, "r", encoding="utf-8") as _gf:
-                            _golden = _gf.read()
-                        if _handler_stdout != _golden:
-                            raise RuntimeError(
-                                f"Output mismatch for case '{{case_name}}': "
-                                f"handler stdout differs from golden baseline"
-                            )
-                    else:
-                        # First successful run — record golden
-                        os.makedirs(_golden_dir, exist_ok=True)
-                        with open(_golden_path, "w", encoding="utf-8") as _gf:
-                            _gf.write(_handler_stdout)
-                # Handler succeeded.
+                    _handler_result = handler(event, context)
+                except TypeError:
+                    _handler_result = handler(event)
+                print(_handler_result)
+                # Write golden to disk on first run (debugging only;
+                # actual comparison is done by parent process in HDD._test()).
+                _golden_dir = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_golden")
+                _golden_path = os.path.join(_golden_dir, f"case_{{idx}}.txt")
+                if not os.path.exists(_golden_path):
+                    os.makedirs(_golden_dir, exist_ok=True)
+                    with open(_golden_path, "w", encoding="utf-8") as _gf:
+                        _gf.write("")
                 if expect_failure:
                     raise RuntimeError("Unexpected success: test expected failure but handler returned normally.")
             except Exception as _e:
-                # Handler failed (or raised above due to unexpected success).
                 if expect_failure:
-                    # Expected failure; continue to next testcase.
                     _elapsed = time.perf_counter() - _t0
                     print(
                         "[AUTO_TRIM][TIME] "
                         + json.dumps(
                             {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "expect_failure_ok"}},
                             ensure_ascii=False,
-                        )
+                        ),
+                        file=sys.stderr,
                     )
                     continue
                 print(
@@ -190,7 +159,8 @@ def main():
                             "seconds": round(time.perf_counter() - _t0, 6),
                         }},
                         ensure_ascii=False,
-                    )
+                    ),
+                    file=sys.stderr,
                 )
                 raise
             _elapsed = time.perf_counter() - _t0
@@ -199,7 +169,8 @@ def main():
                 + json.dumps(
                     {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "ok"}},
                     ensure_ascii=False,
-                )
+                ),
+                file=sys.stderr,
             )
     finally:
         if (os.environ.get("AUTO_TRIM_EMIT_MODULES") or "").strip().lower() in {{"1", "true", "yes", "on"}}:
@@ -214,7 +185,7 @@ def main():
                         if isinstance(name, str) and any(name == p or name.startswith(p + ".") for p in prefixes)
                     }}
                 )
-            print("[AUTO_TRIM][MODULES] " + json.dumps(observed, ensure_ascii=False))
+            print("[AUTO_TRIM][MODULES] " + json.dumps(observed, ensure_ascii=False), file=sys.stderr)
 
 if __name__ == "__main__":
     main()

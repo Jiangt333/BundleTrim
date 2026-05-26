@@ -660,6 +660,7 @@ class HDDController:
             "#8": "__all__",
             "#11": "Expr",
             "#12": "Other",
+            "#13": "StarExpansion(*)",
             "#99": "FastPrune(file)",
         }.get(code, code)
 
@@ -677,13 +678,27 @@ class HDDController:
         bucket["attempts"] += 1
         bucket["removed" if removed else "failed"] += 1
 
+    def _record_star_expansion(self, success: bool):
+        """Record a star-import expansion attempt (separate from whole-removal #3)."""
+        code = "#13"
+        if code not in self._stmt_type_stats:
+            self._stmt_type_stats[code] = {
+                "type": "StarExpansion(*)",
+                "attempts": 0,
+                "removed": 0,
+                "failed": 0,
+            }
+        bucket = self._stmt_type_stats[code]
+        bucket["attempts"] += 1
+        bucket["removed" if success else "failed"] += 1
+
     def get_stmt_type_stats(self) -> dict:
         """Return per-statement-type statistics after prune() completes."""
         return dict(self._stmt_type_stats)
 
     def dump_stmt_type_report(self) -> str:
         """Human-readable table of statement-type statistics."""
-        code_order = ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#11", "#12", "#99"]
+        code_order = ["#1", "#2", "#3", "#13", "#4", "#5", "#6", "#7", "#8", "#11", "#12", "#99"]
         lines = ["\n=== HDD Statement-Type Statistics ==="]
         lines.append(f"{'#N':<5} {'Type':<20} {'Attempts':>10} {'Removed':>10} {'Failed':>10} {'Removal%':>10}")
         lines.append("-" * 67)
@@ -862,9 +877,6 @@ class HDDController:
             env["AUTO_TRIM_EMIT_MODULES"] = "1" if self.enable_alive_shrink else "0"
             if self._package_roots:
                 env["AUTO_TRIM_LIB_PREFIXES"] = ",".join(sorted(self._package_roots.keys()))
-            # Pass cached golden stdout via env to avoid per-call disk I/O
-            if self._golden_cache is not None:
-                env["AUTO_TRIM_GOLDEN_STDOUT"] = self._golden_cache
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
@@ -879,26 +891,17 @@ class HDDController:
             snippet = (out + "\n" + err).strip()
 
             # Surface the testcase list once per HDDController run (helps auditing).
+            # Markers are on stderr; also check stdout for backwards compat.
             if not self._oracle_case_list_logged:
-                for line in (out + "\n" + err).splitlines():
+                for line in (err + "\n" + out).splitlines():
                     if "[AUTO_TRIM][CASES]" in line:
                         self.logger.info("HDD oracle testcase list: %s", line.strip())
                         self._oracle_case_list_logged = True
                         break
 
-            self._log_oracle_case_failures(out + "\n" + err)
-            self._update_alive_modules_from_output(out + "\n" + err)
-
-            # Cache golden stdout after first successful run so subsequent
-            # oracle invocations don't need to read it from disk every time.
-            if self._golden_cache is None and ret.returncode == 0:
-                golden_dir = os.path.join(script_dir, ".autotrim_golden")
-                for idx in range(100):  # bounded scan for golden files
-                    gp = os.path.join(golden_dir, f"case_{idx}.txt")
-                    if os.path.exists(gp):
-                        with open(gp, "r", encoding="utf-8") as gf:
-                            self._golden_cache = gf.read()
-                        break
+            # Parse framework markers from stderr only (stdout is pure handler output).
+            self._log_oracle_case_failures(err)
+            self._update_alive_modules_from_output(err)
 
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
@@ -906,7 +909,6 @@ class HDDController:
                 self._last_failure_meta = self._classify_oracle_failure(snippet, is_timeout=False)
                 if not self._last_failure_meta.get("should_block", True):
                     self._oracle_stats["nonblocking_failures"] += 1
-                # Increase truncation to preserve oracle testcase list printed by entry script.
                 fc = (self._last_failure_meta or {}).get("failed_case_name") or ""
                 if fc:
                     self.logger.error("HDD oracle failed at testcase: %s", fc)
@@ -914,6 +916,26 @@ class HDDController:
                     f"HDD oracle run failed (code={ret.returncode}). Output snippet:\n{snippet[:2000]}"
                 )
                 return False
+
+            # Parent-side golden comparison (like ltrim: compare full stdout in memory).
+            # stdout contains only handler output (print + return), no framework markers.
+            if self._golden_cache is None:
+                self._golden_cache = out
+            elif out != self._golden_cache:
+                self._oracle_stats["fail_nonzero"] += 1
+                self._last_oracle_error = "golden stdout mismatch"
+                self._last_failure_meta = {
+                    "failure_class": "GoldenMismatch",
+                    "should_block": True,
+                    "failed_case_name": "",
+                    "failed_exception_type": "RuntimeError",
+                    "failed_trace_file_line": "",
+                }
+                self.logger.error(
+                    "HDD oracle: golden stdout mismatch (handler output changed)"
+                )
+                return False
+
             self._oracle_stats["pass_strict"] += 1
             self._last_failure_meta = {
                 "failure_class": "",
@@ -1027,6 +1049,8 @@ class HDDController:
             self._dirty_files.clear()
             self._woke_names.clear()
             self._import_cache.clear()
+            if hasattr(self, "_defined_cache"):
+                self._defined_cache.clear()
             worklist = list(files_to_process)
             while True:
               while worklist:
@@ -1058,13 +1082,13 @@ class HDDController:
               # Global fixed point reached — no more dirty files.
               # Try expanding remaining import * that failed as a whole,
               # so individual aliases can be pruned in subsequent rounds.
+              # Process in topological order (leaf-first) so that dependencies
+              # are expanded before the files that import from them.
               star_expanded = False
               if self.ENABLE_DETAILED_HDD:
-                  for cache_key, entry in list(self._failure_entries.items()):
-                      name = cache_key[1]
-                      if name != "*":
-                          continue
-                      filepath_star = cache_key[0]
+                  dep_graph = self._build_star_import_dag()
+                  ordered_files = self._topo_sort_files(dep_graph)
+                  for filepath_star in ordered_files:
                       if not os.path.exists(filepath_star):
                           continue
                       try:
@@ -1089,24 +1113,29 @@ class HDDController:
                           ]
                           ast.fix_missing_locations(tree_star)
                           if self._write_tree(tree_star, filepath_star) and self._test():
+                              resolved = self._resolve_import_from_module(stmt_star, filepath_star)
                               self.logger.info(
                                   f"  [DA-HDD-STAR] Expanded '*' into {len(exports)} "
-                                  f"explicit names in "
-                                  f"{os.path.basename(filepath_star)}"
+                                  f"explicit names: {resolved} in "
+                                  f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)}"
                               )
-                              self._invalidate_entry(cache_key)
+                              self._record_star_expansion(True)
+                              # Invalidate ALL * cache entries for this file
+                              for ck in list(self._failure_entries.keys()):
+                                  if ck[0] == filepath_star and ck[1] == "*":
+                                      self._invalidate_entry(ck)
                               star_expanded = True
                               worklist.append(filepath_star)
-                              # Expand all remaining * entries in one pass
-                              # instead of breaking after each one — prevents
-                              # re-entering the full worklist loop between
-                              # expansions.
                           else:
-                              self.logger.debug(
-                                  f"  [DA-HDD-STAR] Expansion failed for '*' in "
-                                  f"{os.path.basename(filepath_star)} "
+                              resolved = self._resolve_import_from_module(stmt_star, filepath_star)
+                              self.logger.info(
+                                  f"  [DA-HDD-STAR] Expansion failed for '*' "
+                                  f"({resolved}) in "
+                                  f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)} "
                                   f"(tried {len(exports)} names), rolling back"
                               )
+                              self._record_star_expansion(False)
+
                               stmt_star.names = orig_names
                               ast.fix_missing_locations(tree_star)
                               self._write_tree(tree_star, filepath_star)
@@ -2034,9 +2063,14 @@ class HDDController:
                 parts = sym_id.rsplit(".", 1)
                 if len(parts) == 2 and self._symbol_graph:
                     mod, sname = parts
-                    if sname in self._symbol_graph.live_symbols.get(mod, set()):
-                        return True, f"{b} still in live_symbols"
-                    dead.append(f"{b}(gone from live)")
+                    if sname not in self._symbol_graph.live_symbols.get(mod, set()):
+                        dead.append(f"{b}(gone from live)")
+                    else:
+                        # Verify symbol still exists in current file on disk
+                        fpath = self._module_to_filepath(mod)
+                        if fpath and self._name_defined_in_file_cached(fpath, sname):
+                            return True, f"{b} still in live_symbols and on disk"
+                        dead.append(f"{b}(removed from {os.path.basename(fpath) if fpath else mod})")
                 else:
                     dead.append(f"{b}(no symbol_graph)")
             elif b.startswith("<static-import>:"):
@@ -2086,6 +2120,36 @@ class HDDController:
         """Check if importer_mod still imports 'name' (reads disk, cached per prune cycle)."""
         filepath = self._module_to_filepath(importer_mod)
         return self._name_imported_in_file_cached(filepath, name)
+
+    def _name_defined_in_file_cached(self, filepath, name):
+        """Check whether 'filepath' defines 'name' as a top-level symbol — cached per prune cycle."""
+        if not filepath or not os.path.exists(filepath):
+            return False
+        if not hasattr(self, "_defined_cache"):
+            self._defined_cache = {}
+        if filepath not in self._defined_cache:
+            try:
+                with open(filepath) as f:
+                    tree = ast.parse(f.read())
+            except Exception:
+                self._defined_cache[filepath] = set()
+                return False
+            names = set()
+            for stmt in tree.body:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.add(stmt.name)
+                elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                    t = stmt.targets[0]
+                    if isinstance(t, ast.Name):
+                        names.add(t.id)
+                elif isinstance(stmt, ast.ImportFrom):
+                    for a in stmt.names:
+                        names.add(a.asname if a.asname else a.name)
+                elif isinstance(stmt, ast.Import):
+                    for a in stmt.names:
+                        names.add(a.asname if a.asname else a.name.split(".")[0])
+            self._defined_cache[filepath] = names
+        return name in self._defined_cache[filepath]
 
     def _module_to_filepath(self, module_name):
         """Convert a dotted module name to its .py filepath using package_roots.
@@ -2227,6 +2291,13 @@ class HDDController:
         if not current:
             return None
         current_parts = current.split(".")
+        # For non-__init__.py files, _resolve_current_module_name returns
+        # the full module path (e.g. numpy._core.numeric), but relative
+        # imports resolve from the *package* (e.g. numpy._core).
+        # Strip the last component for regular modules.
+        if not filepath.replace(os.sep, "/").endswith("/__init__.py"):
+            if len(current_parts) > 1:
+                current_parts = current_parts[:-1]
         up = max(node.level - 1, 0)
         base_parts = current_parts[: len(current_parts) - up] if up else current_parts
         if node.module:
@@ -2289,11 +2360,120 @@ class HDDController:
                     return mod_path
         return None
 
-    def _get_current_defined_names(self, module_name):
-        """解析目标模块的当前 .py 文件，返回顶层定义名集合。"""
+    def _build_star_import_dag(self):
+        """构建文件级 star import 依赖图。
+
+        返回 {filepath: set(dependency_filepaths)}。
+        边的含义：filepath 中的 import * 依赖 dependency_filepath 提供的名字。
+        """
+        dep_graph = {}  # filepath -> set of dependency filepaths
+        star_files = set()
+
+        # 收集所有包含 * 失败条目的文件
+        for cache_key, entry in self._failure_entries.items():
+            if cache_key[1] != "*":
+                continue
+            filepath_star = cache_key[0]
+            if not os.path.exists(filepath_star):
+                continue
+            star_files.add(filepath_star)
+
+        # 对每个文件解析 AST，找 star import 的目标文件
+        for filepath_star in star_files:
+            try:
+                with open(filepath_star) as f:
+                    tree = ast.parse(f.read())
+            except Exception:
+                continue
+            deps = set()
+            for stmt in ast.walk(tree):
+                if not isinstance(stmt, ast.ImportFrom):
+                    continue
+                if not any(a.name == "*" for a in stmt.names):
+                    continue
+                # 解析目标模块 → 文件路径
+                target_module = self._resolve_import_from_module(stmt, filepath_star)
+                if target_module:
+                    target_path = self._resolve_module_filepath(target_module)
+                    if target_path and os.path.exists(target_path):
+                        deps.add(target_path)
+            dep_graph[filepath_star] = deps
+
+        self.logger.info(
+            f"  [STAR-DAG] Built star import DAG: "
+            f"{len(dep_graph)} files, "
+            f"{sum(len(d) for d in dep_graph.values())} edges"
+        )
+        return dep_graph
+
+    def _topo_sort_files(self, dep_graph):
+        """拓扑排序 star import 依赖图，返回叶子优先的文件列表。
+
+        使用 Kahn 算法（BFS）。叶子节点（无依赖）先处理。
+        循环依赖时，将剩余节点按原顺序追加。
+        """
+        if not dep_graph:
+            return []
+
+        # 收集所有节点（包括只作为依赖、不在 dep_graph 中的文件）
+        all_nodes = set(dep_graph.keys())
+        for deps in dep_graph.values():
+            all_nodes.update(deps)
+
+        # 计算入度（只统计在 dep_graph 中的节点间的边）
+        in_degree = {n: 0 for n in all_nodes}
+        # 反向图：dep -> [dependent_files]
+        reverse = {n: [] for n in all_nodes}
+        for filepath, deps in dep_graph.items():
+            for dep in deps:
+                if dep in all_nodes:
+                    in_degree[filepath] = in_degree.get(filepath, 0)
+                    reverse.setdefault(dep, []).append(filepath)
+                    in_degree[filepath] += 1
+
+        # Kahn BFS：入度为 0 的先出队
+        from collections import deque
+        queue = deque(n for n, d in in_degree.items() if d == 0)
+        result = []
+        while queue:
+            node = queue.popleft()
+            # 只输出在 dep_graph 中的文件（有 * 需要展开的）
+            if node in dep_graph:
+                result.append(node)
+            for neighbor in reverse.get(node, []):
+                in_degree[neighbor] -= 1
+                if in_degree[neighbor] == 0:
+                    queue.append(neighbor)
+
+        # 循环依赖：剩余未处理的节点按原顺序追加
+        remaining = [n for n in dep_graph if n not in set(result)]
+        if remaining:
+            self.logger.debug(
+                f"  [STAR-DAG] Cycle detected, appending {len(remaining)} files in original order"
+            )
+            result.extend(remaining)
+
+        self.logger.info(
+            f"  [STAR-DAG] Topo sort order: "
+            f"{[os.path.basename(os.path.dirname(f)) + '/' + os.path.basename(f) for f in result]}"
+        )
+        return result
+
+    def _get_current_defined_names(self, module_name, _visited=None):
+        """解析目标模块的当前 .py 文件，返回顶层定义名集合。
+
+        对于 from .xxx import * 形式的 star import，会递归解析子模块
+        以获取完整的当前可用名字集合（而不是直接跳过）。
+        _visited 用于防止循环递归。
+        """
+        if _visited is None:
+            _visited = set()
+        if module_name in _visited:
+            return set()
+        _visited.add(module_name)
         target_path = self._resolve_module_filepath(module_name)
         if not target_path or not os.path.exists(target_path):
-            return None
+            return None  # C 扩展或文件不存在，交给 importlib 处理
         try:
             with open(target_path) as f:
                 tree = ast.parse(f.read())
@@ -2310,6 +2490,12 @@ class HDDController:
             elif isinstance(stmt, ast.ImportFrom):
                 for alias in stmt.names:
                     if alias.name == "*":
+                        # 递归解析子模块的 star import，而不是跳过
+                        sub_module = self._resolve_import_from_module(stmt, target_path)
+                        if sub_module:
+                            sub_names = self._get_current_defined_names(sub_module, _visited)
+                            if sub_names is not None:
+                                defined.update(sub_names)
                         continue
                     name = alias.asname if alias.asname else alias.name
                     if not name.startswith("_"):
