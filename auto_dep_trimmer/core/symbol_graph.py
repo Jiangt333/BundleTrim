@@ -35,19 +35,13 @@ class ModuleInfo:
     covered_stmt_refs: set[str] = field(default_factory=set)
 
 
-class _LoadCollector(ast.NodeVisitor):
-    def __init__(self):
-        self.loads = set()
-
-    def visit_Name(self, node):
-        if isinstance(node.ctx, ast.Load):
-            self.loads.add(node.id)
-
-
 def _collect_load_names(node):
-    collector = _LoadCollector()
-    collector.visit(node)
-    return collector.loads
+    """Collect all Name ids used in Load context (iterative, no recursion)."""
+    loads = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            loads.add(n.id)
+    return loads
 
 
 def _node_lines(node):
@@ -78,12 +72,14 @@ class LibrarySymbolGraph:
         self.path_to_module = {}
         self.library_roots = {}
         self.live_symbols = {}
+        self.static_gatekeeper = {}
 
         for library_path in self.library_paths:
             library_name = self._library_name_from_path(library_path)
             self.library_roots[library_name] = library_path
 
         self._build()
+        self.static_gatekeeper = self._compute_static_gatekeeper()
         self.live_symbols = self._compute_live_symbols()
 
     def _library_name_from_path(self, library_path):
@@ -336,6 +332,97 @@ class LibrarySymbolGraph:
                     required.add(provider.symbol_name)
         return required
 
+    def _bfs_propagate(self, seeds):
+        """BFS propagation from seed symbols through import chains and references.
+
+        Shared by live-symbol propagation helpers.
+        """
+        live = {module_name: set() for module_name in self.module_infos}
+        queue = list(seeds)
+        seen = set(queue)
+
+        while queue:
+            module_name, symbol_name = queue.pop()
+            live.setdefault(module_name, set()).add(symbol_name)
+            info = self.module_infos.get(module_name)
+            if not info:
+                continue
+            record = info.symbols.get(symbol_name)
+            if not record:
+                continue
+
+            provider = record.provider
+            if provider:
+                if provider.kind == "import_symbol" and provider.module_name and provider.symbol_name:
+                    resolved = self.resolve_symbol(provider.module_name, provider.symbol_name)
+                    target = resolved or (provider.module_name, provider.symbol_name)
+                    if target not in seen:
+                        seen.add(target)
+                        queue.append(target)
+                elif provider.kind == "import_module" and provider.module_name in self.module_infos:
+                    module_target = self.module_infos[provider.module_name]
+                    for exported_name in self.export_names(module_target.module_name):
+                        target = self.resolve_symbol(module_target.module_name, exported_name) or (module_target.module_name, exported_name)
+                        if target not in seen:
+                            seen.add(target)
+                            queue.append(target)
+
+            for ref_name in record.refs:
+                if ref_name in info.providers:
+                    local_ref = (module_name, ref_name)
+                    if local_ref not in seen:
+                        seen.add(local_ref)
+                        queue.append(local_ref)
+                resolved = self.resolve_symbol(module_name, ref_name)
+                if not resolved:
+                    if ref_name not in info.providers:
+                        continue
+                if resolved not in seen:
+                    seen.add(resolved)
+                    queue.append(resolved)
+
+        return live
+
+    def _seed_static_gatekeeper(self):
+        """Seeds from target_usage only (no coverage). Used by _compute_static_gatekeeper."""
+        seeds = set()
+
+        for library_name, attrs in self.target_usage.items():
+            if "*" in attrs:
+                for export_name in self.export_names(library_name):
+                    root_info = self.module_infos.get(library_name)
+                    if root_info and export_name in root_info.providers:
+                        seeds.add((library_name, export_name))
+                    resolved = self.resolve_root_export(library_name, export_name)
+                    if resolved:
+                        seeds.add(resolved)
+            for attr in attrs:
+                if attr == "*":
+                    continue
+                root_info = self.module_infos.get(library_name)
+                provider = None
+                if root_info and attr in root_info.providers:
+                    provider = root_info.providers.get(attr)
+                    seeds.add((library_name, attr))
+                resolved = self.resolve_root_export(library_name, attr)
+                if resolved:
+                    seeds.add(resolved)
+                if (
+                    provider
+                    and provider.kind == "import_symbol"
+                    and provider.module_name
+                    and provider.module_name.startswith(f"{library_name}.")
+                    and provider.symbol_name == attr
+                ):
+                    for export_name in self.export_names(provider.module_name):
+                        seeds.add((provider.module_name, export_name))
+
+        return seeds
+
+    def _compute_static_gatekeeper(self):
+        """Symbols transitively required by target_usage alone (no coverage)."""
+        return self._bfs_propagate(self._seed_static_gatekeeper())
+
     def _seed_live_symbols(self):
         import os as _os
         seeds = set()
@@ -394,54 +481,14 @@ class LibrarySymbolGraph:
         return seeds
 
     def _compute_live_symbols(self):
-        live = {module_name: set() for module_name in self.module_infos}
-        queue = list(self._seed_live_symbols())
-        seen = set(queue)
-
-        while queue:
-            module_name, symbol_name = queue.pop()
-            live.setdefault(module_name, set()).add(symbol_name)
-            info = self.module_infos.get(module_name)
-            if not info:
-                continue
-            record = info.symbols.get(symbol_name)
-            if not record:
-                continue
-
-            provider = record.provider
-            if provider:
-                if provider.kind == "import_symbol" and provider.module_name and provider.symbol_name:
-                    resolved = self.resolve_symbol(provider.module_name, provider.symbol_name)
-                    target = resolved or (provider.module_name, provider.symbol_name)
-                    if target not in seen:
-                        seen.add(target)
-                        queue.append(target)
-                elif provider.kind == "import_module" and provider.module_name in self.module_infos:
-                    module_target = self.module_infos[provider.module_name]
-                    for exported_name in self.export_names(module_target.module_name):
-                        target = self.resolve_symbol(module_target.module_name, exported_name) or (module_target.module_name, exported_name)
-                        if target not in seen:
-                            seen.add(target)
-                            queue.append(target)
-
-            for ref_name in record.refs:
-                if ref_name in info.providers:
-                    local_ref = (module_name, ref_name)
-                    if local_ref not in seen:
-                        seen.add(local_ref)
-                        queue.append(local_ref)
-                resolved = self.resolve_symbol(module_name, ref_name)
-                if not resolved:
-                    if ref_name not in info.providers:
-                        continue
-                if resolved not in seen:
-                    seen.add(resolved)
-                    queue.append(resolved)
-
-        return live
+        return self._bfs_propagate(self._seed_live_symbols())
 
     def is_live_symbol(self, module_name, symbol_name):
         return symbol_name in self.live_symbols.get(module_name, set())
+
+    def is_gatekeeper_symbol(self, module_name, symbol_name):
+        """True if symbol is in the static gatekeeper set (must not be deleted)."""
+        return symbol_name in self.static_gatekeeper.get(module_name, set())
 
     def names_needed_from_star(self, module_name, star_module):
         info = self.module_infos.get(module_name)

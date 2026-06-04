@@ -1,30 +1,58 @@
 FROM amazon/aws-lambda-python:3.10
 
 ARG APPDIR
+ARG APPNAME=""
 ARG EXTRA_RUN=""
 ARG TRIM_FLAGS=""
 
-# 1) 复制应用代码和已安装的依赖
+# 1) 复制应用代码（含 requirements.txt）
 COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 
-# 2) 可选：安装系统级依赖（由部署脚本通过 --build-arg 注入）
+# 2) 安装系统级依赖（由部署脚本通过 --build-arg 注入）
 RUN ${EXTRA_RUN}
 
-# 3) 复制 Agent-Slicer 瘦身工具源码到容器内
+# 3) 安装 Python 依赖
+RUN if [ -f ${LAMBDA_TASK_ROOT}/requirements.txt ]; then \
+        pip install -r ${LAMBDA_TASK_ROOT}/requirements.txt; \
+    fi
+
+# 4) 按应用名安装额外的运行时数据/模型（前缀匹配，忽略日期后缀）
+RUN case "${APPNAME}" in \
+        spacy*)      pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl ;; \
+        textblob*)   python ${LAMBDA_TASK_ROOT}/install.py ;; \
+        chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
+        ffmpeg*)     /var/task/install_ffmpeg_centos.sh ;; \
+    esac
+
+# 5) 复制 Agent-Slicer 瘦身工具源码到容器内
 COPY auto_dep_trimmer/ /opt/auto_dep_trimmer/
 RUN pip install "coverage>=6.3"
 
-# 4) 在 Docker 构建时执行瘦身（修改 ${LAMBDA_TASK_ROOT} 中的依赖库）
+# 6) 在 Docker 构建时执行瘦身（修改 ${LAMBDA_TASK_ROOT} 中的依赖库）。
+#    即使瘦身失败也先保存日志和退出码；部署脚本会回传日志后停止部署。
 RUN cd /opt/auto_dep_trimmer && \
-    python main.py --target-dir ${LAMBDA_TASK_ROOT} ${TRIM_FLAGS}
+    set +e; \
+    python main.py --target-dir ${LAMBDA_TASK_ROOT} ${TRIM_FLAGS}; \
+    status=$?; \
+    set -e; \
+    echo "${status}" > ${LAMBDA_TASK_ROOT}/autotrim_exit_code; \
+    cp /opt/auto_dep_trimmer/log/trim_*.log ${LAMBDA_TASK_ROOT}/ 2>/dev/null || true; \
+    if [ "${status}" -ne 0 ]; then \
+        echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to ${LAMBDA_TASK_ROOT}."; \
+    fi
 
-# 5) 清理瘦身中间产物 + 工具源码（保留 __pycache__，oracle 运行已生成有效 .pyc）
+# 6.6) 瘦身后用 lambda_function.py 替换 lambda.py（AWS 入口文件覆盖瘦身入口）
+RUN if [ -f ${LAMBDA_TASK_ROOT}/lambda_function.py ]; then \
+        cp ${LAMBDA_TASK_ROOT}/lambda_function.py ${LAMBDA_TASK_ROOT}/lambda.py && \
+        rm ${LAMBDA_TASK_ROOT}/lambda_function.py; \
+    fi
+
+# 7) 清理瘦身中间产物 + 工具源码（保留日志文件和 __pycache__）
 RUN rm -rf ${LAMBDA_TASK_ROOT}/*.origbak \
            ${LAMBDA_TASK_ROOT}/*/*.origbak \
            ${LAMBDA_TASK_ROOT}/*/*/*.origbak \
            ${LAMBDA_TASK_ROOT}/.autotrim_* \
            ${LAMBDA_TASK_ROOT}/lambda_autotrim_entry.py \
-           ${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log \
            ${LAMBDA_TASK_ROOT}/reachable_library_context.json \
            /opt/auto_dep_trimmer
 

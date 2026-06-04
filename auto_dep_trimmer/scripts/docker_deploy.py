@@ -7,9 +7,6 @@ Docker 镜像方式部署 AWS Lambda（支持 Docker 内瘦身 + 代码回传本
 
     # 部署 baseline（不瘦身）
     python scripts/docker_deploy.py pandas_20260410_aws --skip-trim
-
-    # LLM 辅助瘦身 + 部署
-    python scripts/docker_deploy.py pandas_20260410_aws --with-llm
 """
 
 import argparse
@@ -27,10 +24,13 @@ import time
 # 常量
 # ---------------------------------------------------------------------------
 
-# 项目根目录（Agent-Slicer/）
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# 项目根目录（Agent-Slicer/）与当前瘦身工具目录。
+# TOOL_DIR must be the directory that contains this script's parent package;
+# otherwise variant copies such as auto_dep_trimmer_risk accidentally copy and
+# run the original auto_dep_trimmer code inside Docker.
+TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(TOOL_DIR)
 BENCHMARK_ROOT = os.path.join(REPO_ROOT, "auto_dep_trimmer_benchmark")
-TOOL_DIR = os.path.join(REPO_ROOT, "auto_dep_trimmer")
 DOCKER_DIR = os.path.join(TOOL_DIR, "docker")
 
 DEFAULT_REGION = "us-east-1"
@@ -43,7 +43,14 @@ DEFAULT_EPHEMERAL = 5120
 OS_DEPS_MAP = {
     "python-snappy": "yum install -y snappy-devel gcc",
     "lightgbm": "yum install -y gcc gcc-c++ libgomp",
+    "wand": "yum install -y ImageMagick-devel",
+    "ffmpeg-python": "/var/task/install_ffmpeg_centos.sh",
+}
+
+# 按应用目录名直接映射的 OS 依赖（目录名 → shell 命令）
+OS_DEPS_BY_APP = {
     "image-resize": "yum install -y ImageMagick-devel",
+    "ffmpeg": "/var/task/install_ffmpeg_centos.sh",
 }
 
 
@@ -125,17 +132,24 @@ def ensure_ecr_repo(repo_name: str, region: str) -> None:
 
 
 def detect_os_deps(app_dir: str) -> str:
-    """读取 requirements.txt，匹配已知的系统依赖需求"""
-    req_path = os.path.join(app_dir, "requirements.txt")
-    if not os.path.isfile(req_path):
-        return "true"
-
+    """读取 requirements.txt 和应用目录名，匹配已知的系统依赖需求"""
+    app_basename = os.path.basename(app_dir.rstrip("/"))
     deps = []
-    with open(req_path) as f:
-        for line in f:
-            pkg = re.split(r"[=<>!~\[]", line.strip())[0].strip().lower()
-            if pkg in OS_DEPS_MAP:
-                deps.append(OS_DEPS_MAP[pkg])
+
+    # 1) 按应用目录名直接匹配
+    if app_basename in OS_DEPS_BY_APP:
+        deps.append(OS_DEPS_BY_APP[app_basename])
+
+    # 2) 按 requirements.txt 中的包名匹配
+    req_path = os.path.join(app_dir, "requirements.txt")
+    if os.path.isfile(req_path):
+        with open(req_path) as f:
+            for line in f:
+                pkg = re.split(r"[=<>!~\[]", line.strip())[0].strip().lower()
+                if pkg in OS_DEPS_MAP:
+                    cmd = OS_DEPS_MAP[pkg]
+                    if cmd not in deps:
+                        deps.append(cmd)
 
     if deps:
         combined = " && ".join(deps)
@@ -144,12 +158,15 @@ def detect_os_deps(app_dir: str) -> str:
     return "true"
 
 
-def app_name_to_function_name(app_name: str, suffix: str) -> str:
-    """将应用名转为 Lambda 函数名（下划线→连字符 + 后缀）"""
+def app_name_to_function_name(app_name: str, suffix: str, timestamp: str = "") -> str:
+    """将应用名转为 Lambda 函数名（下划线→连字符 + 后缀 + 时间戳）"""
     base = app_name.replace('_', '-')
+    parts = [base]
     if suffix:
-        return f"{base}-{suffix}"
-    return base
+        parts.append(suffix)
+    if timestamp:
+        parts.append(timestamp)
+    return "-".join(parts)
 
 
 def load_first_test_event(app_dir: str) -> dict:
@@ -196,14 +213,55 @@ def parse_log_result(log_result_b64: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def prepare_build_context(app_dir: str, include_tool: bool) -> str:
-    """准备 Docker build context目录，返回 context 根路径"""
+    """准备 Docker build context目录，返回 context 根路径
+
+    pip install 在 Docker 内执行，因此只复制应用源文件（lambda.py, data.json,
+    requirements.txt, install.py 等），不复制已安装的 Python 包和瘦身中间产物。
+    """
     ctx_dir = tempfile.mkdtemp(prefix="agent_slicer_build_")
     print(f"[INFO] 准备 build context: {ctx_dir}")
 
-    # 复制应用代码
+    # 需要保留的文件模式（应用源文件 + install 脚本 + 少量数据文件）
+    # 其余都是 pip 安装的包或瘦身中间产物，Docker 内会重新安装
+    _keep_patterns = {
+        "lambda.py", "lambda_function.py",
+        "data.json", "requirements.txt",
+        "install.py",
+        "install_ffmpeg_centos.sh",
+        "model.txt",                    # lightgbm 模型文件
+        "pima-indians-diabetes.csv",    # lightgbm 数据
+        "watermark.png",                # ffmpeg 资源
+        "hi_chitanda_eru.mp4",          # ffmpeg 资源
+    }
+
+    # 需要保留的目录（非 pip 包）
+    _keep_dir_prefixes = {
+        # 目前没有需要保留的特殊目录
+    }
+
     app_dst = os.path.join(ctx_dir, "app")
-    print(f"[INFO] 复制应用代码到 {app_dst} ...")
-    shutil.copytree(app_dir, app_dst, symlinks=False)
+    os.makedirs(app_dst, exist_ok=True)
+
+    # 只复制已知的应用源文件
+    for fname in os.listdir(app_dir):
+        src = os.path.join(app_dir, fname)
+        dst = os.path.join(app_dst, fname)
+        if fname in _keep_patterns:
+            if os.path.isfile(src):
+                shutil.copy2(src, dst)
+                print(f"  [COPY] {fname}")
+            elif os.path.isdir(src):
+                shutil.copytree(src, dst, symlinks=False)
+                print(f"  [COPY] {fname}/")
+        elif os.path.isdir(src) and not fname.startswith(".") and not fname.endswith(".dist-info") \
+                and not fname.endswith(".egg-info") and fname != "__pycache__" and fname != "bin" \
+                and not fname.endswith(".libs") and not fname.endswith(".origbak"):
+            # 可能是应用自己的数据目录（非 pip 包）
+            # 通过启发式判断：pip 包目录通常有 __init__.py 且与 requirements.txt 中的包同名
+            # 这里先保守跳过，因为 pip install 会重新安装它们
+            pass
+
+    print(f"[INFO] 应用源文件已复制到 {app_dst}")
 
     # 复制瘦身工具（仅 trimmed 模式需要）
     if include_tool:
@@ -220,15 +278,20 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
 
 
 def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
-                       extra_run: str, trim_flags: str = "") -> None:
+                       extra_run: str, trim_flags: str = "",
+                       app_name: str = "", no_cache: bool = False,
+                       build_log_path: str | None = None) -> None:
     """构建 Docker 镜像"""
     cmd = _docker_cmd([
         "docker", "build",
         "-f", dockerfile,
         "-t", image_tag,
         "--build-arg", f"APPDIR=app",
+        "--build-arg", f"APPNAME={app_name}",
         "--build-arg", f"EXTRA_RUN={extra_run}",
     ])
+    if no_cache:
+        cmd.append("--no-cache")
     if trim_flags:
         cmd += ["--build-arg", f"TRIM_FLAGS={trim_flags}"]
     cmd.append(ctx_dir)
@@ -238,7 +301,26 @@ def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
     if trim_flags:
         print(f"[INFO] 瘦身参数: {trim_flags}")
 
-    subprocess.run(cmd, check=True)
+    if build_log_path:
+        os.makedirs(os.path.dirname(build_log_path), exist_ok=True)
+        print(f"[INFO] Docker build 日志: {build_log_path}")
+        with open(build_log_path, "w", encoding="utf-8", errors="replace") as logf:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                print(line, end="")
+                logf.write(line)
+            ret = proc.wait()
+        if ret != 0:
+            raise subprocess.CalledProcessError(ret, cmd)
+    else:
+        subprocess.run(cmd, check=True)
     print(f"[INFO] 镜像构建完成: {image_tag}")
 
 
@@ -274,6 +356,67 @@ def copy_code_from_image(image_tag: str, output_dir: str) -> None:
         print(f"[INFO] 代码已提取到: {output_dir}")
     finally:
         subprocess.run(_docker_cmd(["docker", "rm", container_id]), capture_output=True)
+
+
+def read_trim_exit_code_from_image(image_tag: str) -> int | None:
+    """读取 Dockerfile.trimmed 写入的瘦身退出码；无标记时返回 None。"""
+    container_id = subprocess.check_output(
+        _docker_cmd(["docker", "create", image_tag]), text=True
+    ).strip()
+    try:
+        with tempfile.TemporaryDirectory(prefix="autotrim_status_") as td:
+            dst = os.path.join(td, "autotrim_exit_code")
+            ret = subprocess.run(
+                _docker_cmd(["docker", "cp", f"{container_id}:/var/task/autotrim_exit_code", dst]),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if ret.returncode != 0 or not os.path.isfile(dst):
+                return None
+            raw = open(dst, "r", encoding="utf-8", errors="replace").read().strip()
+            try:
+                return int(raw)
+            except ValueError:
+                return None
+    finally:
+        subprocess.run(_docker_cmd(["docker", "rm", container_id]), capture_output=True)
+
+
+def fix_output_ownership(output_dir: str) -> None:
+    """修复 docker cp 提取文件的所有权。"""
+    uid = os.getuid()
+    gid = os.getgid()
+    subprocess.run(["chown", "-R", f"{uid}:{gid}", output_dir], check=False)
+    print(f"[INFO] 文件所有权已修复: {output_dir} (uid={uid}, gid={gid})")
+
+
+def save_trim_logs(output_dir: str, app_basename: str, deploy_ts: str) -> None:
+    """从提取的代码中找到瘦身日志并保存到专用目录"""
+    log_dir = os.path.join(os.path.dirname(output_dir), "trim_log")
+    os.makedirs(log_dir, exist_ok=True)
+
+    saved = []
+    for fname in os.listdir(output_dir):
+        src = os.path.join(output_dir, fname)
+        if not os.path.isfile(src):
+            continue
+        if fname.startswith("trim_") and fname.endswith(".log"):
+            dst = os.path.join(log_dir, f"{app_basename}_{deploy_ts}_{fname}")
+            shutil.copy2(src, dst)
+            saved.append(dst)
+        elif fname == "auto_trimmer_steps.log":
+            dst = os.path.join(log_dir, f"{app_basename}_{deploy_ts}_steps.log")
+            shutil.copy2(src, dst)
+            saved.append(dst)
+
+    if saved:
+        print(f"[INFO] 瘦身日志已保存:")
+        for p in saved:
+            print(f"  {p}")
+    else:
+        print("[WARN] 未找到瘦身日志文件")
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +490,47 @@ def invoke_once(client, function_name: str, payload: dict) -> dict:
         return {}
 
 
+def run_coldstart_benchmark(
+    function_name: str,
+    app_dir: str,
+    region: str,
+    iterations: int = 100,
+    data_path: str | None = None,
+    output_dir: str | None = None,
+) -> str:
+    """部署后自动执行冷启动 benchmark，返回结果输出目录。"""
+    bench_script = os.path.join(TOOL_DIR, "scripts", "docker_coldstart_bench.py")
+    if not os.path.isfile(bench_script):
+        raise FileNotFoundError(f"冷启动 benchmark 脚本不存在: {bench_script}")
+
+    if data_path is None:
+        data_path = os.path.join(app_dir, "data.json")
+    if not os.path.isfile(data_path):
+        raise FileNotFoundError(f"冷启动测试用例不存在: {data_path}")
+
+    if output_dir is None:
+        output_dir = os.path.join(TOOL_DIR, "test_log")
+
+    cmd = [
+        sys.executable,
+        bench_script,
+        function_name,
+        "-n",
+        str(iterations),
+        "--region",
+        region,
+        "--data",
+        data_path,
+        "--output-dir",
+        output_dir,
+    ]
+
+    print("[INFO] 开始部署后冷启动 benchmark:")
+    print("       " + " ".join(cmd))
+    subprocess.run(cmd, check=True)
+    return output_dir
+
+
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
@@ -358,10 +542,6 @@ def main():
     parser.add_argument("app_name", help="应用名（如 pandas_20260410_aws）或绝对路径")
     parser.add_argument("--skip-trim", action="store_true",
                         help="跳过瘦身，部署原始版（baseline）")
-    parser.add_argument("--with-llm", action="store_true",
-                        help="LLM 辅助瘦身")
-    parser.add_argument("--with-llm-contract", action="store_true",
-                        help="两阶段契约流瘦身")
     parser.add_argument("--region", default=DEFAULT_REGION,
                         help=f"AWS 区域 (default: {DEFAULT_REGION})")
     parser.add_argument("--role", default=DEFAULT_ROLE,
@@ -378,8 +558,20 @@ def main():
                         help="瘦身后代码本地输出目录 (default: <benchmark>/<app>_trimmed 或 <app>_baseline)")
     parser.add_argument("--keep-buildctx", action="store_true",
                         help="保留 Docker build context 目录")
+    parser.add_argument("--skip-local-copy", action="store_true",
+                        help="跳过将瘦身后代码从镜像回传到本地（节省磁盘空间）")
     parser.add_argument("--sudo", action="store_true",
                         help="Docker 命令前加 sudo")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="docker build --no-cache，忽略所有层缓存")
+    parser.add_argument("--skip-coldstart-bench", action="store_true",
+                        help="部署后跳过冷启动 benchmark")
+    parser.add_argument("--coldstart-iterations", type=int, default=100,
+                        help="部署后冷启动 benchmark 次数 (default: 100)")
+    parser.add_argument("--coldstart-data", default=None,
+                        help="部署后冷启动 benchmark 使用的 data.json 路径 (default: 应用目录/data.json)")
+    parser.add_argument("--coldstart-output-dir", default=None,
+                        help="部署后冷启动 benchmark 结果输出目录 (default: 当前工具目录/test_log)")
 
     args = parser.parse_args()
 
@@ -395,67 +587,131 @@ def main():
     else:
         suffix = args.suffix or "trimmed"  # trim 模式默认后缀为 "trimmed"
         dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.trimmed")
-        # 组装瘦身参数
-        flags = []
-        if args.with_llm:
-            flags.append("--with-llm")
-        if args.with_llm_contract:
-            flags.append("--with-llm-contract")
-        trim_flags = " ".join(flags)
+        trim_flags = ""
         include_tool = True
 
     # 1. 解析应用目录
     app_dir = resolve_app_dir(args.app_name)
     app_basename = os.path.basename(app_dir.rstrip("/"))
 
-    # 2. 确定 Lambda 函数名和镜像标签
-    function_name = app_name_to_function_name(app_basename, suffix)
-    image_tag = f"{app_basename.lower()}:{suffix.lower()}" if suffix else f"{app_basename.lower()}:latest"
+    # 2. 确定 Lambda 函数名和镜像标签（含部署时间戳）
+    deploy_ts = time.strftime("%Y%m%d-%H%M%S")
+    function_name = app_name_to_function_name(app_basename, suffix, deploy_ts)
+    ecr_repo_base = app_name_to_function_name(app_basename, suffix)
+    image_tag = f"{ecr_repo_base.lower()}:{deploy_ts}"
     print(f"[INFO] 函数名: {function_name}")
     print(f"[INFO] 镜像标签: {image_tag}")
 
-    # 3. 确定 local output 目录
+    # 3. 确定 local output 目录（与 AWS 函数名同格式：app-suffix-timestamp）
     if args.output_dir:
         output_dir = args.output_dir
     else:
-        output_dir = os.path.join(os.path.dirname(app_dir), f"{app_basename}_{suffix}" if suffix else app_basename)
+        dir_name = app_name_to_function_name(app_basename, suffix, deploy_ts)
+        output_dir = os.path.join(os.path.dirname(app_dir), dir_name)
 
     # 4. 准备 Docker build context
     ctx_dir = prepare_build_context(app_dir, include_tool)
+    build_log_path = None
+    if not args.skip_trim:
+        build_log_dir = os.path.join(os.path.dirname(output_dir), "trim_log")
+        build_log_path = os.path.join(build_log_dir, f"{app_basename}_{deploy_ts}_docker_build.log")
 
     try:
         # 5. 检测系统依赖
         extra_run = detect_os_deps(app_dir)
 
         # 6. 构建 Docker 镜像（瘦身在 Docker 内执行）
-        build_docker_image(ctx_dir, image_tag, dockerfile, extra_run, trim_flags)
+        try:
+            build_docker_image(ctx_dir, image_tag, dockerfile, extra_run, trim_flags,
+                               app_name=app_basename, no_cache=args.no_cache,
+                               build_log_path=build_log_path)
+        except subprocess.CalledProcessError:
+            if not args.skip_trim:
+                print("\n" + "=" * 60)
+                print("[ERROR] Docker 镜像构建失败，跳过部署。")
+                if build_log_path:
+                    print(f"[ERROR] Docker build 日志已保存: {build_log_path}")
+                print("=" * 60)
+            raise
+
+        # 6.5. 如果 Docker 内瘦身失败，先提取日志到本地，然后停止部署。
+        if not args.skip_trim:
+            trim_exit_code = read_trim_exit_code_from_image(image_tag)
+            if trim_exit_code not in (None, 0):
+                print("\n" + "=" * 60)
+                print(f"[ERROR] Docker 内瘦身失败 (exit={trim_exit_code})，正在回传日志到本地。")
+                copy_code_from_image(image_tag, output_dir)
+                save_trim_logs(output_dir, app_basename, deploy_ts)
+                fix_output_ownership(output_dir)
+                if build_log_path:
+                    print(f"[ERROR] Docker build 日志: {build_log_path}")
+                print(f"[ERROR] 调试输出目录: {output_dir}")
+                print("[ERROR] 已跳过 ECR push 和 Lambda 部署。")
+                print("=" * 60)
+                raise SystemExit(trim_exit_code)
 
         # 7. 代码回传本地（从镜像中提取瘦身后的代码）
-        copy_code_from_image(image_tag, output_dir)
+        if not args.skip_local_copy:
+            copy_code_from_image(image_tag, output_dir)
 
-        # 8. 获取 AWS 账号 ID 并推送 ECR
+            # 7.5. 保存瘦身日志
+            if not args.skip_trim:
+                save_trim_logs(output_dir, app_basename, deploy_ts)
+
+            # 7.6. 用 lambda_function.py 的内容替换 lambda.py
+            lambda_py = os.path.join(output_dir, "lambda.py")
+            lambda_fn_py = os.path.join(output_dir, "lambda_function.py")
+            if os.path.isfile(lambda_fn_py):
+                shutil.copy2(lambda_fn_py, lambda_py)
+                os.remove(lambda_fn_py)
+                print(f"[INFO] lambda_function.py -> lambda.py (内容已替换)")
+
+            # 8. 修复文件所有权（Docker cp 提取的文件可能属于 root）
+            fix_output_ownership(output_dir)
+        else:
+            print("[INFO] 跳过本地代码回传 (--skip-local-copy)")
+
+        # 9. 获取 AWS 账号 ID 并推送 ECR
         aws_id = get_aws_id(args.region)
-        ecr_repo = function_name.lower()
-        ecr_uri = f"{aws_id}.dkr.ecr.{args.region}.amazonaws.com/{ecr_repo}:latest"
+        ecr_repo = ecr_repo_base.lower()
+        ecr_tagged_uri = f"{aws_id}.dkr.ecr.{args.region}.amazonaws.com/{ecr_repo}:{deploy_ts}"
+        ecr_latest_uri = f"{aws_id}.dkr.ecr.{args.region}.amazonaws.com/{ecr_repo}:latest"
 
         ecr_login(aws_id, args.region)
         ensure_ecr_repo(ecr_repo, args.region)
-        push_to_ecr(image_tag, ecr_uri)
+        push_to_ecr(image_tag, ecr_tagged_uri)
+        push_to_ecr(image_tag, ecr_latest_uri)
 
-        # 9. 创建/更新 Lambda 函数
+        # 10. 创建/更新 Lambda 函数
         client = boto3.client("lambda", region_name=args.region)
-        create_or_update_lambda(client, function_name, ecr_uri,
+        create_or_update_lambda(client, function_name, ecr_tagged_uri,
                                 args.role, args.timeout, args.memory, args.ephemeral)
 
-        # 10. 验证调用
+        # 11. 验证调用
         test_event = load_first_test_event(app_dir)
         invoke_once(client, function_name, test_event)
+
+        # 12. 部署后自动执行冷启动 benchmark
+        coldstart_log_dir = None
+        if args.skip_coldstart_bench:
+            print("[INFO] 跳过部署后冷启动 benchmark (--skip-coldstart-bench)")
+        else:
+            coldstart_log_dir = run_coldstart_benchmark(
+                function_name=function_name,
+                app_dir=app_dir,
+                region=args.region,
+                iterations=args.coldstart_iterations,
+                data_path=args.coldstart_data,
+                output_dir=args.coldstart_output_dir,
+            )
 
         print("\n" + "=" * 60)
         print(f" 部署完成!")
         print(f" 函数名:  {function_name}")
-        print(f" 镜像:    {ecr_uri}")
+        print(f" 镜像:    {ecr_tagged_uri}")
         print(f" 本地代码: {output_dir}")
+        if coldstart_log_dir:
+            print(f" 冷启动日志: {coldstart_log_dir}")
         print("=" * 60)
 
     finally:

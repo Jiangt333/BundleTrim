@@ -1,12 +1,26 @@
 FROM amazon/aws-lambda-python:3.10
 
 ARG APPDIR
+ARG APPNAME=""
 ARG EXTRA_RUN=""
 
-# 复制应用代码和已安装的依赖
+# 复制应用代码（含 requirements.txt）
 COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 
-# 可选：安装系统级依赖（由部署脚本通过 --build-arg 注入）
+# 安装系统级依赖（由部署脚本通过 --build-arg 注入）
 RUN ${EXTRA_RUN}
+
+# 安装 Python 依赖
+RUN if [ -f ${LAMBDA_TASK_ROOT}/requirements.txt ]; then \
+        pip install -r ${LAMBDA_TASK_ROOT}/requirements.txt; \
+    fi
+
+# 按应用名安装额外的运行时数据/模型（前缀匹配，忽略日期后缀）
+RUN case "${APPNAME}" in \
+        spacy*)      python -m spacy download en_core_web_sm ;; \
+        textblob*)   python ${LAMBDA_TASK_ROOT}/install.py ;; \
+        chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
+        ffmpeg*)     /var/task/install_ffmpeg_centos.sh ;; \
+    esac
 
 CMD [ "lambda.handler" ]

@@ -172,21 +172,6 @@ def main():
                 ),
                 file=sys.stderr,
             )
-    finally:
-        if (os.environ.get("AUTO_TRIM_EMIT_MODULES") or "").strip().lower() in {{"1", "true", "yes", "on"}}:
-            prefixes_raw = (os.environ.get("AUTO_TRIM_LIB_PREFIXES") or "").strip()
-            prefixes = [p.strip() for p in prefixes_raw.split(",") if p.strip()]
-            observed = []
-            if prefixes:
-                observed = sorted(
-                    {{
-                        name
-                        for name in sys.modules.keys()
-                        if isinstance(name, str) and any(name == p or name.startswith(p + ".") for p in prefixes)
-                    }}
-                )
-            print("[AUTO_TRIM][MODULES] " + json.dumps(observed, ensure_ascii=False), file=sys.stderr)
-
 if __name__ == "__main__":
     main()
 '''

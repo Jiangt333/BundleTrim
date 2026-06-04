@@ -1,5 +1,5 @@
 """
-Format branch coverage for logs and LLM prompts (library-focused; Tracer source=library_paths).
+Format library branch coverage for logs (Tracer source=library_paths).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 def build_branch_coverage_hint(branch_summary: Optional[Dict[str, Any]], max_files: int = 12) -> Dict[str, Any]:
     """
-    Compact dict for generate_additional_tests prompt (avoid huge JSON).
+    Compact missing-branch summary for logging.
     """
     if not branch_summary or not isinstance(branch_summary, dict):
         return {

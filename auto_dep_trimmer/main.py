@@ -315,41 +315,18 @@ def main():
 
     parser = argparse.ArgumentParser(description="Hybrid HDD Auto-Trimmer")
     parser.add_argument("--target-dir", required=True, help="Directory containing lambda.py and installed dependencies")
-    llm_group = parser.add_mutually_exclusive_group()
-    llm_group.add_argument(
-        "--with-llm",
-        action="store_true",
-        help="Enable LLM-generated tests and multi-round trimming (needs AUTO_TRIMMER_LLM_API_KEY and optional BASE_URL/MODEL).",
-    )
-    llm_group.add_argument(
-        "--with-llm-contract",
-        action="store_true",
-        dest="with_llm_contract",
-        help="One-shot: stage1 contract draft → terminal yes/no → write approved → stage2 tests + trim (mutually exclusive with --with-llm).",
-    )
-    parser.add_argument(
-        "--generate-contract",
-        action="store_true",
-        help="Stage 1 only: AST summary + LLM → autotrim_test_contract.json in target-dir, then exit (no trim).",
-    )
-    parser.add_argument(
-        "--use-test-contract",
-        action="store_true",
-        help="With --with-llm only: require autotrim_test_contract.approved.json; generate tests from contract + fixtures. (--with-llm-contract always uses the contract flow.)",
-    )
-
     parser.add_argument(
         "--lib-branch-hints",
         dest="lib_branch_hints",
         action="store_true",
         default=True,
-        help="Enable static library branch-hints injection into LLM prompts (default: enabled).",
+        help="Enable static library branch-hints collection (default: enabled).",
     )
     parser.add_argument(
         "--no-lib-branch-hints",
         dest="lib_branch_hints",
         action="store_false",
-        help="Disable static library branch-hints injection.",
+        help="Disable static library branch-hints collection.",
     )
     parser.add_argument(
         "--lib-branch-max-call-targets",
@@ -365,8 +342,6 @@ def main():
     )
 
     args = parser.parse_args()
-    if args.generate_contract and args.with_llm_contract:
-        parser.error("--generate-contract 不能与 --with-llm-contract 同时使用。")
     target_dir = os.path.abspath(args.target_dir)
     lambda_script = os.path.join(target_dir, "lambda.py")
 
@@ -380,27 +355,11 @@ def main():
             return
         _main_run(args, target_dir, lambda_script)
     except Exception:
-        logger.exception("Pipeline crashed — removing timestamped log.")
-        import glob as _glob
-        for _f in _glob.glob(os.path.join(LOG_DIR, f"trim_{safe_case}_*.log")):
-            try:
-                os.remove(_f)
-            except Exception:
-                pass
+        logger.exception("Pipeline crashed — timestamped log is kept for debugging.")
         raise
     finally:
         elapsed = time.perf_counter() - t0
-        # Subtract LLM API wait time so trimming time is reported accurately
-        try:
-            from llm.llm_test_generator import llm_wait_seconds as _llm_wait
-            llm_wait = _llm_wait
-        except Exception:
-            llm_wait = 0.0
-        trim_time = elapsed - llm_wait
         logger.info("==== 总执行时间: %.2f 秒 (%.2f 分钟) ====", elapsed, elapsed / 60.0)
-        if llm_wait > 0:
-            logger.info("==== 其中 LLM API 等待: %.2f 秒 (%.2f 分钟) ====", llm_wait, llm_wait / 60.0)
-            logger.info("==== 实际瘦身时间（扣除 LLM 等待）: %.2f 秒 (%.2f 分钟) ====", trim_time, trim_time / 60.0)
 
 
 def _main_run(args, target_dir, lambda_script):
@@ -412,12 +371,6 @@ def _main_run(args, target_dir, lambda_script):
         int(args.lib_branch_max_call_targets),
         int(args.lib_branch_max_hints_total),
     )
-
-    if getattr(args, "use_test_contract", False) and not (
-        getattr(args, "with_llm", False) or getattr(args, "with_llm_contract", False)
-    ):
-        logger.error("--use-test-contract 需要同时指定 --with-llm 或 --with-llm-contract。")
-        raise SystemExit(1)
 
     # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
     os.makedirs(LOG_DIR, exist_ok=True)
@@ -447,49 +400,6 @@ def _main_run(args, target_dir, lambda_script):
     entry_script = prepare_entry_script(lambda_script, handler_name="handler", test_file="data.json")
     logger.info(f"Prepared auto-trim entry script (for tracer/oracle): {entry_script}")
 
-    if getattr(args, "generate_contract", False):
-        from llm.llm_test_generator import DEFAULT_API_KEY
-        from llm.llm_contract_generator import (
-            generate_contract_dict,
-            interactive_revise_contract_draft_loop,
-            read_contract_user_requirements,
-            write_draft_contract,
-        )
-
-        if not (DEFAULT_API_KEY or "").strip():
-            logger.error(
-                "--generate-contract 需要 AUTO_TRIMMER_LLM_API_KEY（与 --with-llm 相同）。"
-            )
-            raise SystemExit(1)
-        rp = os.path.join(target_dir, "requirements.txt")
-        requirements_path = rp if os.path.isfile(rp) else None
-        assume_yes = (os.environ.get("AUTO_TRIMMER_CONTRACT_ASSUME_YES") or "").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-            "y",
-        )
-        user_req = read_contract_user_requirements(allow_tty_prompt=sys.stdin.isatty() and not assume_yes)
-        logger.info("Stage 1: generating test contract draft (LLM + AST)...")
-        contract = generate_contract_dict(
-            lambda_script,
-            requirements_path,
-            logger,
-            target_dir=target_dir,
-            user_requirements=user_req or None,
-        )
-        out_path = write_draft_contract(target_dir, contract)
-        interactive_revise_contract_draft_loop(
-            os.path.abspath(out_path),
-            lambda_script,
-            requirements_path,
-            logger,
-            target_dir=target_dir,
-            assume_yes=assume_yes,
-        )
-        logger.info("Contract draft written: %s — review/copy to autotrim_test_contract.approved.json for stage 2.", out_path)
-        return
-
     # 4) If requirements.txt exists, ensure dependencies are installed into target dir (pip install -r requirements.txt -t .)
     _ensure_requirements_installed(target_dir)
 
@@ -502,39 +412,6 @@ def _main_run(args, target_dir, lambda_script):
 
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
 
-    if getattr(args, "with_llm_contract", False):
-        from llm.llm_integration import run_llm_contract_interactive_pipeline
-
-        rp = os.path.join(target_dir, "requirements.txt")
-        requirements_path = rp if os.path.isfile(rp) else None
-        run_llm_contract_interactive_pipeline(
-            target_dir=target_dir,
-            lambda_script=lambda_script,
-            entry_script=entry_script,
-            library_paths=library_paths,
-            logger=logger,
-            requirements_path=requirements_path,
-        )
-        logger.info("Auto-Trimmer (--with-llm-contract) completed successfully.")
-        return
-
-    if args.with_llm:
-        from llm.llm_integration import run_llm_trim_loop
-
-        rp = os.path.join(target_dir, "requirements.txt")
-        requirements_path = rp if os.path.isfile(rp) else None
-        run_llm_trim_loop(
-            target_dir=target_dir,
-            lambda_script=lambda_script,
-            entry_script=entry_script,
-            library_paths=library_paths,
-            logger=logger,
-            requirements_path=requirements_path,
-            use_test_contract=getattr(args, "use_test_contract", False),
-        )
-        logger.info("Auto-Trimmer (with LLM) completed successfully.")
-        return
-
     success, _artifacts = run_trim_passes(
         lambda_script=lambda_script,
         entry_script=entry_script,
@@ -543,13 +420,8 @@ def _main_run(args, target_dir, lambda_script):
         max_trim_passes=max_trim_passes,
     )
     if not success:
-        logger.error("Pipeline failed — removing timestamped log.")
-        try:
-            if os.path.exists(detailed_log_path):
-                os.remove(detailed_log_path)
-        except Exception:
-            pass
-        return
+        logger.error("Pipeline failed — timestamped log is kept for debugging: %s", detailed_log_path)
+        raise SystemExit(1)
     logger.info("Auto-Trimmer completed successfully.")
     logger.info(f"Full log saved to: {detailed_log_path}")
 

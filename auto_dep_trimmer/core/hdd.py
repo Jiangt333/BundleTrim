@@ -71,6 +71,7 @@ def _build_unified_def_use(tree):
       use_stmts: dict[str, set[int]]   -- name -> set of stmt ids that reference it
       stmt_location: dict[int, tuple]  -- stmt id() -> (parent_list, index)
       all_stmts: dict[int, ast.AST]    -- stmt id() -> node
+      class_body_sids: set[int]        -- stmt ids inside ClassDef bodies
     """
     parent_map = _build_parent_map(tree)
 
@@ -78,15 +79,19 @@ def _build_unified_def_use(tree):
     all_stmts = {}
     stmt_location = {}
     stmt_id_set = set()
+    class_body_sids = set()
 
-    def _collect(stmt_list):
+    def _collect(stmt_list, inside_class=False):
         for i, stmt in enumerate(stmt_list):
             sid = id(stmt)
             all_stmts[sid] = stmt
             stmt_location[sid] = (stmt_list, i)
             stmt_id_set.add(sid)
+            if inside_class:
+                class_body_sids.add(sid)
             for child_list in _get_import_executing_child_lists(stmt):
-                _collect(child_list)
+                is_class_body = isinstance(stmt, ast.ClassDef) and child_list is stmt.body
+                _collect(child_list, inside_class=inside_class or is_class_body)
 
     _collect(tree.body)
 
@@ -160,7 +165,7 @@ def _build_unified_def_use(tree):
 
     collector = UseCollector()
     collector.visit(tree)
-    return def_names, use_stmts, stmt_location, all_stmts
+    return def_names, use_stmts, stmt_location, all_stmts, class_body_sids
 
 
 def _collect_tracked_stmts_ordered(tree):
@@ -224,7 +229,8 @@ def _compute_name_bundle(name, def_names, use_stmts):
 
 def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                                 def_names, stmt_location, all_stmts,
-                                target_sid=None):
+                                target_sid=None, class_body_sids=None,
+                                allow_class_body_non_import=False):
     """
     Apply per-name bundle removal via direct stmt_location lookup (single pass).
 
@@ -269,6 +275,10 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
         loc = stmt_location.get(sid)
         if loc is None:
             continue
+        if class_body_sids and sid in class_body_sids and not allow_class_body_non_import:
+            stmt_node = all_stmts.get(sid)
+            if stmt_node is not None and not isinstance(stmt_node, (ast.Import, ast.ImportFrom)):
+                continue
         parent_list, idx = loc
         stmt = parent_list[idx]
         if id(stmt) != sid:
@@ -506,17 +516,24 @@ def _append_stage_marker(filepath):
 
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
-    ENABLE_DETAILED_HDD = True  # Default ON: dependency-aware AST-level pruning
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None,
-                 symbol_graph=None):
+                 symbol_graph=None, risk_profile=None, static_gate=None, strategy="auto"):
         self.logger = logging.getLogger("AutoTrimmer")
         self.target_script = target_script
         self.library_paths = [os.path.abspath(lp) for lp in library_paths]
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._symbol_graph = symbol_graph
-        self._target_dir = output_dir
+        self._risk_profile = risk_profile
+        self._static_gate = static_gate
+        self._strategy = (strategy or "auto").strip().lower()
+        if self._strategy not in {"auto", "aggressive", "conservative"}:
+            self._strategy = "auto"
+        self._checkpoint_validation_failed = False
+        self._target_dir = os.path.abspath(output_dir or os.path.dirname(target_script))
         self._golden_cache: str | None = None  # cached golden stdout, passed via env to avoid disk I/O
+        self._checkpoint_dir: str | None = None  # last successful checkpoint directory
+        self._checkpoint_generation = 0
         self._last_oracle_error = None
         self._oracle_case_list_logged = False
         self._last_failure_meta = {
@@ -550,21 +567,6 @@ class HDDController:
         )
         if self.oracle_timeout_seconds <= 0:
             self.oracle_timeout_seconds = 180
-        self.enable_alive_shrink = (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_SHRINK") or "0").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-        self.alive_miss_threshold = int(
-            (os.environ.get("AUTO_TRIMMER_HDD_ALIVE_MISS_THRESHOLD") or "2").strip() or "2"
-        )
-        if self.alive_miss_threshold < 1:
-            self.alive_miss_threshold = 1
-        self._alive_modules = None  # type: set[str] | None
-        self._alive_miss_counts = {}  # type: dict[str, int]
-        self._candidate_modules = set()  # type: set[str]
-
         self._package_roots = {}
         for lp in self.library_paths:
             base_dir = os.path.dirname(lp)
@@ -576,6 +578,103 @@ class HDDController:
         for lp, bp in zip(self.library_paths, self.backup_paths):
             if os.path.exists(lp):
                 self._snapshot_python_sources(lp, bp)
+
+    def _is_covered_load_name(self, filepath, name):
+        """Protect names directly loaded by covered statements in the same module.
+
+        This keeps runtime globals such as sympy.core.function.Integer from being
+        removed, without reviving the broad transitive static protection that
+        over-protected high-fanout API re-export modules like pandas.core.api.
+        """
+        if self._symbol_graph is None:
+            return False
+        try:
+            info = self._symbol_graph.get_module_info_by_path(filepath)
+        except Exception:
+            return False
+        return bool(info and name in getattr(info, "covered_stmt_refs", set()))
+
+    def _is_target_root_export_name(self, filepath, name):
+        """Protect API names directly used from the root package by the target.
+
+        This is deliberately narrow: it protects only names like
+        sympy.simplify in sympy/__init__.py, not
+        transitive providers or high-fanout re-export modules.
+        """
+        if self._symbol_graph is None:
+            return False
+        try:
+            info = self._symbol_graph.get_module_info_by_path(filepath)
+        except Exception:
+            return False
+        if not info:
+            return False
+        target_usage = getattr(self._symbol_graph, "target_usage", {}) or {}
+        attrs = target_usage.get(info.module_name)
+        return bool(attrs and ("*" in attrs or name in attrs))
+
+    def _should_skip_candidate_name(self, filepath, name):
+        if self._static_gate is not None:
+            try:
+                reason = self._static_gate.reason_for_candidate(filepath, name)
+            except Exception:
+                reason = "static-gate-error"
+            if reason:
+                return reason
+        if self._strategy != "aggressive" and self._symbol_graph is not None:
+            try:
+                module = self._resolve_current_module_name(filepath)
+                if module and self._symbol_graph.is_gatekeeper_symbol(module, name):
+                    return f"static-gate:{module}.{name}"
+            except Exception:
+                return "static-gate-error"
+        return ""
+
+    def _is_conservative_strategy(self):
+        return self._strategy == "conservative"
+
+    def _allow_class_def_dd(self, filepath):
+        return not self._is_conservative_strategy()
+
+    def _allow_class_body_method_dd(self, filepath):
+        if self._strategy == "aggressive":
+            return True
+        if self._is_conservative_strategy():
+            return False
+        if self._risk_profile is None:
+            return False
+        try:
+            return bool(
+                self._risk_profile.allow_method_dd_for_file(
+                    filepath,
+                    getattr(self._symbol_graph, "path_to_module", None),
+                )
+            )
+        except Exception:
+            return False
+
+    def _disable_method_dd_for_file(self, filepath, reason):
+        if self._risk_profile is None or self._symbol_graph is None:
+            return
+        module = getattr(self._symbol_graph, "path_to_module", {}).get(os.path.abspath(filepath))
+        if not module:
+            return
+        info = getattr(self._risk_profile, "modules", {}).get(module)
+        if not info or not getattr(info, "allow_method_dd", False):
+            return
+        info.allow_method_dd = False
+        try:
+            info.reasons.append("runtime_disable:" + str(reason))
+        except Exception:
+            pass
+        self.logger.warning(
+            "[RiskAnalyzer] disabling class-body method DD for %s after runtime risk: %s",
+            module, reason
+        )
+
+    def _is_recursion_risk_failure(self):
+        err = (self._last_oracle_error or "").lower()
+        return "recursionerror" in err or "maximum recursion depth" in err
 
     def _snapshot_python_sources(self, src, dst):
         if os.path.exists(dst):
@@ -810,6 +909,85 @@ class HDDController:
                 for filename in files:
                     shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
 
+    def _save_checkpoint(self):
+        """Save current oracle-verified library state as a checkpoint.
+
+        The controller is often constructed without an explicit output_dir; in
+        that case _target_dir defaults to the directory of target_script. This
+        gives final verification a real rollback point instead of falling all
+        the way back to the original .bak snapshot.
+        """
+        cp_dir = os.path.join(self._target_dir, ".ckpt") if self._target_dir else None
+        if not cp_dir:
+            self.logger.warning("Checkpoint skipped: target directory is unavailable")
+            return
+        tmp_dir = cp_dir + ".tmp"
+        try:
+            if os.path.exists(tmp_dir):
+                shutil.rmtree(tmp_dir)
+            os.makedirs(tmp_dir, exist_ok=True)
+            for lp in self.library_paths:
+                base = os.path.basename(lp.rstrip(os.sep))
+                dst = os.path.join(tmp_dir, base)
+                self._snapshot_python_sources(lp, dst)
+            if os.path.exists(cp_dir):
+                shutil.rmtree(cp_dir)
+            os.replace(tmp_dir, cp_dir)
+        except Exception as e:
+            self.logger.warning("Checkpoint save failed: %s", e, exc_info=True)
+            try:
+                if os.path.exists(tmp_dir):
+                    shutil.rmtree(tmp_dir)
+            except Exception:
+                pass
+            return
+        self._checkpoint_dir = cp_dir
+        self._checkpoint_generation += 1
+        self.logger.info("Checkpoint saved #%d: %s", self._checkpoint_generation, cp_dir)
+
+    def _restore_checkpoint(self) -> bool:
+        """Restore from last checkpoint instead of .bak. Returns True if used."""
+        cp_dir = self._checkpoint_dir
+        fallback_cp = os.path.join(self._target_dir, ".ckpt") if self._target_dir else None
+        if (not cp_dir or not os.path.exists(cp_dir)) and fallback_cp and os.path.exists(fallback_cp):
+            cp_dir = fallback_cp
+            self._checkpoint_dir = cp_dir
+        if not cp_dir or not os.path.exists(cp_dir):
+            self.logger.warning("No checkpoint available — falling back to .bak restore")
+            self._restore()
+            return False
+        self.logger.info("Restoring from checkpoint: %s", cp_dir)
+        for lp in self.library_paths:
+            base = os.path.basename(lp.rstrip(os.sep))
+            src = os.path.join(cp_dir, base)
+            if not os.path.exists(src):
+                continue
+            if os.path.isfile(src):
+                shutil.copy2(src, lp)
+                continue
+            for root, _, files in os.walk(src):
+                rel_root = os.path.relpath(root, src)
+                dest_root = lp if rel_root == "." else os.path.join(lp, rel_root)
+                os.makedirs(dest_root, exist_ok=True)
+                for filename in files:
+                    shutil.copy2(os.path.join(root, filename), os.path.join(dest_root, filename))
+        return True
+
+    def _save_checkpoint_checked(self, reason: str = "") -> bool:
+        """Save a checkpoint only after the current whole-library state passes oracle."""
+        if self._test():
+            self._save_checkpoint()
+            return True
+        self._checkpoint_validation_failed = True
+        self.logger.error(
+            "Checkpoint validation failed%s; restoring previous valid checkpoint.",
+            f" ({reason})" if reason else "",
+        )
+        restored = self._restore_checkpoint()
+        if restored:
+            self.logger.info("Previous checkpoint restored after checkpoint validation failure.")
+        return False
+
     def _log_oracle_case_failures(self, combined_text: str) -> None:
         """Log only testcase failure payloads from lambda_autotrim_entry.py ([AUTO_TRIM][FAIL])."""
         if not combined_text:
@@ -820,63 +998,17 @@ class HDDController:
             if s.startswith(prefix):
                 self.logger.warning("HDD oracle testcase failure: %s", s[len(prefix) :].strip())
 
-    def _update_alive_modules_from_output(self, combined_text: str) -> None:
-        if not self.enable_alive_shrink or not self._candidate_modules:
-            return
-        marker = "[AUTO_TRIM][MODULES] "
-        payload = None
-        for line in combined_text.splitlines():
-            s = line.strip()
-            if s.startswith(marker):
-                payload = s[len(marker) :].strip()
-        if payload is None:
-            return
-        try:
-            data = json.loads(payload)
-            if not isinstance(data, list):
-                return
-            observed = {m for m in data if isinstance(m, str)}
-        except (json.JSONDecodeError, TypeError, ValueError):
-            return
-        observed = {m for m in observed if m in self._candidate_modules}
-        if self._alive_modules is None:
-            self._alive_modules = set(self._candidate_modules)
-        protected_modules = {
-            self._resolve_current_module_name(f)
-            for f in self.protected_files
-            if isinstance(f, str)
-        }
-        protected_modules = {m for m in protected_modules if m}
-        removed = []
-        for mod in sorted(self._alive_modules):
-            if mod in protected_modules:
-                continue
-            if mod in observed:
-                self._alive_miss_counts[mod] = 0
-                continue
-            miss = int(self._alive_miss_counts.get(mod, 0)) + 1
-            self._alive_miss_counts[mod] = miss
-            if miss >= self.alive_miss_threshold:
-                removed.append(mod)
-        if removed:
-            for mod in removed:
-                self._alive_modules.discard(mod)
-            self.logger.info(
-                "HDD alive-shrink removed %d modules (threshold=%d): %s",
-                len(removed),
-                self.alive_miss_threshold,
-                ", ".join(removed[:12]) + (" ..." if len(removed) > 12 else ""),
-            )
-
     def _test(self):
         self._last_oracle_error = None
         self._oracle_stats["attempts"] += 1
         try:
             script_dir = os.path.dirname(self.target_script)
             env = os.environ.copy()
-            env["AUTO_TRIM_EMIT_MODULES"] = "1" if self.enable_alive_shrink else "0"
-            if self._package_roots:
-                env["AUTO_TRIM_LIB_PREFIXES"] = ",".join(sorted(self._package_roots.keys()))
+            # Fix PYTHONHASHSEED so oracle is deterministic — without this,
+            # fragile intermediate states can pass oracle on one hash seed
+            # but fail on another, causing misleading "success" that later
+            # triggers full rollback.
+            env.setdefault("PYTHONHASHSEED", "0")
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
@@ -901,7 +1033,6 @@ class HDDController:
 
             # Parse framework markers from stderr only (stdout is pure handler output).
             self._log_oracle_case_failures(err)
-            self._update_alive_modules_from_output(err)
 
             if ret.returncode != 0:
                 self._oracle_stats["fail_nonzero"] += 1
@@ -971,7 +1102,7 @@ class HDDController:
             return False
 
     def prune(self, covered_files=None):
-        self.logger.info("Starting HDD pruning (Fast + Detailed HDD)...")
+        self.logger.info("Starting HDD pruning (Fast + Detailed HDD, strategy=%s)...", self._strategy)
         self._reset_oracle_stats()
 
         if not self._test():
@@ -985,6 +1116,9 @@ class HDDController:
                 self._last_failure_meta.get("failed_case_name") or "n/a",
             )
             return True
+
+        # Baseline is oracle-verified, so it is a valid recovery point.
+        self._save_checkpoint()
 
         files_to_process = []
         uncovered_files = []
@@ -1015,6 +1149,8 @@ class HDDController:
                     fast_pruned.append(filepath)
             # Write summary (relative paths) instead of per-file log
             if fast_pruned:
+                if not self._save_checkpoint_checked("after fast prune"):
+                    return False
                 if self._target_dir:
                     summary_path = os.path.join(self._target_dir, "fast_pruned_files.txt")
                 else:
@@ -1029,137 +1165,133 @@ class HDDController:
                     except Exception:
                         self.logger.info(f"  Fast-pruned {len(fast_pruned)} files (summary write failed)")
 
-        if self.ENABLE_DETAILED_HDD:
-            self._candidate_modules = set()
-            for f in files_to_process:
-                mn = self._resolve_current_module_name(f)
-                if mn:
-                    self._candidate_modules.add(mn)
-            if self.enable_alive_shrink and self._alive_modules is None:
-                self._alive_modules = set(self._candidate_modules)
-            n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
-            self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
-            # Build cross-file import graph for blocker-based caching
-            self._build_cross_imports(files_to_process)
-            # Worklist loop — successes in _wake_up_blocked may mark files
-            # whose blockers were resolved as dirty, so re-visit them until
-            # no more pending re-tries.  Each re-visit either removes at
-            # least one name (finite total) or produces no further dirty
-            # files (worklist dries up), so termination is guaranteed.
-            self._dirty_files.clear()
-            self._woke_names.clear()
-            self._import_cache.clear()
-            if hasattr(self, "_defined_cache"):
-                self._defined_cache.clear()
-            worklist = list(files_to_process)
-            while True:
-              while worklist:
-                filepath = worklist.pop(0)
-                if not os.path.exists(filepath):
-                    continue
-                if self.enable_alive_shrink:
-                    mn = self._resolve_current_module_name(filepath)
-                    if mn and self._alive_modules is not None and mn not in self._alive_modules:
-                        self.logger.info("HDD detailed skip not-alive module: %s (%s)", mn, filepath)
-                        continue
-                # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
-                try:
-                    woke_names = self._woke_names.pop(filepath, None)
-                    if woke_names:
-                        self._prune_file_retry_woke(filepath, woke_names)
-                    else:
-                        self._prune_file(filepath)
-                except (SyntaxError, OSError, RecursionError, MemoryError) as e:
-                    self.logger.error(
-                        f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
-                    )
-                # Enqueue any files that were dirtied during this file's processing
-                while self._dirty_files:
-                    dirty = self._dirty_files.pop()
-                    if dirty not in worklist and dirty != filepath:
-                        worklist.append(dirty)
+        n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
+        self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
+        # Build cross-file import graph for blocker-based caching
+        self._build_cross_imports(files_to_process)
+        # Worklist loop — successes in _wake_up_blocked may mark files
+        # whose blockers were resolved as dirty, so re-visit them until
+        # no more pending re-tries.  Each re-visit either removes at
+        # least one name (finite total) or produces no further dirty
+        # files (worklist dries up), so termination is guaranteed.
+        self._dirty_files.clear()
+        self._woke_names.clear()
+        self._import_cache.clear()
+        if hasattr(self, "_defined_cache"):
+            self._defined_cache.clear()
+        worklist = list(files_to_process)
+        while True:
+          while worklist:
+            filepath = worklist.pop(0)
+            if not os.path.exists(filepath):
+                continue
+            # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
+            try:
+                woke_names = self._woke_names.pop(filepath, None)
+                if woke_names:
+                    self._prune_file_retry_woke(filepath, woke_names)
+                else:
+                    self._prune_file(filepath)
+            except (SyntaxError, OSError, RecursionError, MemoryError) as e:
+                self.logger.error(
+                    f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
+                )
+            # Enqueue any files that were dirtied during this file's processing
+            while self._dirty_files:
+                dirty = self._dirty_files.pop()
+                if dirty not in worklist and dirty != filepath:
+                    worklist.append(dirty)
 
-              # Global fixed point reached — no more dirty files.
-              # Try expanding remaining import * that failed as a whole,
-              # so individual aliases can be pruned in subsequent rounds.
-              # Process in topological order (leaf-first) so that dependencies
-              # are expanded before the files that import from them.
-              star_expanded = False
-              if self.ENABLE_DETAILED_HDD:
-                  dep_graph = self._build_star_import_dag()
-                  ordered_files = self._topo_sort_files(dep_graph)
-                  for filepath_star in ordered_files:
-                      if not os.path.exists(filepath_star):
-                          continue
-                      try:
-                          with open(filepath_star) as f:
-                              tree_star = ast.parse(f.read())
-                      except Exception:
-                          continue
-                      for stmt_star in ast.walk(tree_star):
-                          if not isinstance(stmt_star, ast.ImportFrom):
-                              continue
-                          if not any(a.name == "*" for a in stmt_star.names):
-                              continue
-                          exports = self._candidate_exports_for_star_import(
-                              stmt_star, filepath_star
-                          )
-                          if not exports:
-                              continue
-                          # Save original for rollback
-                          orig_names = list(stmt_star.names)
-                          stmt_star.names = [
-                              ast.alias(name=n, asname=None) for n in exports
-                          ]
-                          ast.fix_missing_locations(tree_star)
-                          if self._write_tree(tree_star, filepath_star) and self._test():
-                              resolved = self._resolve_import_from_module(stmt_star, filepath_star)
-                              self.logger.info(
-                                  f"  [DA-HDD-STAR] Expanded '*' into {len(exports)} "
-                                  f"explicit names: {resolved} in "
-                                  f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)}"
-                              )
-                              self._record_star_expansion(True)
-                              # Invalidate ALL * cache entries for this file
-                              for ck in list(self._failure_entries.keys()):
-                                  if ck[0] == filepath_star and ck[1] == "*":
-                                      self._invalidate_entry(ck)
-                              star_expanded = True
-                              worklist.append(filepath_star)
-                          else:
-                              resolved = self._resolve_import_from_module(stmt_star, filepath_star)
-                              self.logger.info(
-                                  f"  [DA-HDD-STAR] Expansion failed for '*' "
-                                  f"({resolved}) in "
-                                  f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)} "
-                                  f"(tried {len(exports)} names), rolling back"
-                              )
-                              self._record_star_expansion(False)
+            # Save only globally oracle-verified checkpoints.
+            if not self._save_checkpoint_checked(f"after file {os.path.basename(filepath)}"):
+                return False
 
-                              stmt_star.names = orig_names
-                              ast.fix_missing_locations(tree_star)
-                              self._write_tree(tree_star, filepath_star)
-                  if star_expanded:
-                      continue  # re-enter the worklist loop
-              break  # no expansion — exit outer while True
+          # Global fixed point reached — no more dirty files.
+          # Try expanding remaining import * that failed as a whole,
+          # so individual aliases can be pruned in subsequent rounds.
+          # Process in topological order (leaf-first) so that dependencies
+          # are expanded before the files that import from them.
+          star_expanded = False
+          dep_graph = self._build_star_import_dag()
+          ordered_files = self._topo_sort_files(dep_graph)
+          for filepath_star in ordered_files:
+              if not os.path.exists(filepath_star):
+                  continue
+              try:
+                  with open(filepath_star) as f:
+                      tree_star = ast.parse(f.read())
+              except Exception:
+                  continue
+              for stmt_star in ast.walk(tree_star):
+                  if not isinstance(stmt_star, ast.ImportFrom):
+                      continue
+                  if not any(a.name == "*" for a in stmt_star.names):
+                      continue
+                  exports = self._candidate_exports_for_star_import(
+                      stmt_star, filepath_star
+                  )
+                  if not exports:
+                      continue
+                  # Save original for rollback
+                  orig_names = list(stmt_star.names)
+                  stmt_star.names = [
+                      ast.alias(name=n, asname=None) for n in exports
+                  ]
+                  ast.fix_missing_locations(tree_star)
+                  if self._write_tree(tree_star, filepath_star) and self._test():
+                      resolved = self._resolve_import_from_module(stmt_star, filepath_star)
+                      self.logger.info(
+                          f"  [DA-HDD-STAR] Expanded '*' into {len(exports)} "
+                          f"explicit names: {resolved} in "
+                          f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)}"
+                      )
+                      self._record_star_expansion(True)
+                      # Invalidate ALL * cache entries for this file
+                      for ck in list(self._failure_entries.keys()):
+                          if ck[0] == filepath_star and ck[1] == "*":
+                              self._invalidate_entry(ck)
+                      star_expanded = True
+                      if not self._save_checkpoint_checked("after star expansion"):
+                          return False
+                      worklist.append(filepath_star)
+                  else:
+                      resolved = self._resolve_import_from_module(stmt_star, filepath_star)
+                      self.logger.info(
+                          f"  [DA-HDD-STAR] Expansion failed for '*' "
+                          f"({resolved}) in "
+                          f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)} "
+                          f"(tried {len(exports)} names), rolling back"
+                      )
+                      self._record_star_expansion(False)
+
+                      stmt_star.names = orig_names
+                      ast.fix_missing_locations(tree_star)
+                      self._write_tree(tree_star, filepath_star)
+              if star_expanded:
+                  continue  # re-enter the worklist loop
+          break  # no expansion — exit outer while True
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
-                self.logger.error("Final verification after HDD failed! Restoring.")
-                self._restore()
-                return False
-            self.logger.warning(
-                "Final verification reported non-blocking stress/scale failure (%s); keep current trim. failed_case=%s",
-                self._last_failure_meta.get("failure_class", "unknown"),
-                self._last_failure_meta.get("failed_case_name") or "n/a",
-            )
+                self.logger.error("Final verification after HDD failed! Restoring to last checkpoint.")
+                restored = self._restore_checkpoint()
+                if restored and self._test():
+                    self.logger.info("Checkpoint verification passed; keeping last oracle-verified trim state.")
+                else:
+                    self.logger.error("Checkpoint restore could not recover a valid trimmed state.")
+                    return False
+            else:
+                self.logger.warning(
+                    "Final verification reported non-blocking stress/scale failure (%s); keep current trim. failed_case=%s",
+                    self._last_failure_meta.get("failure_class", "unknown"),
+                    self._last_failure_meta.get("failed_case_name") or "n/a",
+                )
 
         # Add #slimmer markers AFTER all files are processed (not per-file)
-        if self.ENABLE_DETAILED_HDD:
-            for filepath in files_to_process:
-                if not os.path.exists(filepath):
-                    continue
-                _append_stage_marker(filepath)
+        for filepath in files_to_process:
+            if not os.path.exists(filepath):
+                continue
+            _append_stage_marker(filepath)
 
         self.logger.info("HDD pruning completed successfully.")
         return True
@@ -1271,7 +1403,7 @@ class HDDController:
 
         # Build def-use once (shared across all retries)
         try:
-            def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
+            def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
         except Exception as e:
             self.logger.warning(f"[DA-HDD-FAST] def-use build failed: {e}")
             return
@@ -1281,6 +1413,14 @@ class HDDController:
 
         while retry_queue:
             name = retry_queue.pop()
+
+            skip_reason = self._should_skip_candidate_name(filepath, name)
+            if skip_reason:
+                self.logger.info(
+                    "    [TARGET-SEED] Skipping '%s' in %s (reason=%s)",
+                    name, os.path.basename(filepath), skip_reason
+                )
+                continue
 
             # Find defining stmt for this name
             defining_sid = None
@@ -1293,6 +1433,15 @@ class HDDController:
 
             stmt = all_stmts.get(defining_sid)
             if stmt is None or _is_placeholder_stmt(stmt):
+                continue
+            if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
+                continue
+
+            if (
+                defining_sid in class_body_sids
+                and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                and not self._allow_class_body_method_dd(filepath)
+            ):
                 continue
 
             # Compute current bundle
@@ -1311,6 +1460,12 @@ class HDDController:
                 bundle_stmts, bundle_names = _compute_name_bundle(name, def_names, use_stmts)
 
             if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
+                continue
+            if (
+                defining_sid in class_body_sids
+                and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                and not self._allow_class_body_method_dd(filepath)
+            ):
                 continue
 
             # Save state for rollback
@@ -1338,7 +1493,8 @@ class HDDController:
             actually_modified = _apply_name_bundle_removal(
                 tree, name, bundle_stmts, bundle_names,
                 def_names, stmt_location, all_stmts,
-                target_sid=defining_sid
+                target_sid=defining_sid, class_body_sids=class_body_sids,
+                allow_class_body_non_import=self._allow_class_body_method_dd(filepath)
             )
             if not actually_modified:
                 continue
@@ -1362,7 +1518,7 @@ class HDDController:
                 # Re-scan for newly-unblocked bundle=0 import aliases
                 # (names that depended on what we just removed are now free)
                 try:
-                    new_def, new_use, new_loc, new_all = _build_unified_def_use(tree)
+                    new_def, new_use, new_loc, new_all, _ = _build_unified_def_use(tree)
                 except Exception:
                     continue
                 def_names, use_stmts, stmt_location, all_stmts = new_def, new_use, new_loc, new_all
@@ -1390,6 +1546,12 @@ class HDDController:
                         pl[idx] = orig
                 ast.fix_missing_locations(tree)
                 self._write_tree(tree, filepath)
+                if (
+                    defining_sid in class_body_sids
+                    and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                    and self._is_recursion_risk_failure()
+                ):
+                    self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
                 # Re-cache with fresh blockers (always cache, even with
                 # 0 blockers — so epoch mechanism and STAR expansion can track it).
                 blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
@@ -1443,7 +1605,7 @@ class HDDController:
 
         # Build and dump def-use graph for inspection (initial state only)
         try:
-            def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
+            def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
             self._dump_def_use_graph(filepath, tree, def_names, use_stmts, stmt_location, all_stmts)
         except Exception as e:
             self.logger.warning(f"  [DA-HDD] Def-Use build/dump failed for {filepath}: {e}")
@@ -1455,7 +1617,7 @@ class HDDController:
             round_num += 1
             made_progress = False
             try:
-                def_names, use_stmts, stmt_location, all_stmts = _build_unified_def_use(tree)
+                def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
             except Exception as e:
                 self.logger.warning(
                     f"  [DA-HDD] _build_unified_def_use failed in round {round_num}: {e}"
@@ -1475,6 +1637,17 @@ class HDDController:
                     continue
                 for name in sorted(names_defined):
                     if name == "__all__":
+                        continue
+                    if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
+                        continue
+                    # Class-body methods are high-risk for dynamic libraries.
+                    # RiskProfile allows them only for low-risk modules or when
+                    # AUTO_TRIMMER_RISK_MODE=aggressive.
+                    if (
+                        sid in class_body_sids
+                        and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                        and not self._allow_class_body_method_dd(filepath)
+                    ):
                         continue
                     if name == "*" and isinstance(stmt, ast.ImportFrom):
                         # Expand * to actual exported names from the target module.
@@ -1514,6 +1687,21 @@ class HDDController:
                 if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
                     skipped_large += 1
                     continue
+                if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
+                    continue
+                if (
+                    sid in class_body_sids
+                    and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                    and not self._allow_class_body_method_dd(filepath)
+                ):
+                    continue
+                skip_reason = self._should_skip_candidate_name(filepath, name)
+                if skip_reason:
+                    self.logger.info(
+                        "    [TARGET-SEED] Skipping '%s' in %s:%s (reason=%s)",
+                        name, os.path.basename(filepath), getattr(stmt, "lineno", "?"), skip_reason
+                    )
+                    continue
 
                 # Compute stable import source for cache key
                 if isinstance(stmt, ast.ImportFrom):
@@ -1551,7 +1739,7 @@ class HDDController:
                         # epoch may be from a previous _prune_file call where
                         # round_num was higher; guard against negative stale.
                         epochs_stale = max(0, round_num - entry.get("epoch", 0))
-                        if epochs_stale < 3:
+                        if self._is_conservative_strategy() or epochs_stale < 3:
                             self.logger.info(
                                 f"    [CACHE] Skipping '{name}' in "
                                 f"{os.path.basename(filepath)}:{stmt.lineno} "
@@ -1590,7 +1778,8 @@ class HDDController:
                 actually_modified = _apply_name_bundle_removal(
                     tree, name, bundle_stmts, bundle_names,
                     def_names, stmt_location, all_stmts,
-                    target_sid=sid
+                    target_sid=sid, class_body_sids=class_body_sids,
+                    allow_class_body_non_import=self._allow_class_body_method_dd(filepath)
                 )
 
                 # Skip oracle if tree wasn't actually modified (e.g. partial tuple unpack)
@@ -1636,6 +1825,13 @@ class HDDController:
                             pl[idx] = orig
                     ast.fix_missing_locations(tree)
                     self._write_tree(tree, filepath)
+
+                    if (
+                        sid in class_body_sids
+                        and not isinstance(stmt, (ast.Import, ast.ImportFrom))
+                        and self._is_recursion_risk_failure()
+                    ):
+                        self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
 
                     # Build blockers from three sources.
                     # Always cache — even with 0 blockers — so epoch tracking
@@ -1828,6 +2024,13 @@ class HDDController:
             return False
         if os.path.abspath(filepath) in self.protected_files:
             return False
+        if self._strategy != "aggressive" and self._symbol_graph is not None:
+            try:
+                gk_module = self._resolve_current_module_name(filepath)
+                if gk_module and self._symbol_graph.static_gatekeeper.get(gk_module):
+                    return False
+            except Exception:
+                return False
         try:
             with open(filepath, "r") as f:
                 original = f.read()
@@ -1952,13 +2155,13 @@ class HDDController:
                     blockers.add(bid)
                     sources.append(("static-import", f"{importer}.{name}"))
 
-        # Source 3: circular import marker
+        # Source 3: circular import marker (symbol-level granularity)
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
-            bid = f"<cycle>:{module or 'unknown'}"
+            bid = f"<cycle>:{module or 'unknown'}.{name}"
             blockers.add(bid)
-            sources.append(("cycle", module or "unknown"))
+            sources.append(("cycle", f"{module or 'unknown'}.{name}"))
 
         summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
         self.logger.info(
@@ -2084,11 +2287,21 @@ class HDDController:
                 else:
                     dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
             elif b.startswith("<cycle>:"):
-                cyc_mod = b[len("<cycle>:"):]
+                cyc_id = b[len("<cycle>:"):]
+                # New format: <cycle>:module.symbol — symbol-level granularity
+                parts = cyc_id.rsplit(".", 1)
+                if len(parts) == 2:
+                    cyc_mod, cyc_sym = parts
+                else:
+                    cyc_mod = cyc_id
+                    cyc_sym = None
                 # Prefer the stored filepath from the entry (guaranteed correct)
                 # over re-deriving via _module_to_filepath which may resolve
                 # packages to .py instead of __init__.py.
                 fpath = entry_filepath or self._module_to_filepath(cyc_mod)
+                if cyc_sym and fpath and self._name_imported_in_file_cached(fpath, cyc_sym):
+                    return True, f"{b}: '{cyc_sym}' still imported by {cyc_mod}"
+                # Fallback: check the current name being tested
                 if fpath and self._name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {cyc_mod}"
                 dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
@@ -2191,10 +2404,11 @@ class HDDController:
         """After successful removal, wake up all names blocked by this symbol.
 
         Tries all blocker key formats that _build_blockers may have produced:
-          - <live>:module.name     (active symbol dependency)
-          - <static-import>:module (cross-file import reference)
-          - <cycle>:module         (circular import marker)
-          - module.name            (bare qualified name)
+          - <live>:module.name              (active symbol dependency)
+          - <static-import>:module.name     (cross-file import reference)
+          - <cycle>:module.name             (fine-grained circular import marker)
+          - <cycle>:module                  (legacy circular import marker)
+          - module.name                     (bare qualified name)
 
         When the woken entry belongs to a *different* file than the one
         currently being processed, marks that file as dirty so prune() can
@@ -2209,7 +2423,8 @@ class HDDController:
             f"{module}.{removed_name}" if module else removed_name,
             f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
             f"<static-import>:{module}.{removed_name}",
-            f"<cycle>:{module}",
+            f"<cycle>:{module}",                    # legacy module-level key
+            f"<cycle>:{module}.{removed_name}" if module else f"<cycle>:{removed_name}",  # new symbol-level key
         ]
         all_blocked = set()
         hits = []

@@ -1,5 +1,5 @@
 """
-Lightweight static summary from lambda.py for test-contract grounding (no LLM).
+Lightweight static summary from lambda.py.
 
 branch_hints: recursively collects control-flow conditions from the handler body
 (if / while / for / try-except / with / match-case) so nested and elif chains are included.

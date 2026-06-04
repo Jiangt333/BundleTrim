@@ -2,17 +2,17 @@
 Docker 镜像方式部署的 Lambda 函数冷启动测量
 
 用法:
-    # 通过应用名（自动解析函数名）
-    python scripts/docker_coldstart_bench.py pandas_20260410_aws
+    # 通过应用名 + --latest（自动查找最新部署的函数）
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws --latest
 
     # 直接指定函数名
-    python scripts/docker_coldstart_bench.py pandas-20260410-aws-trimmed
+    python scripts/docker_coldstart_bench.py pandas-20260410-aws-trimmed-20260527-153000
 
     # 指定迭代次数
-    python scripts/docker_coldstart_bench.py pandas_20260410_aws -n 50
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws --latest -n 50
 
     # 温启动测量
-    python scripts/docker_coldstart_bench.py pandas_20260410_aws --warm
+    python scripts/docker_coldstart_bench.py pandas_20260410_aws --latest --warm
 """
 
 import argparse
@@ -40,16 +40,44 @@ DEFAULT_LOG_DIR = os.path.join(REPO_ROOT, "auto_dep_trimmer", "test_log")
 # 辅助函数
 # ---------------------------------------------------------------------------
 
-def resolve_function_name(app_or_fn: str, suffix: str) -> str:
+def resolve_function_name(app_or_fn: str, suffix: str, latest: bool = False,
+                          region: str = DEFAULT_REGION) -> str:
     """将应用名或函数名解析为 Lambda 函数名
 
     规则:
     - 如果包含 '-'，视为直接的函数名
     - 否则视为应用名，转换下划线为连字符并添加后缀
+    - 如果 latest=True，查询 AWS Lambda 找到最新的时间戳函数
     """
     if "-" in app_or_fn:
         return app_or_fn
-    return f"{app_or_fn.replace('_', '-')}-{suffix}"
+
+    base = app_or_fn.replace('_', '-')
+    if suffix:
+        prefix = f"{base}-{suffix}-"
+    else:
+        prefix = f"{base}-"
+
+    if latest:
+        client = boto3.client("lambda", region_name=region)
+        matching = []
+        paginator = client.get_paginator("list_functions")
+        for page in paginator.paginate():
+            for func in page["Functions"]:
+                fn = func["FunctionName"]
+                if fn.startswith(prefix):
+                    matching.append(fn)
+        if not matching:
+            print(f"[ERROR] 未找到匹配函数，前缀: {prefix}")
+            sys.exit(1)
+        matching.sort(reverse=True)
+        latest_fn = matching[0]
+        print(f"[INFO] 找到最新函数: {latest_fn} (共 {len(matching)} 个)")
+        return latest_fn
+
+    if suffix:
+        return f"{base}-{suffix}"
+    return base
 
 
 def resolve_app_dir_for_payload(app_or_fn: str):
@@ -308,6 +336,8 @@ def main():
                         help=f"AWS 区域 (default: {DEFAULT_REGION})")
     parser.add_argument("--suffix", default="-trimmed",
                         help="函数名后缀，仅当 app_or_fn 为应用名时使用 (default: -trimmed)")
+    parser.add_argument("--latest", action="store_true",
+                        help="自动查找最新部署的时间戳函数（需要 AWS 凭证）")
     parser.add_argument("--data", default=None,
                         help="手动指定 data.json 路径（用于无法自动匹配的函数名）")
     parser.add_argument("--output-dir", default=DEFAULT_LOG_DIR,
@@ -316,7 +346,10 @@ def main():
     args = parser.parse_args()
 
     # 解析函数名
-    function_name = resolve_function_name(args.app_or_fn, args.suffix.lstrip("-"))
+    function_name = resolve_function_name(
+        args.app_or_fn, args.suffix.lstrip("-"),
+        latest=args.latest, region=args.region,
+    )
     print(f"[INFO] 函数名: {function_name}")
 
     # 加载测试 payload

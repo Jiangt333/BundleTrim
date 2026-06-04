@@ -1,11 +1,12 @@
 """
 Shared Tracer → HDD trimming pipeline (multi inner passes).
-Imported by main.py and llm_integration.py. Uses lazy import of main's backup helpers
+Imported by main.py. Uses lazy import of main's backup helpers
 to avoid circular import at module load time.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -15,6 +16,17 @@ from typing import Any, Dict, List, Tuple
 
 from analysis.library_branch_hints import collect_library_branch_hints
 from analysis.library_branch_report import log_branch_coverage_report
+from core.risk_analyzer import analyze_risk
+from core.static_gate import build_static_gate
+
+
+STRATEGY_ENV = "AUTO_TRIMMER_STRATEGY"
+VALID_STRATEGIES = {"auto", "aggressive", "conservative"}
+
+
+def _normalize_strategy(value: str | None) -> str:
+    strategy = (value or "auto").strip().lower()
+    return strategy if strategy in VALID_STRATEGIES else "auto"
 
 
 def _log_tracer_coverage_detail(
@@ -57,7 +69,7 @@ def _compute_coverage_hint(
 
 
 def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
-    """Run the auto-trim entry script as oracle (shared by PackageEntrySlimmer and ASTRewriter)."""
+    """Run the auto-trim entry script as oracle (shared by PackageEntrySlimmer and PreSlimRewriter)."""
     timeout_s = int(
         (os.environ.get("AUTO_TRIMMER_AST_REWRITER_ORACLE_TIMEOUT_SECONDS") or "180").strip()
         or "180"
@@ -105,7 +117,7 @@ def run_trim_passes(
     max_trim_passes: int = 1,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
-    Run Tracer → Usage → SymbolGraph → PackageSlimmer → ASTRewriter → HDD →
+    Run Tracer → Usage → SymbolGraph → PackageSlimmer → PreSlimRewriter → HDD →
     function-local dead code elimination (DCE) for up to max_trim_passes inner iterations
     (stops early on fixed point or HDD failure).
 
@@ -120,7 +132,7 @@ def run_trim_passes(
     from core.usage import analyze_target_usage
     from core.symbol_graph import LibrarySymbolGraph
     from core.package_slimmer import PackageEntrySlimmer
-    from core.rewriter import ASTRewriter
+    from core.rewriter import PreSlimRewriter
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
 
@@ -139,6 +151,8 @@ def run_trim_passes(
         "timeouts": 0,
         "nonblocking_failures": 0,
     }
+    strategy_profiles: List[Dict[str, Any]] = []
+    requested_strategy = _normalize_strategy(os.environ.get(STRATEGY_ENV))
 
     for pass_idx in range(1, max_trim_passes + 1):
         logger.info(f"=== Trim pass {pass_idx}/{max_trim_passes} ===")
@@ -213,64 +227,205 @@ def run_trim_passes(
         symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         logger.info("[SymbolGraph(完整)] 阶段结束")
 
-        logger.info("==== ASTRewriter ====")
-        logger.info("[ASTRewriter] 阶段开始")
-        _skip_ast = os.environ.get("AUTO_TRIMMER_SKIP_ASTREWRITER", "").strip().lower() in (
-            "1", "true", "yes", "on",
-        )
-        if _skip_ast:
-            logger.info("[ASTRewriter] Skipped (AUTO_TRIMMER_SKIP_ASTREWRITER=1)")
-        elif any(covered_lines_map.values()):
-            def _ast_rewriter_oracle_test() -> tuple[bool, dict]:
-                return run_entry_script_oracle(entry_script)
+        logger.info("==== RiskAnalyzer ====")
+        logger.info("[RiskAnalyzer] 阶段开始")
+        risk_profile = analyze_risk(library_paths, entry_script, symbol_graph, logger)
+        try:
+            risk_path = os.path.join(os.path.dirname(entry_script), "risk_profile.json")
+            with open(risk_path, "w", encoding="utf-8") as f:
+                json.dump(risk_profile.to_jsonable(), f, ensure_ascii=False, indent=2)
+            logger.info("[RiskAnalyzer] profile written to %s", risk_path)
+        except Exception as e:
+            logger.warning("[RiskAnalyzer] failed to write profile: %s", e)
+        logger.info("[RiskAnalyzer] 阶段结束")
 
-            ASTRewriter(
-                library_paths,
-                covered_lines_map,
-                symbol_graph,
-                validate_callback=_ast_rewriter_oracle_test,
-            ).rewrite()
-            logger.info("Coverage-based rewriting completed.")
-        else:
-            logger.info("No per-line coverage available; skipping ASTRewriter (will rely on package slimming + HDD).")
-        logger.info("[ASTRewriter] 阶段结束")
-
-        logger.info("==== HDD ====")
-        logger.info("[HDD] 阶段开始")
-        protected_files = {
-            info.filepath
-            for info in symbol_graph.module_infos.values()
-            if symbol_graph.live_symbols.get(info.module_name)
+        strategy_profile: Dict[str, Any] = {
+            "pass_idx": pass_idx,
+            "requested_strategy": requested_strategy,
+            "initial_strategy": "",
+            "fallback": False,
+            "fallback_reason": "",
+            "attempts": [],
+            "final_strategy": "",
         }
-        hdd = HDDController(entry_script, library_paths, protected_files=protected_files,
-                           symbol_graph=symbol_graph)
-        try:
-            success = hdd.prune(covered_lines_map)
-        finally:
-            hdd.cleanup()
-        st = hdd.get_oracle_stats()
-        last_hdd_error = hdd.get_last_oracle_error()
-        fail_meta = hdd.get_last_failure_metadata()
-        stmt_type_stats = hdd.get_stmt_type_stats()
-        logger.info(hdd.dump_stmt_type_report())
-        # Write structured stats to JSON in target directory
-        try:
-            import json as _json
-            stmt_stats_path = os.path.join(os.path.dirname(entry_script), "hdd_stmt_type_stats.json")
-            with open(stmt_stats_path, "w", encoding="utf-8") as _f:
-                _json.dump(stmt_type_stats, _f, indent=2, ensure_ascii=False)
-            logger.info(f"[HDD] Statement-type stats written to {stmt_stats_path}")
-        except Exception as _e:
-            logger.warning(f"[HDD] Failed to write stmt_type_stats.json: {_e}")
-        for k in oracle_stats_total:
-            oracle_stats_total[k] += int(st.get(k, 0))
-        logger.info("[HDD] 阶段结束")
+
+        def _write_strategy_profile() -> None:
+            try:
+                strategy_path = os.path.join(os.path.dirname(entry_script), "trim_strategy_profile.json")
+                passes = list(strategy_profiles)
+                if not any(item is strategy_profile for item in passes):
+                    passes.append(strategy_profile)
+                with open(strategy_path, "w", encoding="utf-8") as f:
+                    json.dump({"passes": passes}, f, ensure_ascii=False, indent=2)
+                logger.info("[Strategy] profile written to %s", strategy_path)
+            except Exception as e:
+                logger.warning("[Strategy] failed to write profile: %s", e)
+
+        if requested_strategy == "conservative":
+            initial_strategy = "conservative"
+        elif requested_strategy == "aggressive":
+            initial_strategy = "aggressive"
+        else:
+            initial_strategy = "aggressive" if getattr(risk_profile, "allow_aggressive", False) else "conservative"
+        strategy_profile["initial_strategy"] = initial_strategy
+        logger.info(
+            "[Strategy] requested=%s initial=%s risk_allow_aggressive=%s",
+            requested_strategy,
+            initial_strategy,
+            getattr(risk_profile, "allow_aggressive", None),
+        )
+
+        def _run_strategy_attempt(strategy: str, attempt_idx: int) -> Tuple[bool, Dict[str, Any]]:
+            logger.info("==== Strategy Attempt %d: %s ====", attempt_idx, strategy)
+            attempt_meta: Dict[str, Any] = {
+                "attempt_idx": attempt_idx,
+                "strategy": strategy,
+                "success": False,
+                "oracle_stats": {},
+                "failure_reason": "",
+                "failure_class": "",
+                "failed_case_name": "",
+                "failed_exception_type": "",
+                "failed_trace_file_line": "",
+            }
+
+            logger.info("==== SymbolGraph(%s) ====", strategy)
+            attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
+
+            logger.info("==== StaticGate(%s) ====", strategy)
+            attempt_static_gate = build_static_gate(
+                library_paths,
+                attempt_symbol_graph,
+                risk_profile,
+                logger,
+                strategy=strategy,
+            )
+            try:
+                gate_path = os.path.join(os.path.dirname(entry_script), "static_gate_profile.json")
+                with open(gate_path, "w", encoding="utf-8") as f:
+                    json.dump(attempt_static_gate.to_jsonable(), f, ensure_ascii=False, indent=2)
+                logger.info("[StaticGate] profile written to %s", gate_path)
+            except Exception as e:
+                logger.warning("[StaticGate] failed to write profile: %s", e)
+
+            logger.info("==== PreSlimRewriter(%s) ====", strategy)
+            logger.info("[PreSlimRewriter] 阶段开始")
+            _skip_preslim = os.environ.get("AUTO_TRIMMER_SKIP_PRESLIM", "").strip().lower() in (
+                "1", "true", "yes", "on",
+            ) or os.environ.get("AUTO_TRIMMER_SKIP_ASTREWRITER", "").strip().lower() in (
+                "1", "true", "yes", "on",
+            )
+            pre_slim_stats = {}
+            if _skip_preslim:
+                logger.info("[PreSlimRewriter] Skipped (AUTO_TRIMMER_SKIP_PRESLIM=1)")
+            elif any(covered_lines_map.values()) or attempt_symbol_graph.live_symbols:
+                def _preslim_oracle_test() -> tuple[bool, dict]:
+                    return run_entry_script_oracle(entry_script)
+
+                pre_slim_stats = PreSlimRewriter(
+                    library_paths,
+                    covered_lines_map,
+                    attempt_symbol_graph,
+                    validate_callback=_preslim_oracle_test,
+                    static_gate=attempt_static_gate,
+                ).rewrite()
+                if pre_slim_stats.get("files_accepted", 0) > 0:
+                    logger.info("[PreSlimRewriter] Rebuilding SymbolGraph after accepted pre-slim changes")
+                    attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
+                    attempt_static_gate = build_static_gate(
+                        library_paths,
+                        attempt_symbol_graph,
+                        risk_profile,
+                        logger,
+                        strategy=strategy,
+                    )
+                logger.info("Dependency-neutral pre-slimming completed.")
+            else:
+                logger.info("No coverage/live-symbol information available; skipping PreSlimRewriter.")
+            logger.info("[PreSlimRewriter] 阶段结束")
+            attempt_meta["pre_slim_stats"] = pre_slim_stats
+
+            logger.info("==== HDD(%s) ====", strategy)
+            logger.info("[HDD] 阶段开始")
+            protected_files = {
+                info.filepath
+                for info in attempt_symbol_graph.module_infos.values()
+                if attempt_symbol_graph.live_symbols.get(info.module_name)
+            }
+            hdd = HDDController(
+                entry_script,
+                library_paths,
+                protected_files=protected_files,
+                symbol_graph=attempt_symbol_graph,
+                risk_profile=risk_profile,
+                static_gate=attempt_static_gate,
+                strategy=strategy,
+            )
+            try:
+                success = hdd.prune(covered_lines_map)
+            finally:
+                hdd.cleanup()
+            st = hdd.get_oracle_stats()
+            last_hdd_error = hdd.get_last_oracle_error()
+            fail_meta = hdd.get_last_failure_metadata()
+            stmt_type_stats = hdd.get_stmt_type_stats()
+            logger.info(hdd.dump_stmt_type_report())
+            try:
+                import json as _json
+                stmt_stats_path = os.path.join(os.path.dirname(entry_script), "hdd_stmt_type_stats.json")
+                with open(stmt_stats_path, "w", encoding="utf-8") as _f:
+                    _json.dump(stmt_type_stats, _f, indent=2, ensure_ascii=False)
+                logger.info(f"[HDD] Statement-type stats written to {stmt_stats_path}")
+            except Exception as _e:
+                logger.warning(f"[HDD] Failed to write stmt_type_stats.json: {_e}")
+            for k in oracle_stats_total:
+                oracle_stats_total[k] += int(st.get(k, 0))
+            logger.info("[HDD] 阶段结束")
+
+            attempt_meta.update({
+                "success": bool(success),
+                "oracle_stats": dict(st),
+                "failure_reason": last_hdd_error,
+                "failure_class": str(fail_meta.get("failure_class") or ""),
+                "failed_case_name": str(fail_meta.get("failed_case_name") or ""),
+                "failed_exception_type": str(fail_meta.get("failed_exception_type") or ""),
+                "failed_trace_file_line": str(fail_meta.get("failed_trace_file_line") or ""),
+                "checkpoint_validation_failed": bool(getattr(hdd, "_checkpoint_validation_failed", False)),
+            })
+            return bool(success), attempt_meta
+
+        attempt_order = [initial_strategy]
+        if initial_strategy == "aggressive":
+            attempt_order.append("conservative")
+
+        success = False
+        final_attempt_meta: Dict[str, Any] = {}
+        for attempt_idx, strategy in enumerate(attempt_order, start=1):
+            if attempt_idx > 1:
+                logger.warning(
+                    "[Strategy] Falling back from aggressive to conservative; restoring original libraries before retry."
+                )
+                _restore_original_libraries(library_paths)
+                strategy_profile["fallback"] = True
+                if not strategy_profile["fallback_reason"]:
+                    strategy_profile["fallback_reason"] = final_attempt_meta.get("failure_reason", "aggressive_failed")
+            ok, attempt_meta = _run_strategy_attempt(strategy, attempt_idx)
+            strategy_profile["attempts"].append(attempt_meta)
+            final_attempt_meta = attempt_meta
+            _write_strategy_profile()
+            if ok:
+                success = True
+                strategy_profile["final_strategy"] = strategy
+                break
+            if strategy == "aggressive" and "conservative" in attempt_order[attempt_idx:]:
+                logger.warning("[Strategy] Aggressive attempt failed; conservative fallback will run.")
+                continue
+            break
 
         if success:
             logger.info("==== DCE (function-local) ====")
             run_function_dead_code_elimination(library_paths, logger)
 
-            # DCE 修改了 .py 文件，需要重新运行 oracle 以生成有效的 .pyc
             logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
             final_ok, final_detail = run_entry_script_oracle(entry_script)
             if not final_ok:
@@ -284,6 +439,8 @@ def run_trim_passes(
         if not success:
             _restore_original_libraries(library_paths)
             _cleanup_original_backups(library_paths)
+            strategy_profiles.append(strategy_profile)
+            _write_strategy_profile()
             logger.error("Trimming failed or broke the script. Check logs.")
             return False, {
                 "pass_idx": pass_idx,
@@ -291,13 +448,17 @@ def run_trim_passes(
                 "branch_summary": last_branch_summary,
                 "coverage_hint": _compute_coverage_hint(last_covered, library_paths),
                 "oracle_stats": dict(oracle_stats_total),
-                "failure_reason": last_hdd_error,
-                "failure_class": str(fail_meta.get("failure_class") or ""),
-                "failed_case_name": str(fail_meta.get("failed_case_name") or ""),
-                "failed_exception_type": str(fail_meta.get("failed_exception_type") or ""),
-                "failed_trace_file_line": str(fail_meta.get("failed_trace_file_line") or ""),
+                "failure_reason": final_attempt_meta.get("failure_reason", ""),
+                "failure_class": str(final_attempt_meta.get("failure_class") or ""),
+                "failed_case_name": str(final_attempt_meta.get("failed_case_name") or ""),
+                "failed_exception_type": str(final_attempt_meta.get("failed_exception_type") or ""),
+                "failed_trace_file_line": str(final_attempt_meta.get("failed_trace_file_line") or ""),
                 "block_decision": "rollback",
+                "trim_strategy_profile": strategy_profile,
             }
+
+        strategy_profiles.append(strategy_profile)
+        _write_strategy_profile()
 
         _cleanup_original_backups(library_paths)
         _backup_original_libraries(library_paths)
@@ -318,4 +479,5 @@ def run_trim_passes(
         "branch_summary": last_branch_summary,
         "pass_covered": last_covered,
         "oracle_stats": dict(oracle_stats_total),
+        "trim_strategy_profiles": strategy_profiles,
     }

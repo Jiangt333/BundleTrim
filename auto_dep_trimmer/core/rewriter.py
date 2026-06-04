@@ -1,10 +1,11 @@
 import ast
 import json
-import os
 import logging
+import os
+import time
 from typing import Callable, Optional
 
-from support.stage_marker import append_stage_marker_to_source, strip_markers, reapply_markers
+from support.stage_marker import strip_markers, reapply_markers
 
 
 SAFE_DUNDER_FUNCTIONS = {"__getattr__", "__dir__", "__getattribute__", "__setattr__"}
@@ -15,252 +16,418 @@ def _node_is_covered(node, covered_lines):
         return False
     start = node.lineno
     end = getattr(node, "end_lineno", start)
-    for line in range(start, end + 1):
-        if line in covered_lines:
-            return True
-    return False
+    return any(line in covered_lines for line in range(start, end + 1))
 
 
-def _preserve_def(node):
-    name = getattr(node, "name", "")
-    if name in SAFE_DUNDER_FUNCTIONS:
-        return True
-    if getattr(node, "decorator_list", None):
-        return True
-    return False
+def _docstring_node(body):
+    if not body:
+        return None
+    first = body[0]
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        return first
+    return None
 
 
-def _pass_with_location(node):
-    return ast.copy_location(ast.Pass(), node)
+def _function_body_covered(node, covered_lines):
+    body = list(getattr(node, "body", []) or [])
+    doc = _docstring_node(body)
+    if doc is not None:
+        body = body[1:]
+    return any(_node_is_covered(stmt, covered_lines) for stmt in body)
 
 
-def _shrink_block_body(node):
-    docstring = None
-    if getattr(node, "body", None):
-        first = node.body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-            docstring = first
-    new_body = [ast.Pass()]
-    if docstring:
-        new_body = [docstring, ast.Pass()]
+def _is_special_dunder(name):
+    return name.startswith("__") and name.endswith("__")
+
+
+def _has_yield(node):
+    class YieldFinder(ast.NodeVisitor):
+        def __init__(self):
+            self.found = False
+
+        def visit_Yield(self, child):
+            self.found = True
+
+        def visit_YieldFrom(self, child):
+            self.found = True
+
+        def visit_FunctionDef(self, child):
+            if child is node:
+                self.generic_visit(child)
+
+        def visit_AsyncFunctionDef(self, child):
+            if child is node:
+                self.generic_visit(child)
+
+        def visit_ClassDef(self, child):
+            if child is node:
+                self.generic_visit(child)
+
+    finder = YieldFinder()
+    finder.visit(node)
+    return finder.found
+
+
+def _false_generator_stmt(node):
+    yield_expr = ast.Expr(value=ast.Yield(value=ast.Constant(value=None)))
+    false_if = ast.If(test=ast.Constant(value=False), body=[yield_expr], orelse=[])
+    return ast.copy_location(false_if, node)
+
+
+def _stub_block_body(node):
+    doc = _docstring_node(getattr(node, "body", []) or [])
+    if _has_yield(node):
+        new_body = [_false_generator_stmt(node)]
+    else:
+        new_body = [ast.copy_location(ast.Pass(), node)]
+    if doc is not None:
+        new_body = [doc] + new_body
     node.body = new_body
     return node
 
 
-class ModuleRewriter:
-    def __init__(self, module_info, covered_lines, symbol_graph):
+def _stub_class_body(node):
+    doc = _docstring_node(getattr(node, "body", []) or [])
+    new_body = [ast.copy_location(ast.Pass(), node)]
+    if doc is not None:
+        new_body = [doc] + new_body
+    node.body = new_body
+    return node
+
+
+def _has_class_metaclass(node):
+    return any(getattr(keyword, "arg", None) == "metaclass" for keyword in getattr(node, "keywords", []) or [])
+
+
+def _class_body_only_defs(node):
+    doc = _docstring_node(getattr(node, "body", []) or [])
+    for stmt in getattr(node, "body", []) or []:
+        if stmt is doc:
+            continue
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if getattr(stmt, "decorator_list", None):
+                return False
+            continue
+        return False
+    return True
+
+
+class _PreSlimModuleRewriter:
+    """Dependency-neutral pre-slimming: preserve imports/exports, shrink cold bodies."""
+
+    def __init__(self, module_info, covered_lines, symbol_graph, static_gate=None):
         self.module_info = module_info
         self.covered_lines = covered_lines
         self.symbol_graph = symbol_graph
+        self.static_gate = static_gate
+        self.stats = {
+            "funcs_stubbed": 0,
+            "classes_stubbed": 0,
+            "methods_stubbed": 0,
+            "imports_touched": 0,
+            "exports_touched": 0,
+        }
 
     def _is_live(self, name):
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name)
 
-    def _keep_alias(self, node, local_name):
-        module_is_live = bool(self.symbol_graph.live_symbols.get(self.module_info.module_name)) or bool(self.covered_lines)
-        # __init__.py 在 import 时从头到尾执行，coverage 无区分能力。
-        # 对 __init__.py 不使用宽松的条件 (4)（module_is_live + loaded_names），
-        # 只保留基于 live symbol 分析的条件，配合 HDD per-alias DD 保证正确性。
-        is_init = (self.module_info.module_name.endswith(".__init__")
-                   or "." not in self.module_info.module_name)
-        result = (
-            _node_is_covered(node, self.covered_lines)
-            or self._is_live(local_name)
-            or local_name in self.module_info.covered_stmt_refs
-        )
-        if not is_init:
-            result = result or (module_is_live and local_name in self.module_info.loaded_names)
-        return result
+    def _can_stub_function(self, node, name=None, kind="function"):
+        func_name = name or getattr(node, "name", "")
+        if _is_special_dunder(func_name) or func_name in SAFE_DUNDER_FUNCTIONS:
+            return False
+        if getattr(node, "decorator_list", None):
+            return False
+        if self._is_live(func_name):
+            return False
+        if _function_body_covered(node, self.covered_lines):
+            return False
+        if self.static_gate is not None:
+            try:
+                if not self.static_gate.allow_preslim_stub(
+                    self.module_info.module_name,
+                    func_name,
+                    kind,
+                ):
+                    return False
+            except Exception:
+                return False
+        return True
 
-    def _rewrite_import(self, node):
-        kept = []
-        for alias in node.names:
-            local_name = alias.asname or alias.name.split(".")[0]
-            if self._keep_alias(node, local_name):
-                kept.append(alias)
-        if not kept:
-            return _pass_with_location(node)
-        node.names = kept
+    def _rewrite_class_body(self, node):
+        changed = False
+        new_body = []
+        for stmt in node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and self._can_stub_function(stmt, kind="method"):
+                new_body.append(_stub_block_body(stmt))
+                self.stats["methods_stubbed"] += 1
+                changed = True
+            else:
+                new_body.append(stmt)
+        if changed:
+            node.body = new_body
         return node
-
-    def _rewrite_import_from(self, node):
-        if any(alias.name == "*" for alias in node.names):
-            if not self.module_info.all_exports_exact:
-                return node
-            is_package = os.path.basename(self.module_info.filepath) == "__init__.py"
-            target_module = self.symbol_graph._resolve_relative_module(
-                self.module_info.module_name,
-                node.module,
-                node.level,
-                is_package=is_package,
-            )
-            if not target_module:
-                return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
-            needed_names = sorted(self.symbol_graph.names_needed_from_star(self.module_info.module_name, target_module))
-            if not needed_names:
-                return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
-            node.names = [ast.alias(name=name, asname=None) for name in needed_names]
-            return node
-
-        kept = []
-        for alias in node.names:
-            local_name = alias.asname or alias.name
-            if self._keep_alias(node, local_name):
-                kept.append(alias)
-        if not kept:
-            return _pass_with_location(node)
-        node.names = kept
-        return node
-
-    def _rewrite_assign(self, node):
-        if _node_is_covered(node, self.covered_lines):
-            return node
-
-        target_names = []
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    target_names.append(target.id)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            target_names.append(node.target.id)
-
-        if "__all__" in target_names:
-            public_live = sorted(
-                name
-                for name in self.symbol_graph.live_symbols.get(self.module_info.module_name, set())
-                if not (name.startswith("_") and not name.startswith("__"))
-            )
-            node.value = ast.List(elts=[ast.Constant(value=name) for name in public_live], ctx=ast.Load())
-            return node
-
-        if target_names and any(self._is_live(name) for name in target_names):
-            return node
-        return _pass_with_location(node)
-
-    def _rewrite_augassign(self, node):
-        if isinstance(node.target, ast.Name) and node.target.id == "__all__":
-            if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
-                return node
-            return _pass_with_location(node)
-        return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
-
-    def _rewrite_expr(self, node):
-        if isinstance(node.value, ast.Call):
-            call = node.value
-            if isinstance(call.func, ast.Name) and call.func.id == "extend_all":
-                if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
-                    return node
-            if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id == "__all__":
-                if not self.module_info.all_exports_exact or _node_is_covered(node, self.covered_lines):
-                    return node
-        return node if _node_is_covered(node, self.covered_lines) else _pass_with_location(node)
 
     def rewrite(self):
         new_body = []
         for node in self.module_info.tree.body:
-            if isinstance(node, ast.Import):
-                new_body.append(self._rewrite_import(node))
-                continue
-
-            if isinstance(node, ast.ImportFrom):
-                new_body.append(self._rewrite_import_from(node))
-                continue
-
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if _preserve_def(node) or _node_is_covered(node, self.covered_lines) or self._is_live(node.name):
-                    new_body.append(node)
-                else:
-                    new_body.append(_shrink_block_body(node))
-                continue
-
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                new_body.append(self._rewrite_assign(node))
-                continue
-
-            if isinstance(node, ast.AugAssign):
-                new_body.append(self._rewrite_augassign(node))
-                continue
-
-            if isinstance(node, ast.Expr):
-                new_body.append(self._rewrite_expr(node))
-                continue
-
-            if _node_is_covered(node, self.covered_lines):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
                 new_body.append(node)
-            else:
-                new_body.append(_pass_with_location(node))
+                continue
+
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if self._can_stub_function(node):
+                    new_body.append(_stub_block_body(node))
+                    self.stats["funcs_stubbed"] += 1
+                else:
+                    new_body.append(node)
+                continue
+
+            if isinstance(node, ast.ClassDef):
+                class_live = self._is_live(node.name)
+                class_gate_allows = True
+                if self.static_gate is not None:
+                    try:
+                        class_gate_allows = self.static_gate.allow_preslim_stub(
+                            self.module_info.module_name,
+                            node.name,
+                            "class",
+                        )
+                    except Exception:
+                        class_gate_allows = False
+                class_safe_to_stub = (
+                    class_gate_allows
+                    and not class_live
+                    and not getattr(node, "decorator_list", None)
+                    and not _has_class_metaclass(node)
+                    and _class_body_only_defs(node)
+                    and not any(
+                        _function_body_covered(stmt, self.covered_lines)
+                        for stmt in node.body
+                        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    )
+                )
+                if class_safe_to_stub:
+                    new_body.append(_stub_class_body(node))
+                    self.stats["classes_stubbed"] += 1
+                else:
+                    new_body.append(self._rewrite_class_body(node))
+                continue
+
+            new_body.append(node)
 
         self.module_info.tree.body = new_body
         ast.fix_missing_locations(self.module_info.tree)
         return self.module_info.tree
 
-class ASTRewriter:
+
+class PreSlimRewriter:
     def __init__(
         self,
         library_paths,
         covered_lines_map,
         symbol_graph,
         validate_callback: Optional[Callable[[], tuple[bool, dict]]] = None,
+        static_gate=None,
     ):
         self.library_paths = library_paths
         self.covered_lines_map = covered_lines_map
         self.symbol_graph = symbol_graph
         self.validate_callback = validate_callback
+        self.static_gate = static_gate
         import sys
         for lp in self.library_paths:
             base_dir = os.path.dirname(lp)
             if base_dir not in sys.path:
                 sys.path.insert(0, base_dir)
 
+    def _in_library(self, filename):
+        return any(filename.startswith(lp) for lp in self.library_paths)
+
+    def _is_test_file(self, filename):
+        normalized = filename.replace(os.sep, "/")
+        return "/tests/" in normalized or "/testing/" in normalized
+
+    def _eligible(self, module_info, covered_lines):
+        if covered_lines:
+            return True
+        return bool(self.symbol_graph.live_symbols.get(module_info.module_name))
+
+    def _validate(self):
+        if not self.validate_callback:
+            return True, {}
+        return self.validate_callback()
+
+    def _log_summary(self, logger, stats):
+        logger.info(
+            "[PRE-SLIM-SUMMARY] "
+            "files_seen=%d files_considered=%d files_changed=%d "
+            "files_accepted=%d files_rollback=%d parse_failed=%d "
+            "funcs_stubbed=%d classes_stubbed=%d methods_stubbed=%d "
+            "candidate_bytes_before=%d candidate_bytes_after=%d "
+            "accepted_bytes_before=%d accepted_bytes_after=%d "
+            "oracle_calls=%d oracle_time_sec=%.3f imports_touched=%d exports_touched=%d",
+            stats["files_seen"],
+            stats["files_considered"],
+            stats["files_changed"],
+            stats["files_accepted"],
+            stats["files_rollback"],
+            stats["parse_failed"],
+            stats["funcs_stubbed"],
+            stats["classes_stubbed"],
+            stats["methods_stubbed"],
+            stats["candidate_bytes_before"],
+            stats["candidate_bytes_after"],
+            stats["accepted_bytes_before"],
+            stats["accepted_bytes_after"],
+            stats["oracle_calls"],
+            stats["oracle_time_sec"],
+            stats["imports_touched"],
+            stats["exports_touched"],
+        )
+
+    def _run_oracle(self, stats):
+        start = time.time()
+        ok, detail = self._validate()
+        if self.validate_callback:
+            stats["oracle_calls"] += 1
+            stats["oracle_time_sec"] += time.time() - start
+        return ok, detail
+
+    def _rollback_all(self, rewrites):
+        for item in rewrites:
+            with open(item["filename"], "w") as f:
+                f.write(item["source"])
+
     def rewrite(self):
         logger = logging.getLogger("AutoTrimmer")
+        stats = {
+            "files_seen": 0,
+            "files_considered": 0,
+            "files_changed": 0,
+            "files_accepted": 0,
+            "files_rollback": 0,
+            "parse_failed": 0,
+            "funcs_stubbed": 0,
+            "classes_stubbed": 0,
+            "methods_stubbed": 0,
+            "candidate_bytes_before": 0,
+            "candidate_bytes_after": 0,
+            "accepted_bytes_before": 0,
+            "accepted_bytes_after": 0,
+            "oracle_calls": 0,
+            "oracle_time_sec": 0.0,
+            "imports_touched": 0,
+            "exports_touched": 0,
+        }
+        rewrites = []
+
         for filename, covered_lines in self.covered_lines_map.items():
-            if not any(filename.startswith(lp) for lp in self.library_paths):
+            stats["files_seen"] += 1
+            if not self._in_library(filename) or self._is_test_file(filename):
                 continue
-            if '/tests/' in filename or '/testing/' in filename:
-                continue
-            
+
             try:
                 with open(filename, "r") as f:
                     source = f.read()
 
-                # Preserve existing stage markers before parse (unparse strips comments)
                 source_clean, existing_markers = strip_markers(source)
                 tree = ast.parse(source_clean)
                 module_info = self.symbol_graph.get_module_info_by_path(filename)
-                if not module_info:
+                if not module_info or not self._eligible(module_info, covered_lines):
                     continue
+
+                stats["files_considered"] += 1
                 module_info.tree = tree
-                rewriter = ModuleRewriter(module_info, covered_lines, self.symbol_graph)
+                rewriter = _PreSlimModuleRewriter(module_info, covered_lines, self.symbol_graph, self.static_gate)
                 new_tree = rewriter.rewrite()
                 new_source = ast.unparse(new_tree)
 
-                # Only mark as slimmed and overwrite when content actually changes.
-                if new_source.strip() != source_clean.strip():
-                    new_source = reapply_markers(new_source, existing_markers, "ASTRewriter")
-                    with open(filename, "w") as f:
-                        f.write(new_source)
-                    # Guard against over-aggressive rewrites: validate each file-level change immediately.
-                    if self.validate_callback:
-                        ok, detail = self.validate_callback()
-                        if not ok:
-                            with open(filename, "w") as f:
-                                f.write(source)
-                            detail = detail if isinstance(detail, dict) else {}
-                            structured = {
-                                "phase": "ASTRewriter",
-                                "action": "rollback",
-                                "failed_file": filename,
-                                "exception_type": str(detail.get("exception_type") or "unknown"),
-                                "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
-                                "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
-                            }
-                            logger.warning(
-                                "ASTRewriter rollback summary: %s",
-                                json.dumps(structured, ensure_ascii=False),
-                            )
-                            continue
-                    logger.debug("ASTRewriter slimmed %s", filename)
+                if new_source.strip() == source_clean.strip():
+                    continue
 
-            except Exception as e:
-                logger.warning(f"Failed to rewrite {filename}: {e}")
+                new_source = reapply_markers(new_source, existing_markers, "PreSlimRewriter")
+                rewrites.append({
+                    "filename": filename,
+                    "source": source,
+                    "new_source": new_source,
+                    "stats": rewriter.stats,
+                    "bytes_before": len(source.encode("utf-8")),
+                    "bytes_after": len(new_source.encode("utf-8")),
+                })
+            except Exception as exc:
+                stats["parse_failed"] += 1
+                logger.warning("PreSlimRewriter failed to prepare %s: %s", filename, exc)
+
+        if not rewrites:
+            self._log_summary(logger, stats)
+            return stats
+
+        stats["files_changed"] = len(rewrites)
+        for item in rewrites:
+            item_stats = item["stats"]
+            stats["funcs_stubbed"] += item_stats["funcs_stubbed"]
+            stats["classes_stubbed"] += item_stats["classes_stubbed"]
+            stats["methods_stubbed"] += item_stats["methods_stubbed"]
+            stats["imports_touched"] += item_stats["imports_touched"]
+            stats["exports_touched"] += item_stats["exports_touched"]
+            stats["candidate_bytes_before"] += item["bytes_before"]
+            stats["candidate_bytes_after"] += item["bytes_after"]
+
+        for item in rewrites:
+            with open(item["filename"], "w") as f:
+                f.write(item["new_source"])
+
+        ok, detail = self._run_oracle(stats)
+        if ok:
+            stats["files_accepted"] = len(rewrites)
+            stats["accepted_bytes_before"] = stats["candidate_bytes_before"]
+            stats["accepted_bytes_after"] = stats["candidate_bytes_after"]
+            self._log_summary(logger, stats)
+            return stats
+
+        self._rollback_all(rewrites)
+        detail = detail if isinstance(detail, dict) else {}
+        logger.warning(
+            "PreSlimRewriter batch rollback summary: %s",
+            json.dumps({
+                "phase": "PreSlimRewriter",
+                "action": "batch_rollback",
+                "files": len(rewrites),
+                "exception_type": str(detail.get("exception_type") or "unknown"),
+                "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
+                "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
+            }, ensure_ascii=False),
+        )
+
+        for item in rewrites:
+            with open(item["filename"], "w") as f:
+                f.write(item["new_source"])
+            ok, detail = self._run_oracle(stats)
+            if ok:
+                stats["files_accepted"] += 1
+                stats["accepted_bytes_before"] += item["bytes_before"]
+                stats["accepted_bytes_after"] += item["bytes_after"]
+                continue
+
+            with open(item["filename"], "w") as f:
+                f.write(item["source"])
+            stats["files_rollback"] += 1
+            detail = detail if isinstance(detail, dict) else {}
+            logger.warning(
+                "PreSlimRewriter rollback summary: %s",
+                json.dumps({
+                    "phase": "PreSlimRewriter",
+                    "action": "file_rollback",
+                    "failed_file": item["filename"],
+                    "exception_type": str(detail.get("exception_type") or "unknown"),
+                    "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
+                    "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
+                }, ensure_ascii=False),
+            )
+
+        self._log_summary(logger, stats)
+        return stats
+
+
+class ASTRewriter(PreSlimRewriter):
+    """Backward-compatible name for the conservative pre-slimming pass."""
