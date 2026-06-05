@@ -1,5 +1,6 @@
 import ast
 import copy
+import importlib.util
 import importlib
 import json
 import re
@@ -1009,6 +1010,7 @@ class HDDController:
             # but fail on another, causing misleading "success" that later
             # triggers full rollback.
             env.setdefault("PYTHONHASHSEED", "0")
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
@@ -2075,12 +2077,25 @@ class HDDController:
             new_source = reapply_markers(new_source, existing_markers)
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(new_source)
-            # file changed — stale import cache must be invalidated
+            # file changed — stale import/cache bytecode must be invalidated
             self._import_cache.pop(filepath, None)
+            self._remove_pyc_for_source(filepath)
             return True
         except Exception as e:
             print(f"Unparse failed: {e}")
             return False
+
+    def _remove_pyc_for_source(self, filepath):
+        """Remove bytecode for a changed source file so oracle reads the source."""
+        try:
+            pyc = importlib.util.cache_from_source(filepath)
+        except Exception:
+            return
+        try:
+            if pyc and os.path.exists(pyc):
+                os.remove(pyc)
+        except Exception:
+            pass
 
     # -----------------------------------------------------------------
     # Blocker-based failure cache
@@ -2155,13 +2170,13 @@ class HDDController:
                     blockers.add(bid)
                     sources.append(("static-import", f"{importer}.{name}"))
 
-        # Source 3: circular import marker (symbol-level granularity)
+        # Source 3: circular import marker
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
-            bid = f"<cycle>:{module or 'unknown'}.{name}"
+            bid = f"<cycle>:{module or 'unknown'}"
             blockers.add(bid)
-            sources.append(("cycle", f"{module or 'unknown'}.{name}"))
+            sources.append(("cycle", module or "unknown"))
 
         summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
         self.logger.info(
@@ -2287,21 +2302,11 @@ class HDDController:
                 else:
                     dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
             elif b.startswith("<cycle>:"):
-                cyc_id = b[len("<cycle>:"):]
-                # New format: <cycle>:module.symbol — symbol-level granularity
-                parts = cyc_id.rsplit(".", 1)
-                if len(parts) == 2:
-                    cyc_mod, cyc_sym = parts
-                else:
-                    cyc_mod = cyc_id
-                    cyc_sym = None
+                cyc_mod = b[len("<cycle>:"):]
                 # Prefer the stored filepath from the entry (guaranteed correct)
                 # over re-deriving via _module_to_filepath which may resolve
                 # packages to .py instead of __init__.py.
                 fpath = entry_filepath or self._module_to_filepath(cyc_mod)
-                if cyc_sym and fpath and self._name_imported_in_file_cached(fpath, cyc_sym):
-                    return True, f"{b}: '{cyc_sym}' still imported by {cyc_mod}"
-                # Fallback: check the current name being tested
                 if fpath and self._name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {cyc_mod}"
                 dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
@@ -2406,8 +2411,7 @@ class HDDController:
         Tries all blocker key formats that _build_blockers may have produced:
           - <live>:module.name              (active symbol dependency)
           - <static-import>:module.name     (cross-file import reference)
-          - <cycle>:module.name             (fine-grained circular import marker)
-          - <cycle>:module                  (legacy circular import marker)
+          - <cycle>:module                  (circular import marker)
           - module.name                     (bare qualified name)
 
         When the woken entry belongs to a *different* file than the one
@@ -2423,8 +2427,7 @@ class HDDController:
             f"{module}.{removed_name}" if module else removed_name,
             f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
             f"<static-import>:{module}.{removed_name}",
-            f"<cycle>:{module}",                    # legacy module-level key
-            f"<cycle>:{module}.{removed_name}" if module else f"<cycle>:{removed_name}",  # new symbol-level key
+            f"<cycle>:{module}",
         ]
         all_blocked = set()
         hits = []

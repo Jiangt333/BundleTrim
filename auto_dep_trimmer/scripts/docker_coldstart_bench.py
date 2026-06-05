@@ -22,9 +22,9 @@ import os
 import re
 import sys
 import time
+import math
 
 import boto3
-import numpy as np
 
 # ---------------------------------------------------------------------------
 # 常量
@@ -239,17 +239,31 @@ def compute_stats(values: list[float]) -> dict:
     """计算统计量"""
     if not values:
         return {}
-    arr = np.array(values)
+    arr = sorted(float(v) for v in values)
+    count = len(arr)
+
+    def percentile(p: float) -> float:
+        if count == 1:
+            return arr[0]
+        rank = (count - 1) * p / 100.0
+        lo = math.floor(rank)
+        hi = math.ceil(rank)
+        if lo == hi:
+            return arr[int(rank)]
+        return arr[lo] * (hi - rank) + arr[hi] * (rank - lo)
+
+    mean = sum(arr) / count
+    variance = sum((x - mean) ** 2 for x in arr) / count
     return {
-        "mean": float(np.mean(arr)),
-        "std": float(np.std(arr)),
-        "median": float(np.median(arr)),
-        "p50": float(np.percentile(arr, 50)),
-        "p90": float(np.percentile(arr, 90)),
-        "p99": float(np.percentile(arr, 99)),
-        "min": float(np.min(arr)),
-        "max": float(np.max(arr)),
-        "count": len(arr),
+        "mean": mean,
+        "std": math.sqrt(variance),
+        "median": percentile(50),
+        "p50": percentile(50),
+        "p90": percentile(90),
+        "p99": percentile(99),
+        "min": arr[0],
+        "max": arr[-1],
+        "count": count,
     }
 
 
