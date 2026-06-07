@@ -244,6 +244,122 @@ def test_cycle_wake_up():
     print("=== ALL CHECKS PASSED ===")
 
 
+def test_static_import_alias_uses_local_name_for_blocker_and_wake():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+    with open(provider_init, "w") as f:
+        f.write("def Foo():\n    return 1\n")
+    with open(consumer_init, "w") as f:
+        f.write("from provider import Foo as Bar\n")
+
+    ctrl.library_paths = [provider_dir, consumer_dir]
+    ctrl._package_roots = {
+        "provider": provider_dir,
+        "consumer": consumer_dir,
+    }
+    ctrl._build_cross_imports([provider_init, consumer_init])
+
+    blockers = ctrl._build_blockers("Foo", provider_init, "ImportError: cannot import name 'Foo'")
+    cache_key = (provider_init, "Foo")
+    ctrl._cache_failure_entry(cache_key, blockers, provider_init, epoch=0)
+
+    assert blockers == {"<static-import>:consumer.Bar"}
+    alive, reason = ctrl._blockers_still_alive("Foo", blockers, entry_filepath=provider_init)
+    assert alive is True
+    assert "Bar" in reason
+
+    with open(consumer_init, "w") as f:
+        f.write("pass\n")
+    ctrl._invalidate_source_caches(consumer_init)
+    alive_after_delete, _ = ctrl._blockers_still_alive("Foo", blockers, entry_filepath=provider_init)
+    assert alive_after_delete is False
+
+    ctrl._wake_up_blocked("consumer", "Bar", current_filepath=consumer_init)
+    assert cache_key not in ctrl._failure_entries
+    assert provider_init in ctrl._dirty_files
+    assert ctrl._woke_names.get(provider_init) == {"Foo"}
+
+
+def test_cached_failure_uses_global_epoch_threshold():
+    ctrl = _make_controller()
+    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
+    ctrl._hdd_epoch = 10
+    ctrl._failure_entries[cache_key] = {
+        "blockers": {"<live>:pkg.root"},
+        "epoch": 3,
+        "filepath": cache_key[0],
+    }
+    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
+
+    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 99)
+
+    assert should_skip is True
+    assert cache_key in ctrl._failure_entries
+
+
+def test_cached_failure_force_retries_after_global_epoch_threshold():
+    ctrl = _make_controller()
+    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
+    ctrl._hdd_epoch = 11
+    ctrl._failure_entries[cache_key] = {
+        "blockers": {"<live>:pkg.root"},
+        "epoch": 3,
+        "filepath": cache_key[0],
+    }
+    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
+
+    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
+
+    assert should_skip is False
+    assert cache_key not in ctrl._failure_entries
+    assert cache_key not in ctrl._blocked_by.get("<live>:pkg.root", set())
+
+
+def test_cached_failure_retries_immediately_when_blocker_dead():
+    ctrl = _make_controller()
+    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
+    ctrl._hdd_epoch = 3
+    ctrl._failure_entries[cache_key] = {
+        "blockers": {"<live>:pkg.root"},
+        "epoch": 3,
+        "filepath": cache_key[0],
+    }
+    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (False, "dead")
+
+    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
+
+    assert should_skip is False
+    assert cache_key not in ctrl._failure_entries
+
+
+def test_cached_failure_conservative_uses_same_global_epoch_rule():
+    ctrl = _make_controller()
+    ctrl._strategy = "conservative"
+    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
+    ctrl._hdd_epoch = 11
+    ctrl._failure_entries[cache_key] = {
+        "blockers": {"<live>:pkg.root"},
+        "epoch": 3,
+        "filepath": cache_key[0],
+    }
+    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
+
+    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
+
+    assert should_skip is False
+    assert cache_key not in ctrl._failure_entries
+
+
 if __name__ == "__main__":
     import shutil
 

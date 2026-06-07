@@ -517,6 +517,7 @@ def _append_stage_marker(filepath):
 
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
+    CACHE_EPOCH_RETRY_THRESHOLD = 8
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None,
                  symbol_graph=None, risk_profile=None, static_gate=None, strategy="auto"):
         self.logger = logging.getLogger("AutoTrimmer")
@@ -545,13 +546,14 @@ class HDDController:
             "failed_trace_file_line": "",
         }
         # Blocker-based failure cache
-        self._failure_entries: dict[tuple, dict] = {}  # (filepath, name) -> {blockers, epoch, filepath}
-        self._blocked_by: dict[str, set[tuple]] = {}   # blocker_id -> {(filepath, name)}
-        self._cross_imports: dict[str, dict] = {}      # {module: {importer: {names}}}
+        self._failure_entries: dict[tuple, dict] = {}  # cache_key -> {blockers, epoch, filepath}
+        self._blocked_by: dict[str, set[tuple]] = {}   # blocker_id -> {cache_key}
+        self._cross_imports: dict[str, dict] = {}      # {target_mod: {importer: {source_name: {local_names}}}}
         self._referrers_cache: dict | None = None      # built lazily via _get_or_build_referrers
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
         self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
+        self._hdd_epoch = 0                            # global oracle-verified progress counter
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -1119,8 +1121,6 @@ class HDDController:
             )
             return True
 
-        # Baseline is oracle-verified, so it is a valid recovery point.
-        self._save_checkpoint()
 
         files_to_process = []
         uncovered_files = []
@@ -1151,8 +1151,6 @@ class HDDController:
                     fast_pruned.append(filepath)
             # Write summary (relative paths) instead of per-file log
             if fast_pruned:
-                if not self._save_checkpoint_checked("after fast prune"):
-                    return False
                 if self._target_dir:
                     summary_path = os.path.join(self._target_dir, "fast_pruned_files.txt")
                 else:
@@ -1204,9 +1202,6 @@ class HDDController:
                 if dirty not in worklist and dirty != filepath:
                     worklist.append(dirty)
 
-            # Save only globally oracle-verified checkpoints.
-            if not self._save_checkpoint_checked(f"after file {os.path.basename(filepath)}"):
-                return False
 
           # Global fixed point reached — no more dirty files.
           # Try expanding remaining import * that failed as a whole,
@@ -1248,13 +1243,12 @@ class HDDController:
                           f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)}"
                       )
                       self._record_star_expansion(True)
+                      self._bump_hdd_epoch(f"star expansion {os.path.basename(filepath_star)}")
                       # Invalidate ALL * cache entries for this file
                       for ck in list(self._failure_entries.keys()):
                           if ck[0] == filepath_star and ck[1] == "*":
                               self._invalidate_entry(ck)
                       star_expanded = True
-                      if not self._save_checkpoint_checked("after star expansion"):
-                          return False
                       worklist.append(filepath_star)
                   else:
                       resolved = self._resolve_import_from_module(stmt_star, filepath_star)
@@ -1275,13 +1269,8 @@ class HDDController:
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
-                self.logger.error("Final verification after HDD failed! Restoring to last checkpoint.")
-                restored = self._restore_checkpoint()
-                if restored and self._test():
-                    self.logger.info("Checkpoint verification passed; keeping last oracle-verified trim state.")
-                else:
-                    self.logger.error("Checkpoint restore could not recover a valid trimmed state.")
-                    return False
+                self.logger.error("Final verification after HDD failed! HDD attempt will roll back at outer level.")
+                return False
             else:
                 self.logger.warning(
                     "Final verification reported non-blocking stress/scale failure (%s); keep current trim. failed_case=%s",
@@ -1561,11 +1550,7 @@ class HDDController:
                     ck = _star_cache_key(filepath, stmt)
                 else:
                     ck = (filepath, name)
-                self._failure_entries[ck] = {
-                    "blockers": blockers, "epoch": 0, "filepath": filepath
-                }
-                for b in blockers:
-                    self._blocked_by.setdefault(b, set()).add(ck)
+                self._cache_failure_entry(ck, blockers, filepath, epoch=self._hdd_epoch)
                 self.logger.info(
                     f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
                 )
@@ -1577,6 +1562,7 @@ class HDDController:
                 self._record_stmt_attempt(stmt, removed=False, name=name)
 
         if made_progress:
+            self._bump_hdd_epoch(f"woke retry {os.path.basename(filepath)}")
             self.logger.info(
                 f"[DA-HDD-FAST] Completed fast retry for {os.path.basename(filepath)} "
                 f"— made progress"
@@ -1733,30 +1719,8 @@ class HDDController:
                     cache_key = (filepath, name)
                 entry = self._failure_entries.get(cache_key)
                 if entry is not None:
-                    alive, reason = self._blockers_still_alive(
-                        name, entry.get("blockers", set()),
-                        entry_filepath=entry.get("filepath")
-                    )
-                    if alive:
-                        # epoch may be from a previous _prune_file call where
-                        # round_num was higher; guard against negative stale.
-                        epochs_stale = max(0, round_num - entry.get("epoch", 0))
-                        if self._is_conservative_strategy() or epochs_stale < 3:
-                            self.logger.info(
-                                f"    [CACHE] Skipping '{name}' in "
-                                f"{os.path.basename(filepath)}:{stmt.lineno} "
-                                f"(reason: {reason}, epoch={entry.get('epoch',0)}/"
-                                f"{round_num}, stale={epochs_stale})"
-                            )
-                            continue
-                        else:
-                            self.logger.info(
-                                f"    [CACHE-EPOCH] '{name}' stale {epochs_stale} rounds → force retry"
-                            )
-                            self._invalidate_entry(cache_key)
-                    else:
-                        # blocker disappeared → invalidate and retry
-                        self._invalidate_entry(cache_key)
+                    if self._cached_failure_should_skip(cache_key, entry, filepath, name, getattr(stmt, "lineno", "?"), round_num):
+                        continue
 
                 # Save original state for rollback.
                 # - Import definers: save both node ref + names copy (handles both
@@ -1845,12 +1809,7 @@ class HDDController:
                         cache_key = _star_cache_key(filepath, stmt)
                     else:
                         cache_key = (filepath, name)
-                    self._failure_entries[cache_key] = {
-                        "blockers": blockers, "epoch": round_num,
-                        "filepath": filepath
-                    }
-                    for b in blockers:
-                        self._blocked_by.setdefault(b, set()).add(cache_key)
+                    self._cache_failure_entry(cache_key, blockers, filepath, epoch=self._hdd_epoch)
                     self.logger.info(
                         f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
                     )
@@ -1864,6 +1823,8 @@ class HDDController:
                     )
                     self._record_stmt_attempt(stmt, removed=False, name=name)
 
+            if made_progress:
+                self._bump_hdd_epoch(f"{os.path.basename(filepath)} round {round_num}")
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
 
@@ -2043,25 +2004,25 @@ class HDDController:
             return False
 
         try:
-            with open(filepath, "w") as f:
-                f.write("pass\n")
+            if not self._write_source(filepath, "pass\n"):
+                return False
             if self._test():
                 _append_stage_marker(filepath)
+                self._invalidate_source_caches(filepath)
+                self._bump_hdd_epoch(f"fast-prune {os.path.basename(filepath)}")
                 self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
                 self._stmt_type_stats["#99"]["attempts"] += 1
                 self._stmt_type_stats["#99"]["removed"] += 1
                 return True
             else:
-                with open(filepath, "w") as f:
-                    f.write(original)
+                self._write_source(filepath, original)
                 self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
                 self._stmt_type_stats["#99"]["attempts"] += 1
                 self._stmt_type_stats["#99"]["failed"] += 1
                 return False
         except Exception:
             try:
-                with open(filepath, "w") as f:
-                    f.write(original)
+                self._write_source(filepath, original)
             except Exception:
                 pass
             return False
@@ -2077,13 +2038,32 @@ class HDDController:
             new_source = reapply_markers(new_source, existing_markers)
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(new_source)
-            # file changed — stale import/cache bytecode must be invalidated
-            self._import_cache.pop(filepath, None)
-            self._remove_pyc_for_source(filepath)
+            self._invalidate_source_caches(filepath)
             return True
         except Exception as e:
             print(f"Unparse failed: {e}")
             return False
+
+    def _write_source(self, filepath, source):
+        try:
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(source)
+            self._invalidate_source_caches(filepath)
+            return True
+        except Exception as e:
+            print(f"Write failed: {e}")
+            return False
+
+    def _invalidate_source_caches(self, filepath):
+        # Source changed: imported-name cache, defined-name cache, and bytecode are stale.
+        self._import_cache.pop(filepath, None)
+        if hasattr(self, "_defined_cache"):
+            self._defined_cache.pop(filepath, None)
+        self._remove_pyc_for_source(filepath)
+
+    def _bump_hdd_epoch(self, reason):
+        self._hdd_epoch += 1
+        self.logger.debug("[HDD-EPOCH] #%d after %s", self._hdd_epoch, reason)
 
     def _remove_pyc_for_source(self, filepath):
         """Remove bytecode for a changed source file so oracle reads the source."""
@@ -2102,7 +2082,16 @@ class HDDController:
     # -----------------------------------------------------------------
 
     def _build_cross_imports(self, files_to_process):
-        """Build static cross-file import map: {target_module: {importer: {names}}}."""
+        """Build static cross-file import map.
+
+        Shape:
+          {target_module: {importer_module: {source_name: {local_names}}}}
+
+        For ``from provider import Foo as Bar``:
+          target_module=provider, source_name=Foo, local_name=Bar.
+        The source name tells us which provider symbol is blocked; the local
+        name is the wake-up key when the importer-side alias is removed.
+        """
         self._cross_imports.clear()
         total_edges = 0
         for fpath in files_to_process:
@@ -2119,13 +2108,15 @@ class HDDController:
                     continue
                 for alias in stmt.names:
                     if isinstance(stmt, ast.Import):
-                        imported_name = alias.asname or alias.name.split(".")[0]
                         target_mod = alias.name.split(".")[0]
+                        source_name = alias.name.split(".")[0]
+                        local_name = alias.asname or source_name
                     else:
-                        imported_name = alias.asname or alias.name
                         target_mod = self._resolve_import_target(stmt, fpath)
+                        source_name = alias.name
+                        local_name = alias.asname or source_name
                     if target_mod and target_mod != importer_mod:
-                        self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, set()).add(imported_name)
+                        self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, {}).setdefault(source_name, set()).add(local_name)
                         total_edges += 1
         self.logger.info(
             f"  [CROSS-IMPORT] scanned {len(files_to_process)} files, "
@@ -2149,7 +2140,7 @@ class HDDController:
         return base
 
     def _build_blockers(self, name, filepath, oracle_error):
-        """Build blocker set from three sources. Logs per-source detail."""
+        """Build blocker set from live/static evidence plus old-style cycle fallback."""
         blockers = set()
         module = self._resolve_current_module_name(filepath)
         sources = []  # (source_tag, detail)
@@ -2164,13 +2155,17 @@ class HDDController:
 
         # Source 2: static cross-file import references
         if module:
-            for importer, names in self._cross_imports.get(module, {}).items():
-                if name in names:
-                    bid = f"<static-import>:{importer}.{name}"
+            for importer, source_to_locals in self._cross_imports.get(module, {}).items():
+                for local_name in source_to_locals.get(name, set()):
+                    bid = f"<static-import>:{importer}.{local_name}"
                     blockers.add(bid)
-                    sources.append(("static-import", f"{importer}.{name}"))
+                    if local_name == name:
+                        sources.append(("static-import", f"{importer}.{local_name}"))
+                    else:
+                        sources.append(("static-import", f"{importer}.{local_name}<-{name}"))
 
-        # Source 3: circular import marker
+        # Source 3: old-style circular import marker.  Keep it intentionally
+        # coarse for now; cycle attribution will be refined in a separate pass.
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
@@ -2184,6 +2179,44 @@ class HDDController:
             f"→ {len(blockers)} blockers: {summary}"
         )
         return blockers
+
+    def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0):
+        """Cache a failed candidate using the old failure-entry shape."""
+        self._invalidate_entry(cache_key)
+        entry = {
+            "blockers": set(blockers or set()),
+            "epoch": epoch,
+            "filepath": filepath,
+        }
+        self._failure_entries[cache_key] = entry
+        for blocker in entry["blockers"]:
+            self._blocked_by.setdefault(blocker, set()).add(cache_key)
+        return entry
+
+    def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
+        """Skip cached failures until blockers disappear or enough global progress occurred."""
+        alive, reason = self._blockers_still_alive(
+            name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
+        )
+        if alive:
+            stored_epoch = entry.get("epoch", self._hdd_epoch)
+            epochs_stale = max(0, self._hdd_epoch - stored_epoch)
+            if epochs_stale < self.CACHE_EPOCH_RETRY_THRESHOLD:
+                self.logger.info(
+                    f"    [CACHE] Skipping '{name}' in "
+                    f"{os.path.basename(filepath)}:{lineno} "
+                    f"(reason: {reason}, global_epoch={self._hdd_epoch}/"
+                    f"{stored_epoch}, stale_global={epochs_stale})"
+                )
+                return True
+            self.logger.info(
+                f"    [CACHE-EPOCH] '{name}' stale {epochs_stale} global epochs → force retry"
+            )
+            self._invalidate_entry(cache_key)
+            return False
+
+        self._invalidate_entry(cache_key)
+        return False
 
     def _find_root_active_dependents(self, module, name):
         """Find root live symbols that use (module.name), going upward through referrers.
@@ -2259,21 +2292,10 @@ class HDDController:
         return (module, ref_name)
 
     def _blockers_still_alive(self, name, blockers, entry_filepath=None):
-        """Check if any blocker in the set is still alive.
-
-        For <static-import> and <cycle> blockers, reads the importer file from
-        disk and checks whether the import still exists.
-
-        entry_filepath: the correct filepath from the FailureEntry, used as a
-        direct lookup for <cycle> blockers instead of re-deriving via
-        _module_to_filepath (which has a package-vs-module ambiguity).
-
-        Returns (alive: bool, reason: str).
-        """
+        """Check whether old-style blockers still justify skipping a candidate."""
         if not blockers:
-            # No blockers were identified → reason unknown, treat as not-alive
-            # so the cache entry is invalidated and the name is retried.
             return False, "no blockers (reason unknown — retry)"
+
         dead = []
         for b in blockers:
             if b.startswith("<live>:"):
@@ -2284,32 +2306,36 @@ class HDDController:
                     if sname not in self._symbol_graph.live_symbols.get(mod, set()):
                         dead.append(f"{b}(gone from live)")
                     else:
-                        # Verify symbol still exists in current file on disk
                         fpath = self._module_to_filepath(mod)
                         if fpath and self._name_defined_in_file_cached(fpath, sname):
                             return True, f"{b} still in live_symbols and on disk"
                         dead.append(f"{b}(removed from {os.path.basename(fpath) if fpath else mod})")
                 else:
                     dead.append(f"{b}(no symbol_graph)")
+
             elif b.startswith("<static-import>:"):
-                full = b[len("<static-import>:"):]    # e.g. "pandas.Categorical"
-                importer_mod = full.rsplit('.', 1)[0]  # e.g. "pandas"
+                full = b[len("<static-import>:"):]
+                parts = full.rsplit(".", 1)
+                importer_mod = parts[0]
+                local_name = parts[1] if len(parts) == 2 else name
                 fpath = self._module_to_filepath(importer_mod)
                 if not fpath or not os.path.exists(fpath):
                     dead.append(f"{b}(file removed: {fpath})")
-                elif self._name_imported_in_file_cached(fpath, name):
-                    return True, f"{b}: '{name}' still imported by {os.path.basename(fpath)}"
+                elif self._name_imported_in_file_cached(fpath, local_name):
+                    return True, f"{b}: '{local_name}' still imported by {os.path.basename(fpath)}"
                 else:
-                    dead.append(f"{b}('{name}' gone from {os.path.basename(fpath)})")
+                    dead.append(f"{b}('{local_name}' gone from {os.path.basename(fpath)})")
+
             elif b.startswith("<cycle>:"):
                 cyc_mod = b[len("<cycle>:"):]
-                # Prefer the stored filepath from the entry (guaranteed correct)
-                # over re-deriving via _module_to_filepath which may resolve
-                # packages to .py instead of __init__.py.
                 fpath = entry_filepath or self._module_to_filepath(cyc_mod)
                 if fpath and self._name_imported_in_file_cached(fpath, name):
                     return True, f"{b}: '{name}' still imported by {cyc_mod}"
                 dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
+
+            else:
+                dead.append(f"{b}(unknown blocker type — retry)")
+
         if dead:
             self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone → {', '.join(dead)}")
         return False, f"all dead: {dead}"
@@ -2406,23 +2432,7 @@ class HDDController:
         return entry
 
     def _wake_up_blocked(self, module, removed_name, current_filepath=None):
-        """After successful removal, wake up all names blocked by this symbol.
-
-        Tries all blocker key formats that _build_blockers may have produced:
-          - <live>:module.name              (active symbol dependency)
-          - <static-import>:module.name     (cross-file import reference)
-          - <cycle>:module                  (circular import marker)
-          - module.name                     (bare qualified name)
-
-        When the woken entry belongs to a *different* file than the one
-        currently being processed, marks that file as dirty so prune() can
-        re-visit it later.
-
-        IMPORTANT: Does NOT fully invalidate cache entries that still have
-        remaining (unresolved) blockers.  Only removes the matched blocker
-        key(s) from each entry's blocker set.  This ensures that a later
-        wake-up from a different blocker can still find and wake the entry.
-        """
+        """After successful removal, wake up entries blocked by this old-style symbol."""
         keys = [
             f"{module}.{removed_name}" if module else removed_name,
             f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
@@ -2431,7 +2441,7 @@ class HDDController:
         ]
         all_blocked = set()
         hits = []
-        matched_blocker_keys = set()  # keys whose _blocked_by entries were non-empty
+        matched_blocker_keys = set()
         for key in keys:
             blocked = self._blocked_by.pop(key, set())
             if blocked:
@@ -2450,22 +2460,19 @@ class HDDController:
             remaining = old_blockers - matched_blocker_keys
 
             if remaining:
-                # Keep the entry alive — other blockers may still wake it later.
                 entry["blockers"] = remaining
                 partially_woken.add(cache_key)
             else:
-                # All blockers resolved — safe to fully invalidate and dirty.
                 self._invalidate_entry(cache_key)
                 fully_woken.add(cache_key)
                 if current_filepath:
                     fp = entry.get("filepath")
                     if fp and fp != current_filepath:
                         self._dirty_files.add(fp)
-                        woke_name = cache_key[1]  # cache_key is (filepath, name)
+                        woke_name = cache_key[1]
                         self._woke_names.setdefault(fp, set()).add(woke_name)
 
         if all_blocked:
-            woke_display = sorted(set(ck[1] for ck in all_blocked))
             parts = []
             if fully_woken:
                 full_names = sorted(set(ck[1] for ck in fully_woken))
@@ -2482,10 +2489,9 @@ class HDDController:
                 f"{detail}"
             )
         elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
-            # Log even when no hits — helps verify wake-up was attempted
             self.logger.debug(
                 f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
-                f"(tried {[k for k in keys if not k.startswith(module+'')][:3]})"
+                f"(tried {[k for k in keys if k.startswith('<')][:3]})"
             )
 
     def _resolve_current_module_name(self, filepath):

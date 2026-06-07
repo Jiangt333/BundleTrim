@@ -388,8 +388,14 @@ def fix_output_ownership(output_dir: str) -> None:
     """修复 docker cp 提取文件的所有权。"""
     uid = os.getuid()
     gid = os.getgid()
-    subprocess.run(["chown", "-R", f"{uid}:{gid}", output_dir], check=False)
-    print(f"[INFO] 文件所有权已修复: {output_dir} (uid={uid}, gid={gid})")
+    cmd = ["chown", "-R", f"{uid}:{gid}", output_dir]
+    if _sudo_docker:
+        cmd.insert(0, "sudo")
+    ret = subprocess.run(cmd, check=False)
+    if ret.returncode == 0:
+        print(f"[INFO] 文件所有权已修复: {output_dir} (uid={uid}, gid={gid})")
+    else:
+        print(f"[WARN] 文件所有权修复失败: {output_dir} (cmd={' '.join(cmd)})")
 
 
 def save_trim_logs(output_dir: str, app_basename: str, deploy_ts: str) -> None:
@@ -654,6 +660,9 @@ def main():
         if not args.skip_local_copy:
             copy_code_from_image(image_tag, output_dir)
 
+            # 7.1. 先修复所有权；后续 save/copy 会写 docker cp 提取出的 root-owned 文件。
+            fix_output_ownership(output_dir)
+
             # 7.5. 保存瘦身日志
             if not args.skip_trim:
                 save_trim_logs(output_dir, app_basename, deploy_ts)
@@ -666,7 +675,7 @@ def main():
                 os.remove(lambda_fn_py)
                 print(f"[INFO] lambda_function.py -> lambda.py (内容已替换)")
 
-            # 8. 修复文件所有权（Docker cp 提取的文件可能属于 root）
+            # 8. 再修一次，确保本地生成/替换文件也归属当前用户。
             fix_output_ownership(output_dir)
         else:
             print("[INFO] 跳过本地代码回传 (--skip-local-copy)")
