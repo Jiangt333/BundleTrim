@@ -553,6 +553,7 @@ class HDDController:
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
         self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
+        self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
         self._hdd_epoch = 0                            # global oracle-verified progress counter
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
@@ -1176,6 +1177,7 @@ class HDDController:
         self._dirty_files.clear()
         self._woke_names.clear()
         self._import_cache.clear()
+        self._import_edge_cache.clear()
         if hasattr(self, "_defined_cache"):
             self._defined_cache.clear()
         worklist = list(files_to_process)
@@ -1203,6 +1205,15 @@ class HDDController:
 
 
           # Global fixed point reached — no more dirty files.
+          # Some files may have completed before their downstream static blockers
+          # were removed. Refresh cached blockers from disk and revisit those files.
+          if self._sweep_unblocked_failures():
+              while self._dirty_files:
+                  dirty = self._dirty_files.pop()
+                  if dirty not in worklist:
+                      worklist.append(dirty)
+              continue
+
           # Try expanding remaining import * that failed as a whole,
           # so individual aliases can be pruned in subsequent rounds.
           # Process in topological order (leaf-first) so that dependencies
@@ -2082,6 +2093,7 @@ class HDDController:
     def _invalidate_source_caches(self, filepath):
         # Source changed: imported-name cache, defined-name cache, and bytecode are stale.
         self._import_cache.pop(filepath, None)
+        self._import_edge_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
@@ -2178,11 +2190,16 @@ class HDDController:
                 blockers.add(bid)
                 sources.append(("live", f"{root_mod}.{root_name}"))
 
-        # Source 2: static cross-file import references
+        # Source 2: static cross-file import references.  The graph is built once
+        # as a candidate index, so confirm each edge against current source before
+        # using it as a blocker.
         if module:
             for importer, source_to_locals in self._cross_imports.get(module, {}).items():
                 for local_name in source_to_locals.get(name, set()):
-                    bid = f"<static-import>:{importer}.{local_name}"
+                    alive, _ = self._static_import_edge_alive(importer, module, name, local_name)
+                    if not alive:
+                        continue
+                    bid = self._static_import_blocker_id(importer, module, name, local_name)
                     blockers.add(bid)
                     if local_name == name:
                         sources.append(("static-import", f"{importer}.{local_name}"))
@@ -2216,6 +2233,9 @@ class HDDController:
         self._failure_entries[cache_key] = entry
         for blocker in entry["blockers"]:
             self._blocked_by.setdefault(blocker, set()).add(cache_key)
+            wake_key = self._static_import_wake_key(blocker)
+            if wake_key and wake_key != blocker:
+                self._blocked_by.setdefault(wake_key, set()).add(cache_key)
         return entry
 
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
@@ -2318,52 +2338,137 @@ class HDDController:
 
     def _blockers_still_alive(self, name, blockers, entry_filepath=None):
         """Check whether old-style blockers still justify skipping a candidate."""
-        if not blockers:
-            return False, "no blockers (reason unknown — retry)"
-
-        dead = []
-        for b in blockers:
-            if b.startswith("<live>:"):
-                sym_id = b[len("<live>:"):]
-                parts = sym_id.rsplit(".", 1)
-                if len(parts) == 2 and self._symbol_graph:
-                    mod, sname = parts
-                    if sname not in self._symbol_graph.live_symbols.get(mod, set()):
-                        dead.append(f"{b}(gone from live)")
-                    else:
-                        fpath = self._module_to_filepath(mod)
-                        if fpath and self._name_defined_in_file_cached(fpath, sname):
-                            return True, f"{b} still in live_symbols and on disk"
-                        dead.append(f"{b}(removed from {os.path.basename(fpath) if fpath else mod})")
-                else:
-                    dead.append(f"{b}(no symbol_graph)")
-
-            elif b.startswith("<static-import>:"):
-                full = b[len("<static-import>:"):]
-                parts = full.rsplit(".", 1)
-                importer_mod = parts[0]
-                local_name = parts[1] if len(parts) == 2 else name
-                fpath = self._module_to_filepath(importer_mod)
-                if not fpath or not os.path.exists(fpath):
-                    dead.append(f"{b}(file removed: {fpath})")
-                elif self._name_imported_in_file_cached(fpath, local_name):
-                    return True, f"{b}: '{local_name}' still imported by {os.path.basename(fpath)}"
-                else:
-                    dead.append(f"{b}('{local_name}' gone from {os.path.basename(fpath)})")
-
-            elif b.startswith("<cycle>:"):
-                cyc_mod = b[len("<cycle>:"):]
-                fpath = entry_filepath or self._module_to_filepath(cyc_mod)
-                if fpath and self._name_imported_in_file_cached(fpath, name):
-                    return True, f"{b}: '{name}' still imported by {cyc_mod}"
-                dead.append(f"{b}('{name}' no longer imported by {cyc_mod})")
-
-            else:
-                dead.append(f"{b}(unknown blocker type — retry)")
-
+        live, dead = self._filter_live_blockers(name, blockers, entry_filepath=entry_filepath)
+        if live:
+            blocker, reason = next(iter(live.items()))
+            return True, reason
         if dead:
-            self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone → {', '.join(dead)}")
+            self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone -> {', '.join(dead)}")
         return False, f"all dead: {dead}"
+
+    def _filter_live_blockers(self, name, blockers, entry_filepath=None):
+        """Return live blockers with reasons plus dead descriptions after disk refresh."""
+        if not blockers:
+            return {}, ["no blockers (reason unknown - retry)"]
+
+        live = {}
+        dead = []
+        for blocker in blockers:
+            alive, reason = self._blocker_still_alive(name, blocker, entry_filepath=entry_filepath)
+            if alive:
+                live[blocker] = reason
+            else:
+                dead.append(reason)
+        return live, dead
+
+    def _blocker_still_alive(self, name, blocker, entry_filepath=None):
+        if blocker.startswith("<live>:"):
+            sym_id = blocker[len("<live>:"):]
+            parts = sym_id.rsplit(".", 1)
+            if len(parts) == 2 and self._symbol_graph:
+                mod, sname = parts
+                if sname not in self._symbol_graph.live_symbols.get(mod, set()):
+                    return False, f"{blocker}(gone from live)"
+                fpath = self._module_to_filepath(mod)
+                if fpath and self._name_defined_in_file_cached(fpath, sname):
+                    return True, f"{blocker} still in live_symbols and on disk"
+                return False, f"{blocker}(removed from {os.path.basename(fpath) if fpath else mod})"
+            return False, f"{blocker}(no symbol_graph)"
+
+        if blocker.startswith("<static-import>:"):
+            importer_mod, target_mod, source_name, local_name = self._parse_static_import_blocker(
+                blocker, fallback_name=name
+            )
+            if target_mod and source_name:
+                alive, reason = self._static_import_edge_alive(
+                    importer_mod, target_mod, source_name, local_name
+                )
+                if alive:
+                    return True, f"{blocker}: {reason}"
+                return False, f"{blocker}({reason})"
+
+            fpath = self._module_to_filepath(importer_mod)
+            if not fpath or not os.path.exists(fpath):
+                return False, f"{blocker}(file removed: {fpath})"
+            if self._name_imported_in_file_cached(fpath, local_name):
+                return True, f"{blocker}: '{local_name}' still imported by {os.path.basename(fpath)}"
+            return False, f"{blocker}('{local_name}' gone from {os.path.basename(fpath)})"
+
+        if blocker.startswith("<cycle>:"):
+            cyc_mod = blocker[len("<cycle>:"):]
+            fpath = entry_filepath or self._module_to_filepath(cyc_mod)
+            if fpath and self._name_imported_in_file_cached(fpath, name):
+                return True, f"{blocker}: '{name}' still imported by {cyc_mod}"
+            return False, f"{blocker}('{name}' no longer imported by {cyc_mod})"
+
+        return False, f"{blocker}(unknown blocker type - retry)"
+
+    def _static_import_blocker_id(self, importer_mod, target_mod, source_name, local_name):
+        return f"<static-import>:{importer_mod}|{target_mod}|{source_name}|{local_name}"
+
+    def _parse_static_import_blocker(self, blocker, fallback_name=None):
+        payload = blocker[len("<static-import>:"):]
+        if "|" in payload:
+            parts = payload.split("|", 3)
+            if len(parts) == 4:
+                return tuple(parts)
+        parts = payload.rsplit(".", 1)
+        importer_mod = parts[0]
+        local_name = parts[1] if len(parts) == 2 else fallback_name
+        return importer_mod, None, None, local_name or fallback_name
+
+    def _static_import_wake_key(self, blocker):
+        if not blocker.startswith("<static-import>:"):
+            return None
+        importer_mod, _target_mod, _source_name, local_name = self._parse_static_import_blocker(blocker)
+        if not importer_mod or not local_name:
+            return None
+        return f"<static-import>:{importer_mod}.{local_name}"
+
+    def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name):
+        fpath = self._module_to_filepath(importer_mod)
+        if not fpath or not os.path.exists(fpath):
+            return False, f"file removed: {fpath}"
+        edge = (target_mod, source_name, local_name)
+        if edge in self._import_edges_in_file_cached(fpath):
+            return True, (
+                f"'{local_name}' still imported from {target_mod}.{source_name} "
+                f"by {os.path.basename(fpath)}"
+            )
+        return False, (
+            f"'{local_name}' no longer imported from {target_mod}.{source_name} "
+            f"by {os.path.basename(fpath)}"
+        )
+
+    def _import_edges_in_file_cached(self, filepath):
+        """Return exact import edges as (target_module, source_name, local_name)."""
+        if not filepath or not os.path.exists(filepath):
+            return set()
+        if filepath not in self._import_edge_cache:
+            try:
+                with open(filepath) as f:
+                    tree = ast.parse(f.read())
+            except Exception:
+                self._import_edge_cache[filepath] = set()
+                return set()
+            edges = set()
+            for stmt in ast.walk(tree):
+                if isinstance(stmt, ast.Import):
+                    for alias in stmt.names:
+                        target_mod = alias.name.split(".")[0]
+                        source_name = target_mod
+                        local_name = alias.asname or source_name
+                        edges.add((target_mod, source_name, local_name))
+                elif isinstance(stmt, ast.ImportFrom):
+                    target_mod = self._resolve_import_target(stmt, filepath)
+                    if not target_mod:
+                        continue
+                    for alias in stmt.names:
+                        source_name = alias.name
+                        local_name = alias.asname or source_name
+                        edges.add((target_mod, source_name, local_name))
+            self._import_edge_cache[filepath] = edges
+        return self._import_edge_cache[filepath]
 
     def _name_imported_in_file_cached(self, filepath, name):
         """Check whether 'filepath' imports 'name' — uses per-prune-cycle cache."""
@@ -2477,6 +2582,42 @@ class HDDController:
                     module, removed_name, e,
                 )
 
+    def _sweep_unblocked_failures(self):
+        """Revisit completed files whose cached blockers have disappeared on disk."""
+        woke = 0
+        for cache_key, entry in list(self._failure_entries.items()):
+            blockers = entry.get("blockers", set())
+            if not blockers:
+                continue
+            live, dead = self._filter_live_blockers(
+                cache_key[1], blockers, entry_filepath=entry.get("filepath")
+            )
+            if live:
+                if set(live) != blockers:
+                    for blocker in blockers - set(live):
+                        self._blocked_by.get(blocker, set()).discard(cache_key)
+                        wake_key = self._static_import_wake_key(blocker)
+                        if wake_key and wake_key != blocker:
+                            self._blocked_by.get(wake_key, set()).discard(cache_key)
+                    entry["blockers"] = set(live)
+                continue
+
+            self.logger.info(
+                "    [CACHE-SWEEP] '%s' blockers gone after disk refresh -> %s",
+                cache_key[1], ", ".join(dead),
+            )
+            old_entry = self._invalidate_entry(cache_key)
+            if not old_entry:
+                continue
+            fp = old_entry.get("filepath")
+            if fp:
+                self._dirty_files.add(fp)
+                self._woke_names.setdefault(fp, set()).add(cache_key[1])
+                woke += 1
+        if woke:
+            self.logger.info("  [CACHE-SWEEP] requeued %d stale cached failures", woke)
+        return woke > 0
+
     def _invalidate_entry(self, cache_key):
         """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None.
 
@@ -2488,6 +2629,9 @@ class HDDController:
             blockers = entry.get("blockers", set())
             for b in blockers:
                 self._blocked_by.get(b, set()).discard(cache_key)
+                wake_key = self._static_import_wake_key(b)
+                if wake_key and wake_key != b:
+                    self._blocked_by.get(wake_key, set()).discard(cache_key)
             self.logger.debug(
                 f"    [CACHE-INVAL] '{cache_key}': entry removed (was blocked by {blockers})"
             )
@@ -2503,12 +2647,13 @@ class HDDController:
         ]
         all_blocked = set()
         hits = []
-        matched_blocker_keys = set()
+        matched_keys_by_cache = {}
         for key in keys:
             blocked = self._blocked_by.pop(key, set())
             if blocked:
                 hits.append(f"{key}→{len(blocked)}names")
-                matched_blocker_keys.add(key)
+            for cache_key in blocked:
+                matched_keys_by_cache.setdefault(cache_key, set()).add(key)
             all_blocked |= blocked
 
         fully_woken = set()
@@ -2519,9 +2664,23 @@ class HDDController:
                 continue
 
             old_blockers = entry.get("blockers", set())
-            remaining = old_blockers - matched_blocker_keys
+            matched_keys = matched_keys_by_cache.get(cache_key, set())
+            matched_blockers = {
+                blocker for blocker in old_blockers
+                if blocker in matched_keys or self._static_import_wake_key(blocker) in matched_keys
+            }
+            remaining = old_blockers - matched_blockers
+            live_remaining, _ = self._filter_live_blockers(
+                cache_key[1], remaining, entry_filepath=entry.get("filepath")
+            )
+            remaining = set(live_remaining)
 
             if remaining:
+                for blocker in old_blockers - remaining:
+                    self._blocked_by.get(blocker, set()).discard(cache_key)
+                    wake_key = self._static_import_wake_key(blocker)
+                    if wake_key and wake_key != blocker:
+                        self._blocked_by.get(wake_key, set()).discard(cache_key)
                 entry["blockers"] = remaining
                 partially_woken.add(cache_key)
             else:

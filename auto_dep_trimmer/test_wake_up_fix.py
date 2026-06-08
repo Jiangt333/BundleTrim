@@ -59,143 +59,85 @@ def _make_controller():
 _TMPDIRS = []
 
 
-def test_partial_wake_up():
-    """
-    Simulate the ArrowDtype bug scenario.
-    """
-    ctrl = _make_controller()
-    # Enable INFO logging to see WAKE messages
-    ctrl.logger.setLevel(logging.DEBUG)
+def _write(path, source):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(source)
 
-    # Setup: a cache entry for (__init__.py, "ArrowDtype") with 4 blockers
-    init_py = os.path.join(ctrl._tmpdir, "pandas", "__init__.py")
-    cache_key = (init_py, "ArrowDtype")
 
-    blocker_keys = [
-        "<static-import>:pandas._testing.ArrowDtype",
-        "<static-import>:pandas.core.reshape.merge.ArrowDtype",
-        "<static-import>:pandas.io.json._json.ArrowDtype",
-        "<static-import>:pandas.io.parsers.base_parser.ArrowDtype",
-    ]
-
-    blockers = set(blocker_keys)
-    ctrl._failure_entries[cache_key] = {
-        "blockers": blockers,
-        "epoch": 4,
-        "filepath": init_py,
+def _setup_pandas_arrow_static_imports(ctrl):
+    root = ctrl._tmpdir
+    pandas_dir = os.path.join(root, "pandas")
+    init_py = os.path.join(pandas_dir, "__init__.py")
+    importers = {
+        "pandas._testing": os.path.join(pandas_dir, "_testing.py"),
+        "pandas.core.reshape.merge": os.path.join(pandas_dir, "core", "reshape", "merge.py"),
+        "pandas.io.json._json": os.path.join(pandas_dir, "io", "json", "_json.py"),
+        "pandas.io.parsers.base_parser": os.path.join(pandas_dir, "io", "parsers", "base_parser.py"),
     }
-    for bk in blocker_keys:
-        ctrl._blocked_by.setdefault(bk, set()).add(cache_key)
+    _write(init_py, "from pandas.core.api import ArrowDtype\n")
+    for fpath in importers.values():
+        _write(fpath, "from pandas import ArrowDtype\n")
 
-    print("=== Initial state ===")
-    print(f"_failure_entries: {list(ctrl._failure_entries.keys())}")
-    for bk in sorted(blocker_keys):
-        print(f"  _blocked_by[{bk}] = {ctrl._blocked_by.get(bk, set())}")
-    print()
+    ctrl.library_paths = [pandas_dir]
+    ctrl._package_roots = {"pandas": pandas_dir}
+    ctrl._build_cross_imports([init_py, *importers.values()])
+    return init_py, importers
 
-    # --- Wake-up 1: _testing removes ArrowDtype ---
-    print("=== Wake-up 1: _testing removes ArrowDtype ===")
+
+def test_partial_wake_up():
+    """Resolved static blockers should wake one-by-one using real import edges."""
+    ctrl = _make_controller()
+    ctrl.logger.setLevel(logging.DEBUG)
+    init_py, importers = _setup_pandas_arrow_static_imports(ctrl)
+
+    cache_key = (init_py, "ArrowDtype")
+    blockers = ctrl._build_blockers(
+        "ArrowDtype", init_py, "ImportError: cannot import name 'ArrowDtype'"
+    )
+    ctrl._cache_failure_entry(cache_key, blockers, init_py, epoch=4)
+    assert len(blockers) == 4
+
+    _write(importers["pandas._testing"], "pass\n")
+    ctrl._invalidate_source_caches(importers["pandas._testing"])
     ctrl._wake_up_blocked("pandas._testing", "ArrowDtype")
 
-    # After wake-up 1: entry should STILL be in _failure_entries (partial wake)
-    still_in_cache = cache_key in ctrl._failure_entries
-    print(f"Entry still in _failure_entries: {still_in_cache}")
-    if still_in_cache:
-        remaining = ctrl._failure_entries[cache_key]["blockers"]
-        print(f"Remaining blockers ({len(remaining)}): {sorted(remaining)}")
-    print()
-
-    # Check: remaining blockers should be 3 (testing removed, merge/json/parsers remain)
-    assert still_in_cache, (
-        "BUG: cache entry was fully invalidated after wake-up 1! "
-        "Should still have 3 remaining blockers."
-    )
+    assert cache_key in ctrl._failure_entries
     remaining = ctrl._failure_entries[cache_key]["blockers"]
-    assert "<static-import>:pandas._testing.ArrowDtype" not in remaining, (
-        f"Testing blocker should be removed, but remaining={remaining}"
-    )
-    assert len(remaining) == 3, (
-        f"Expected 3 remaining blockers, got {len(remaining)}: {remaining}"
-    )
-    print("✓ Wake-up 1 correctly removed only the _testing blocker\n")
+    assert len(remaining) == 3
+    assert init_py not in ctrl._dirty_files
 
-    # Check _blocked_by state
-    print("_blocked_by state after wake-up 1:")
-    for bk in sorted(blocker_keys):
-        print(f"  _blocked_by[{bk}] = {ctrl._blocked_by.get(bk, 'KEY GONE')}")
-    print()
-
-    # --- Wake-up 2: merge removes ArrowDtype ---
-    print("=== Wake-up 2: merge removes ArrowDtype ===")
+    _write(importers["pandas.core.reshape.merge"], "pass\n")
+    ctrl._invalidate_source_caches(importers["pandas.core.reshape.merge"])
     ctrl._wake_up_blocked("pandas.core.reshape.merge", "ArrowDtype")
 
-    still_in_cache2 = cache_key in ctrl._failure_entries
-    print(f"Entry still in _failure_entries: {still_in_cache2}")
-    if still_in_cache2:
-        remaining2 = ctrl._failure_entries[cache_key]["blockers"]
-        print(f"Remaining blockers ({len(remaining2)}): {sorted(remaining2)}")
-    print()
+    assert cache_key in ctrl._failure_entries
+    remaining = ctrl._failure_entries[cache_key]["blockers"]
+    assert len(remaining) == 2
+    assert init_py not in ctrl._dirty_files
 
-    assert still_in_cache2, (
-        "BUG: cache entry invalidated after wake-up 2! "
-        "Should still have 2 remaining blockers."
-    )
-    remaining2 = ctrl._failure_entries[cache_key]["blockers"]
-    assert "<static-import>:pandas.core.reshape.merge.ArrowDtype" not in remaining2
-    assert len(remaining2) == 2
-
-    # Verify _dirty_files is NOT set (partial wake — not fully resolved yet)
-    assert init_py not in ctrl._dirty_files, (
-        f"BUG: file dirtied before all blockers resolved! _dirty_files={ctrl._dirty_files}"
-    )
-    print("✓ Wake-up 2 correctly removed only the merge blocker")
-    print("✓ __init__.py NOT dirtied (still has 2 blockers)\n")
-
-    # --- Wake-up 3: json._json removes ArrowDtype ---
-    print("=== Wake-up 3: json._json removes ArrowDtype ===")
+    _write(importers["pandas.io.json._json"], "pass\n")
+    ctrl._invalidate_source_caches(importers["pandas.io.json._json"])
     ctrl._wake_up_blocked("pandas.io.json._json", "ArrowDtype")
 
-    still_in_cache3 = cache_key in ctrl._failure_entries
-    remaining3 = ctrl._failure_entries[cache_key]["blockers"] if still_in_cache3 else set()
-    print(f"Remaining blockers: {len(remaining3)}: {sorted(remaining3)}")
-    assert still_in_cache3
-    assert len(remaining3) == 1
-    print("✓ Wake-up 3: 1 blocker remaining\n")
+    assert cache_key in ctrl._failure_entries
+    remaining = ctrl._failure_entries[cache_key]["blockers"]
+    assert len(remaining) == 1
 
-    # --- Wake-up 4: base_parser removes ArrowDtype (LAST blocker) ---
-    print("=== Wake-up 4: base_parser removes ArrowDtype (FINAL) ===")
-    # Pass current_filepath to simulate being called from base_parser.py pruning
+    _write(importers["pandas.io.parsers.base_parser"], "pass\n")
+    ctrl._invalidate_source_caches(importers["pandas.io.parsers.base_parser"])
     ctrl._wake_up_blocked(
         "pandas.io.parsers.base_parser", "ArrowDtype",
-        current_filepath="/tmp/pandas/io/parsers/base_parser.py"
+        current_filepath=importers["pandas.io.parsers.base_parser"],
     )
 
-    # After wake-up 4: entry should be FULLY invalidated
-    still_in_cache4 = cache_key in ctrl._failure_entries
-    print(f"Entry still in _failure_entries: {still_in_cache4}")
-
-    assert not still_in_cache4, (
-        "BUG: cache entry NOT invalidated after all blockers resolved!"
-    )
-    # Check that the file was dirtied for re-processing
-    assert init_py in ctrl._dirty_files, (
-        f"BUG: file NOT dirtied after all blockers resolved! _dirty_files={ctrl._dirty_files}"
-    )
-    assert ctrl._woke_names.get(init_py) == {"ArrowDtype"}, (
-        f"BUG: _woke_names not set! _woke_names={ctrl._woke_names}"
-    )
-    print("✓ All 4 blockers resolved → entry invalidated, file dirtied")
-    print("✓ __init__.py will be re-processed\n")
-
-    # --- Bonus: verify that _blocked_by is clean ---
-    for bk in blocker_keys:
-        assert cache_key not in ctrl._blocked_by.get(bk, set()), (
-            f"Leaked reference in _blocked_by[{bk}]"
-        )
-    print("✓ No leaked references in _blocked_by")
-
-    print("\n=== ALL CHECKS PASSED ===")
-
+    assert cache_key not in ctrl._failure_entries
+    assert init_py in ctrl._dirty_files
+    assert ctrl._woke_names.get(init_py) == {"ArrowDtype"}
+    for blocker in blockers:
+        assert cache_key not in ctrl._blocked_by.get(blocker, set())
+        wake_key = ctrl._static_import_wake_key(blocker)
+        assert cache_key not in ctrl._blocked_by.get(wake_key, set())
 
 def test_cycle_wake_up():
     """
@@ -204,6 +146,13 @@ def test_cycle_wake_up():
     """
     ctrl = _make_controller()
     ctrl.logger.setLevel(logging.DEBUG)
+
+    pkg_core = os.path.join(ctrl._tmpdir, "pkg", "core.py")
+    with open(pkg_core, "w") as f:
+        f.write("class SomeClass:\n    pass\n")
+    ctrl._symbol_graph = type(
+        "FakeSymbolGraph", (), {"live_symbols": {"pkg.core": {"SomeClass"}}}
+    )()
 
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "__init__.py"), "some_import")
     blockers = {
@@ -270,10 +219,25 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
     cache_key = (provider_init, "Foo")
     ctrl._cache_failure_entry(cache_key, blockers, provider_init, epoch=0)
 
-    assert blockers == {"<static-import>:consumer.Bar"}
+    expected = ctrl._static_import_blocker_id("consumer", "provider", "Foo", "Bar")
+    assert blockers == {expected}
+    assert ctrl._blocked_by.get("<static-import>:consumer.Bar") == {cache_key}
     alive, reason = ctrl._blockers_still_alive("Foo", blockers, entry_filepath=provider_init)
     assert alive is True
     assert "Bar" in reason
+
+    other_dir = os.path.join(root, "other")
+    os.makedirs(other_dir, exist_ok=True)
+    other_init = os.path.join(other_dir, "__init__.py")
+    with open(other_init, "w") as f:
+        f.write("def Foo():\n    return 2\n")
+    ctrl.library_paths.append(other_dir)
+    ctrl._package_roots["other"] = other_dir
+    with open(consumer_init, "w") as f:
+        f.write("from other import Foo as Bar\n")
+    ctrl._invalidate_source_caches(consumer_init)
+    alive_after_retarget, _ = ctrl._blockers_still_alive("Foo", blockers, entry_filepath=provider_init)
+    assert alive_after_retarget is False
 
     with open(consumer_init, "w") as f:
         f.write("pass\n")
