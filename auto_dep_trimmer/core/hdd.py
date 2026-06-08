@@ -1012,7 +1012,6 @@ class HDDController:
             # but fail on another, causing misleading "success" that later
             # triggers full rollback.
             env.setdefault("PYTHONHASHSEED", "0")
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
             ret = subprocess.run(
                 [sys.executable, self.target_script],
                 stdout=subprocess.PIPE,
