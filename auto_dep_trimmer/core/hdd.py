@@ -1480,6 +1480,7 @@ class HDDController:
                     saved[s] = (pl, idx, cur)
 
             # Apply and test
+            before_defs_for_wake = self._defined_names_for_wake(tree)
             actually_modified = _apply_name_bundle_removal(
                 tree, name, bundle_stmts, bundle_names,
                 def_names, stmt_location, all_stmts,
@@ -1498,12 +1499,14 @@ class HDDController:
                 self._record_stmt_attempt(stmt, removed=True, name=name)
                 made_progress = True
                 module = self._resolve_current_module_name(filepath)
-                try:
-                    self._wake_up_blocked(module, name, current_filepath=filepath)
-                except Exception as e:
-                    self.logger.warning(
-                        f"    [DA-HDD-FAST] _wake_up_blocked failed: {e}"
-                    )
+                self._wake_removed_defined_names(
+                    module,
+                    before_defs_for_wake,
+                    tree,
+                    candidate_names=bundle_names,
+                    current_filepath=filepath,
+                    context="DA-HDD-FAST",
+                )
 
                 # Re-scan for newly-unblocked bundle=0 import aliases
                 # (names that depended on what we just removed are now free)
@@ -1740,6 +1743,7 @@ class HDDController:
                         saved[s] = (parent_list, idx, cur)
 
                 # Apply removal
+                before_defs_for_wake = self._defined_names_for_wake(tree)
                 actually_modified = _apply_name_bundle_removal(
                     tree, name, bundle_stmts, bundle_names,
                     def_names, stmt_location, all_stmts,
@@ -1770,14 +1774,16 @@ class HDDController:
                     else:
                         # non-import: full stmt replacement, mark all affected
                         dirty_sids |= all_sids
-                    # Wake up: names blocked by this symbol can now be retried
+                    # Wake up: names blocked by removed symbols can now be retried.
                     module = self._resolve_current_module_name(filepath)
-                    try:
-                        self._wake_up_blocked(module, name, current_filepath=filepath)
-                    except Exception as e:
-                        self.logger.warning(
-                            f"    [WAKE] _wake_up_blocked({module}, {name}) failed: {e}"
-                        )
+                    self._wake_removed_defined_names(
+                        module,
+                        before_defs_for_wake,
+                        tree,
+                        candidate_names=bundle_names,
+                        current_filepath=filepath,
+                        context="DA-HDD",
+                    )
                 else:
                     # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
@@ -1852,6 +1858,7 @@ class HDDController:
 
                 # Step A: try removing the entire import statement
                 original = stmt
+                before_defs_for_wake = self._defined_names_for_wake(root_tree)
                 pass_node = ast.Pass()
                 ast.copy_location(pass_node, original)
                 stmt_list[idx] = pass_node
@@ -1863,6 +1870,15 @@ class HDDController:
                         f"{self._stmt_desc(original)} in {os.path.basename(filepath)}"
                     )
                     made_progress = True
+                    module = self._resolve_current_module_name(filepath)
+                    self._wake_removed_defined_names(
+                        module,
+                        before_defs_for_wake,
+                        root_tree,
+                        candidate_names=None,
+                        current_filepath=filepath,
+                        context="import-DD-entire",
+                    )
                     restart = True
                     break
 
@@ -1876,12 +1892,22 @@ class HDDController:
                     j = len(stmt.names) - 1
                     alias_progress = False
                     while j >= 0 and len(stmt.names) > 1:
+                        before_defs_for_wake = self._defined_names_for_wake(root_tree)
                         removed = stmt.names.pop(j)
                         ast.fix_missing_locations(root_tree)
                         if self._write_tree(root_tree, filepath) and self._test():
                             self.logger.info(
                                 f"    [DA-HDD import DD] Removed alias '%s' in %s",
                                 removed.name, os.path.basename(filepath),
+                            )
+                            module = self._resolve_current_module_name(filepath)
+                            self._wake_removed_defined_names(
+                                module,
+                                before_defs_for_wake,
+                                root_tree,
+                                candidate_names={removed.asname or removed.name},
+                                current_filepath=filepath,
+                                context="import-DD-alias",
                             )
                             alias_progress = True
                         else:
@@ -2413,6 +2439,43 @@ class HDDController:
         if os.path.isdir(candidate):
             return os.path.join(candidate, "__init__.py")
         return candidate + ".py"
+
+    def _defined_names_for_wake(self, tree):
+        try:
+            def_names, _, _, _, _ = _build_unified_def_use(tree)
+        except Exception as e:
+            self.logger.debug("[WAKE-MULTI] failed to collect defined names: %s", e)
+            return set()
+        names = set()
+        for defined in def_names.values():
+            names.update(n for n in defined if n not in {"__all__", "*"})
+        return names
+
+    def _wake_removed_defined_names(
+        self, module, before_defs, tree, candidate_names=None, current_filepath=None, context=""
+    ):
+        after_defs = self._defined_names_for_wake(tree)
+        removed = set(before_defs) - after_defs
+        if candidate_names is not None:
+            candidate_names = {n for n in candidate_names if n not in {"__all__", "*"}}
+            removed &= candidate_names
+        if not removed:
+            return
+
+        names = sorted(removed)
+        label = f"{context} " if context else ""
+        self.logger.info(
+            "    [WAKE-MULTI] %smodule=%s removed_defs=%s",
+            label, module, ", ".join(names[:20]),
+        )
+        for removed_name in names:
+            try:
+                self._wake_up_blocked(module, removed_name, current_filepath=current_filepath)
+            except Exception as e:
+                self.logger.warning(
+                    "    [WAKE-MULTI] _wake_up_blocked(%s, %s) failed: %s",
+                    module, removed_name, e,
+                )
 
     def _invalidate_entry(self, cache_key):
         """Remove a FailureEntry and clean up reverse index.  Returns the old entry or None.

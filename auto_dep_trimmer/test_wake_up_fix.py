@@ -25,6 +25,7 @@ FIX:
 This test directly exercises _wake_up_blocked on a minimally-configured HDDController.
 """
 
+import ast
 import logging
 import os
 import sys
@@ -286,6 +287,98 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
     assert ctrl._woke_names.get(provider_init) == {"Foo"}
 
 
+def _cache_static_blocker(ctrl, entry_filepath, entry_name, blocker_module, blocker_name):
+    cache_key = (entry_filepath, entry_name)
+    blocker = f"<static-import>:{blocker_module}.{blocker_name}"
+    ctrl._failure_entries[cache_key] = {
+        "blockers": {blocker},
+        "epoch": 0,
+        "filepath": entry_filepath,
+    }
+    ctrl._blocked_by.setdefault(blocker, set()).add(cache_key)
+    return cache_key
+
+
+def test_multi_removed_defined_names_wake_each_alias():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+
+    bar_key = _cache_static_blocker(ctrl, provider_init, "Foo", "consumer", "Bar")
+    baz_key = _cache_static_blocker(ctrl, provider_init, "Qux", "consumer", "Baz")
+
+    before_tree = ast.parse("from provider import Foo as Bar, Qux as Baz\n")
+    after_tree = ast.parse("pass\n")
+    before_defs = ctrl._defined_names_for_wake(before_tree)
+
+    ctrl._wake_removed_defined_names(
+        "consumer", before_defs, after_tree, current_filepath=consumer_init, context="test"
+    )
+
+    assert bar_key not in ctrl._failure_entries
+    assert baz_key not in ctrl._failure_entries
+    assert provider_init in ctrl._dirty_files
+    assert ctrl._woke_names.get(provider_init) == {"Foo", "Qux"}
+
+
+def test_removed_defined_names_does_not_wake_when_name_still_defined():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+
+    cache_key = _cache_static_blocker(ctrl, provider_init, "Foo", "consumer", "Bar")
+
+    before_tree = ast.parse("from provider import Foo as Bar\n")
+    after_tree = ast.parse("Bar = None\n")
+    before_defs = ctrl._defined_names_for_wake(before_tree)
+
+    ctrl._wake_removed_defined_names(
+        "consumer", before_defs, after_tree, current_filepath=consumer_init, context="test"
+    )
+
+    assert cache_key in ctrl._failure_entries
+    assert provider_init not in ctrl._dirty_files
+    assert ctrl._blocked_by.get("<static-import>:consumer.Bar") == {cache_key}
+
+
+def test_removed_defined_names_candidate_filter_prevents_unrelated_wake():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+
+    a_key = _cache_static_blocker(ctrl, provider_init, "ProviderA", "consumer", "A")
+    b_key = _cache_static_blocker(ctrl, provider_init, "ProviderB", "consumer", "B")
+
+    before_tree = ast.parse("A = 1\nB = 2\n")
+    after_tree = ast.parse("pass\npass\n")
+    before_defs = ctrl._defined_names_for_wake(before_tree)
+
+    ctrl._wake_removed_defined_names(
+        "consumer", before_defs, after_tree,
+        candidate_names={"A"}, current_filepath=consumer_init, context="test"
+    )
+
+    assert a_key not in ctrl._failure_entries
+    assert b_key in ctrl._failure_entries
+    assert ctrl._blocked_by.get("<static-import>:consumer.B") == {b_key}
+    assert ctrl._woke_names.get(provider_init) == {"ProviderA"}
+
+
 def test_cached_failure_uses_global_epoch_threshold():
     ctrl = _make_controller()
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
@@ -373,6 +466,14 @@ if __name__ == "__main__":
     try:
         test_partial_wake_up()
         test_cycle_wake_up()
+        test_static_import_alias_uses_local_name_for_blocker_and_wake()
+        test_multi_removed_defined_names_wake_each_alias()
+        test_removed_defined_names_does_not_wake_when_name_still_defined()
+        test_removed_defined_names_candidate_filter_prevents_unrelated_wake()
+        test_cached_failure_uses_global_epoch_threshold()
+        test_cached_failure_force_retries_after_global_epoch_threshold()
+        test_cached_failure_retries_immediately_when_blocker_dead()
+        test_cached_failure_conservative_uses_same_global_epoch_rule()
     finally:
         for d in _TMPDIRS:
             shutil.rmtree(d, ignore_errors=True)
