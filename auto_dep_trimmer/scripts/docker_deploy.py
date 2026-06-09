@@ -358,6 +358,94 @@ def copy_code_from_image(image_tag: str, output_dir: str) -> None:
         subprocess.run(_docker_cmd(["docker", "rm", container_id]), capture_output=True)
 
 
+def image_tag_variant(image_tag: str, suffix: str) -> str:
+    """Return a sibling image tag, e.g. repo:ts -> repo-suffix:ts."""
+    if ":" in image_tag:
+        repo, tag = image_tag.rsplit(":", 1)
+        return f"{repo}-{suffix}:{tag}"
+    return f"{image_tag}-{suffix}"
+
+
+def prepare_final_build_context(trimmed_task_dir: str) -> str:
+    """Build context for the final Lambda image from a trimmed /var/task copy."""
+    ctx_dir = tempfile.mkdtemp(prefix="agent_slicer_final_")
+    app_dst = os.path.join(ctx_dir, "app")
+    shutil.copytree(trimmed_task_dir, app_dst, symlinks=False)
+    print(f"[INFO] 最终镜像 build context: {ctx_dir}")
+    return ctx_dir
+
+
+def run_trim_container(runner_image_tag: str, output_dir: str, app_basename: str,
+                       deploy_ts: str, trim_flags: str = "") -> tuple[int, str]:
+    """Run trimming in a normal container and stream/copy logs to a host directory."""
+    log_dir = os.path.join(os.path.dirname(output_dir), "trim_log")
+    live_log_dir = os.path.join(log_dir, f"live_{app_basename}_{deploy_ts}")
+    os.makedirs(live_log_dir, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
+
+    safe_app = re.sub(r"[^A-Za-z0-9_.-]", "_", app_basename)
+    container_name = f"autotrim_{safe_app}_{deploy_ts}".replace(":", "_")
+    subprocess.run(_docker_cmd(["docker", "rm", "-f", container_name]),
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+    trim_script = """
+set -o pipefail
+mkdir -p /host_logs /opt/auto_dep_trimmer/log
+cd /opt/auto_dep_trimmer
+echo "[AUTO_TRIMMER] live logs: /host_logs"
+(
+    while [ ! -f "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" ]; do sleep 1; done
+    tail -n +1 -F "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" > /host_logs/auto_trimmer_steps.live.log
+) &
+steps_tail_pid=$!
+(
+    while ! ls /opt/auto_dep_trimmer/log/trim_*.log >/dev/null 2>&1; do sleep 1; done
+    tail -n +1 -F /opt/auto_dep_trimmer/log/trim_*.log > /host_logs/trim_detail.live.log
+) &
+detail_tail_pid=$!
+set +e
+python -u main.py --target-dir "${LAMBDA_TASK_ROOT}" ${TRIM_FLAGS} 2>&1 | tee /host_logs/autotrim_console.log
+status=${PIPESTATUS[0]}
+set -e
+kill "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
+wait "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
+echo "${status}" > "${LAMBDA_TASK_ROOT}/autotrim_exit_code"
+echo "${status}" > /host_logs/autotrim_exit_code
+cp /opt/auto_dep_trimmer/log/trim_*.log "${LAMBDA_TASK_ROOT}/" 2>/dev/null || true
+cp /opt/auto_dep_trimmer/log/trim_*.log /host_logs/ 2>/dev/null || true
+cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
+if [ "${status}" -ne 0 ]; then
+    echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to /host_logs."
+fi
+exit "${status}"
+""".strip()
+
+    cmd = _docker_cmd([
+        "docker", "run",
+        "--name", container_name,
+        "--entrypoint", "/bin/bash",
+        "-e", f"TRIM_FLAGS={trim_flags}",
+        "-v", f"{live_log_dir}:/host_logs",
+        runner_image_tag,
+        "-lc", trim_script,
+    ])
+
+    print(f"[INFO] Docker run 瘦身: {runner_image_tag}")
+    print(f"[INFO] 实时瘦身日志目录: {live_log_dir}")
+    ret = subprocess.run(cmd, check=False).returncode
+
+    try:
+        subprocess.run(
+            _docker_cmd(["docker", "cp", f"{container_name}:/var/task/.", output_dir]),
+            check=True,
+        )
+        print(f"[INFO] 瘦身后 /var/task 已提取到: {output_dir}")
+    finally:
+        subprocess.run(_docker_cmd(["docker", "rm", container_name]), capture_output=True)
+
+    return ret, live_log_dir
+
+
 def read_trim_exit_code_from_image(image_tag: str) -> int | None:
     """读取 Dockerfile.trimmed 写入的瘦身退出码；无标记时返回 None。"""
     container_id = subprocess.check_output(
@@ -622,41 +710,60 @@ def main():
         build_log_dir = os.path.join(os.path.dirname(output_dir), "trim_log")
         build_log_path = os.path.join(build_log_dir, f"{app_basename}_{deploy_ts}_docker_build.log")
 
+    final_ctx_dir = None
     try:
         # 5. 检测系统依赖
         extra_run = detect_os_deps(app_dir)
 
-        # 6. 构建 Docker 镜像（瘦身在 Docker 内执行）
-        try:
+        if args.skip_trim:
+            # 6. baseline 仍然直接构建最终镜像。
             build_docker_image(ctx_dir, image_tag, dockerfile, extra_run, trim_flags,
                                app_name=app_basename, no_cache=args.no_cache,
                                build_log_path=build_log_path)
-        except subprocess.CalledProcessError:
-            if not args.skip_trim:
+        else:
+            # 6. trim 模式：先构建 runner，再用 docker run 执行瘦身并实时落本地日志。
+            runner_image_tag = image_tag_variant(image_tag, "runner")
+            final_dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.trimmed_final")
+            final_build_log_path = None
+            if build_log_path:
+                final_build_log_path = build_log_path.replace("_docker_build.log", "_final_docker_build.log")
+
+            try:
+                build_docker_image(ctx_dir, runner_image_tag, dockerfile, extra_run, trim_flags,
+                                   app_name=app_basename, no_cache=args.no_cache,
+                                   build_log_path=build_log_path)
+            except subprocess.CalledProcessError:
                 print("\n" + "=" * 60)
-                print("[ERROR] Docker 镜像构建失败，跳过部署。")
+                print("[ERROR] Docker runner 镜像构建失败，跳过部署。")
                 if build_log_path:
                     print(f"[ERROR] Docker build 日志已保存: {build_log_path}")
                 print("=" * 60)
-            raise
+                raise
 
-        # 6.5. 如果 Docker 内瘦身失败，先提取日志到本地，然后停止部署。
-        if not args.skip_trim:
-            trim_exit_code = read_trim_exit_code_from_image(image_tag)
-            if trim_exit_code not in (None, 0):
+            trim_exit_code, live_log_dir = run_trim_container(
+                runner_image_tag, output_dir, app_basename, deploy_ts, trim_flags
+            )
+            fix_output_ownership(output_dir)
+            fix_output_ownership(live_log_dir)
+            save_trim_logs(output_dir, app_basename, deploy_ts)
+
+            if trim_exit_code != 0:
                 print("\n" + "=" * 60)
-                print(f"[ERROR] Docker 内瘦身失败 (exit={trim_exit_code})，正在回传日志到本地。")
-                copy_code_from_image(image_tag, output_dir)
-                save_trim_logs(output_dir, app_basename, deploy_ts)
-                fix_output_ownership(output_dir)
+                print(f"[ERROR] Docker run 瘦身失败 (exit={trim_exit_code})，已回传日志到本地。")
                 if build_log_path:
-                    print(f"[ERROR] Docker build 日志: {build_log_path}")
+                    print(f"[ERROR] Docker runner build 日志: {build_log_path}")
+                print(f"[ERROR] 实时瘦身日志目录: {live_log_dir}")
                 print(f"[ERROR] 调试输出目录: {output_dir}")
-                print("[ERROR] 已跳过 ECR push 和 Lambda 部署。")
+                print("[ERROR] 已跳过最终镜像构建、ECR push 和 Lambda 部署。")
                 print("=" * 60)
                 raise SystemExit(trim_exit_code)
 
-        # 7. 代码回传本地（从镜像中提取瘦身后的代码）
+            final_ctx_dir = prepare_final_build_context(output_dir)
+            build_docker_image(final_ctx_dir, image_tag, final_dockerfile, extra_run, "",
+                               app_name=app_basename, no_cache=args.no_cache,
+                               build_log_path=final_build_log_path)
+
+        # 7. 代码回传本地（从最终镜像中提取代码；trim 模式会覆盖 runner 拷出的中间结果）。
         if not args.skip_local_copy:
             copy_code_from_image(image_tag, output_dir)
 
@@ -727,6 +834,9 @@ def main():
         if not args.keep_buildctx:
             print(f"[INFO] 清理 build context: {ctx_dir}")
             shutil.rmtree(ctx_dir, ignore_errors=True)
+            if final_ctx_dir:
+                print(f"[INFO] 清理 final build context: {final_ctx_dir}")
+                shutil.rmtree(final_ctx_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

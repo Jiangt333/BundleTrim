@@ -517,7 +517,6 @@ def _append_stage_marker(filepath):
 
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
-    CACHE_EPOCH_RETRY_THRESHOLD = 8
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None,
                  symbol_graph=None, risk_profile=None, static_gate=None, strategy="auto"):
         self.logger = logging.getLogger("AutoTrimmer")
@@ -555,6 +554,8 @@ class HDDController:
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
         self._hdd_epoch = 0                            # global oracle-verified progress counter
+        self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
+        self._sweep_last_epoch = 0                     # _hdd_epoch value at last sweep
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -2239,27 +2240,42 @@ class HDDController:
         return entry
 
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
-        """Skip cached failures until blockers disappear or enough global progress occurred."""
+        """Skip cached failures when no global progress has occurred since they were cached.
+
+        Convergence logic: if any successful removal happened after this entry
+        was cached (epoch advanced), allow retry immediately; otherwise skip.
+        """
+        stored_epoch = entry.get("epoch", self._hdd_epoch)
+        has_progress = self._hdd_epoch > stored_epoch
+
         alive, reason = self._blockers_still_alive(
             name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
         )
         if alive:
-            stored_epoch = entry.get("epoch", self._hdd_epoch)
-            epochs_stale = max(0, self._hdd_epoch - stored_epoch)
-            if epochs_stale < self.CACHE_EPOCH_RETRY_THRESHOLD:
+            if not has_progress:
                 self.logger.info(
                     f"    [CACHE] Skipping '{name}' in "
                     f"{os.path.basename(filepath)}:{lineno} "
-                    f"(reason: {reason}, global_epoch={self._hdd_epoch}/"
-                    f"{stored_epoch}, stale_global={epochs_stale})"
+                    f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch})"
                 )
                 return True
             self.logger.info(
-                f"    [CACHE-EPOCH] '{name}' stale {epochs_stale} global epochs → force retry"
+                f"    [CACHE-RETRY] '{name}' epoch advanced ({stored_epoch}→{self._hdd_epoch}) → force retry"
             )
             self._invalidate_entry(cache_key)
             return False
 
+        # Blockers gone (all-dead or blocker=0).
+        if not has_progress:
+            self.logger.info(
+                f"    [CACHE] Skipping '{name}' in "
+                f"{os.path.basename(filepath)}:{lineno} "
+                f"(reason: blockers gone, epoch={self._hdd_epoch}/{stored_epoch}, no progress)"
+            )
+            return True
+        self.logger.info(
+            f"    [CACHE-RETRY] '{name}' blockers gone, epoch advanced ({stored_epoch}→{self._hdd_epoch}) → force retry"
+        )
         self._invalidate_entry(cache_key)
         return False
 
@@ -2583,7 +2599,30 @@ class HDDController:
                 )
 
     def _sweep_unblocked_failures(self):
-        """Revisit completed files whose cached blockers have disappeared on disk."""
+        """Revisit completed files whose cached blockers have disappeared on disk.
+
+        Uses convergence-based stagnation tracking: requeue entries with dead
+        blockers only when global progress is being made.  After 3 consecutive
+        sweeps with no progress, stops to prevent infinite loops.
+        """
+        # 1. Track global stagnation
+        if self._hdd_epoch > self._sweep_last_epoch:
+            self._sweep_stagnation = 0
+            self._sweep_last_epoch = self._hdd_epoch
+        else:
+            self._sweep_stagnation += 1
+
+        if self._sweep_stagnation >= 3:
+            if self._failure_entries:
+                self.logger.info(
+                    "  [CACHE-SWEEP] %d consecutive stagnant sweeps → stop "
+                    "(epoch=%d, last_progress_epoch=%d, %d cached failures remain)",
+                    self._sweep_stagnation, self._hdd_epoch,
+                    self._sweep_last_epoch, len(self._failure_entries),
+                )
+            return False
+
+        # 2. Normal sweep — requeue entries whose blockers are all dead
         woke = 0
         for cache_key, entry in list(self._failure_entries.items()):
             blockers = entry.get("blockers", set())

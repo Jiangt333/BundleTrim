@@ -28,32 +28,7 @@ RUN case "${APPNAME}" in \
 COPY auto_dep_trimmer/ /opt/auto_dep_trimmer/
 RUN pip install "coverage>=6.3"
 
-# 6) 在 Docker 构建时执行瘦身（修改 ${LAMBDA_TASK_ROOT} 中的依赖库）。
-#    即使瘦身失败也先保存日志和退出码；部署脚本会回传日志后停止部署。
-RUN cd /opt/auto_dep_trimmer && \
-    set +e; \
-    python main.py --target-dir ${LAMBDA_TASK_ROOT} ${TRIM_FLAGS}; \
-    status=$?; \
-    set -e; \
-    echo "${status}" > ${LAMBDA_TASK_ROOT}/autotrim_exit_code; \
-    cp /opt/auto_dep_trimmer/log/trim_*.log ${LAMBDA_TASK_ROOT}/ 2>/dev/null || true; \
-    if [ "${status}" -ne 0 ]; then \
-        echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to ${LAMBDA_TASK_ROOT}."; \
-    fi
-
-# 6.6) 瘦身后用 lambda_function.py 替换 lambda.py（AWS 入口文件覆盖瘦身入口）
-RUN if [ -f ${LAMBDA_TASK_ROOT}/lambda_function.py ]; then \
-        cp ${LAMBDA_TASK_ROOT}/lambda_function.py ${LAMBDA_TASK_ROOT}/lambda.py && \
-        rm ${LAMBDA_TASK_ROOT}/lambda_function.py; \
-    fi
-
-# 7) 清理瘦身中间产物 + 工具源码（保留日志文件和 __pycache__）
-RUN rm -rf ${LAMBDA_TASK_ROOT}/*.origbak \
-           ${LAMBDA_TASK_ROOT}/*/*.origbak \
-           ${LAMBDA_TASK_ROOT}/*/*/*.origbak \
-           ${LAMBDA_TASK_ROOT}/.autotrim_* \
-           ${LAMBDA_TASK_ROOT}/lambda_autotrim_entry.py \
-           ${LAMBDA_TASK_ROOT}/reachable_library_context.json \
-           /opt/auto_dep_trimmer
+# 6) Runner 镜像只准备 Docker 内瘦身环境；实际瘦身由部署脚本用
+#    docker run 执行，这样可以挂载本地日志目录并实时保存日志。
 
 CMD [ "lambda.handler" ]
