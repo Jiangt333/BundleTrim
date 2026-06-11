@@ -2240,42 +2240,39 @@ class HDDController:
         return entry
 
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
-        """Skip cached failures when no global progress has occurred since they were cached.
+        """Skip cached failures whose blockers are still alive.
 
-        Convergence logic: if any successful removal happened after this entry
-        was cached (epoch advanced), allow retry immediately; otherwise skip.
+        Retries happen via three mechanisms:
+        1. WAKE-MULTI: precise wake when a blocker symbol is removed
+        2. Epoch fallback: force retry after 5 epochs of progress (handles stale blockers)
+        3. Sweep: final pass rechecks entries with blockers gone or blocker=0
         """
         stored_epoch = entry.get("epoch", self._hdd_epoch)
-        has_progress = self._hdd_epoch > stored_epoch
+        epochs_stale = max(0, self._hdd_epoch - stored_epoch)
+        enough_progress = epochs_stale >= 5
 
         alive, reason = self._blockers_still_alive(
             name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
         )
         if alive:
-            if not has_progress:
+            if not enough_progress:
                 self.logger.info(
                     f"    [CACHE] Skipping '{name}' in "
                     f"{os.path.basename(filepath)}:{lineno} "
-                    f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch})"
+                    f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch}, "
+                    f"stale={epochs_stale})"
                 )
                 return True
+            # Epoch fallback: enough progress made, force retry even if blockers
+            # still reported alive (blockers may be stale due to static analysis).
             self.logger.info(
-                f"    [CACHE-RETRY] '{name}' epoch advanced ({stored_epoch}→{self._hdd_epoch}) → force retry"
+                f"    [CACHE-RETRY] '{name}' stale {epochs_stale} epochs "
+                f"({stored_epoch}→{self._hdd_epoch}) → force retry"
             )
             self._invalidate_entry(cache_key)
             return False
 
-        # Blockers gone (all-dead or blocker=0).
-        if not has_progress:
-            self.logger.info(
-                f"    [CACHE] Skipping '{name}' in "
-                f"{os.path.basename(filepath)}:{lineno} "
-                f"(reason: blockers gone, epoch={self._hdd_epoch}/{stored_epoch}, no progress)"
-            )
-            return True
-        self.logger.info(
-            f"    [CACHE-RETRY] '{name}' blockers gone, epoch advanced ({stored_epoch}→{self._hdd_epoch}) → force retry"
-        )
+        # Blockers gone — retry immediately via fast-path (_woke_names).
         self._invalidate_entry(cache_key)
         return False
 
@@ -2622,39 +2619,46 @@ class HDDController:
                 )
             return False
 
-        # 2. Normal sweep — requeue entries whose blockers are all dead
+        # 2. Sweep cached failures whose blockers have disappeared.
+        # Only requeue entries where blockers are gone or blocker=0.
+        # Entries with live blockers are left for epoch fallback retry.
         woke = 0
+        skipped_alive = 0
         for cache_key, entry in list(self._failure_entries.items()):
             blockers = entry.get("blockers", set())
-            if not blockers:
-                continue
-            live, dead = self._filter_live_blockers(
-                cache_key[1], blockers, entry_filepath=entry.get("filepath")
-            )
-            if live:
-                if set(live) != blockers:
-                    for blocker in blockers - set(live):
-                        self._blocked_by.get(blocker, set()).discard(cache_key)
-                        wake_key = self._static_import_wake_key(blocker)
-                        if wake_key and wake_key != blocker:
-                            self._blocked_by.get(wake_key, set()).discard(cache_key)
-                    entry["blockers"] = set(live)
-                continue
 
-            self.logger.info(
-                "    [CACHE-SWEEP] '%s' blockers gone after disk refresh -> %s",
-                cache_key[1], ", ".join(dead),
-            )
+            if not blockers:
+                # blocker=0: no specific blocker found, but may become
+                # removable after other changes.  Requeue for retry.
+                self.logger.info(
+                    "    [CACHE-SWEEP] '%s' blocker=0 -> requeue for retry",
+                    cache_key[1],
+                )
+            else:
+                # Check if blockers are still alive
+                alive, reason = self._blockers_still_alive(
+                    cache_key[1], blockers, entry_filepath=entry.get("filepath")
+                )
+                if alive:
+                    skipped_alive += 1
+                    continue
+                self.logger.info(
+                    "    [CACHE-SWEEP] '%s' blockers gone -> requeue for retry",
+                    cache_key[1],
+                )
+
             old_entry = self._invalidate_entry(cache_key)
-            if not old_entry:
-                continue
-            fp = old_entry.get("filepath")
-            if fp:
-                self._dirty_files.add(fp)
-                self._woke_names.setdefault(fp, set()).add(cache_key[1])
-                woke += 1
+            if old_entry:
+                fp = old_entry.get("filepath")
+                if fp:
+                    self._dirty_files.add(fp)
+                    self._woke_names.setdefault(fp, set()).add(cache_key[1])
+                    woke += 1
         if woke:
-            self.logger.info("  [CACHE-SWEEP] requeued %d stale cached failures", woke)
+            self.logger.info(
+                "  [CACHE-SWEEP] requeued %d entries (skipped %d with live blockers)",
+                woke, skipped_alive,
+            )
         return woke > 0
 
     def _invalidate_entry(self, cache_key):

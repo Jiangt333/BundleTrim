@@ -11,10 +11,12 @@ COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 # 的 /var/task 中完成安装和瘦身，这里不再 pip install requirements。
 RUN ${EXTRA_RUN}
 
-# 按应用名安装额外运行时数据/模型（与 runner 阶段保持一致）。
+# 按应用名安装额外运行时数据/模型。
+# 注意：textblob 的 nltk_data 已在 runner 阶段下载并包含在 COPY 中，
+# 无需再运行 install.py（瘦身后 nltk.download 已被删除）。
 RUN case "${APPNAME}" in \
         spacy*)      pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl ;; \
-        textblob*)   python ${LAMBDA_TASK_ROOT}/install.py ;; \
+        textblob*)   echo "nltk_data already copied from runner stage" ;; \
         chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
         ffmpeg*)     /var/task/install_ffmpeg_centos.sh ;; \
     esac
