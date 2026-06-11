@@ -1,6 +1,7 @@
 # 忽略 benchmark 文件夹
 auto_dep_trimmer_benchmark/
 *benchmark*/
+venv/
 .env
 /log
 # 忽略超大日志文件（超过 GitHub 100MB 限制）
