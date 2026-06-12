@@ -515,6 +515,73 @@ def _append_stage_marker(filepath):
     append_stage_marker_to_file(filepath, "DA-HDD")
 
 
+def build_name_dependents_from_symbol_graph(symbol_graph):
+    """Build alias-aware reverse name dependencies from a LibrarySymbolGraph.
+
+    The returned graph is keyed by local binding identity:
+      dependency (module, name) -> dependents {(module, name), ...}
+
+    It intentionally preserves import/re-export layers instead of resolving
+    every name to its canonical origin.  That keeps sibling imports separate:
+    deleting ``a.X`` should not be blocked by ``b.B`` just because both import
+    ``origin.X``.
+    """
+    dependents = {}
+    edge_types = {}
+    nodes = set()
+    if not symbol_graph:
+        return dependents, edge_types, nodes
+
+    def _valid(node):
+        mod, name = node
+        return bool(mod and name and name != "*")
+
+    def _add_edge(dependency, dependent, edge_type):
+        if not (_valid(dependency) and _valid(dependent)):
+            return
+        if dependency == dependent:
+            return
+        nodes.add(dependency)
+        nodes.add(dependent)
+        dependents.setdefault(dependency, set()).add(dependent)
+        edge_types.setdefault((dependency, dependent), set()).add(edge_type)
+
+    for mod_name, info in symbol_graph.module_infos.items():
+        for name in info.providers:
+            nodes.add((mod_name, name))
+
+        # Local references: if a symbol body references a local binding, the
+        # symbol depends on that binding.  Do not resolve imports to origins here.
+        for sym_name, record in info.symbols.items():
+            nodes.add((mod_name, sym_name))
+            for ref_name in record.refs:
+                if ref_name in info.providers or ref_name in info.symbols:
+                    _add_edge((mod_name, ref_name), (mod_name, sym_name), "local-ref")
+
+        # Direct import/re-export edges preserve every alias layer.
+        for local_name, provider in info.providers.items():
+            if (
+                provider.kind == "import_symbol"
+                and provider.module_name
+                and provider.symbol_name
+            ):
+                _add_edge(
+                    (provider.module_name, provider.symbol_name),
+                    (mod_name, local_name),
+                    "import",
+                )
+
+        # Star import edges are only added when the provider's exports are exact.
+        for star_module in info.star_imports:
+            star_info = symbol_graph.module_infos.get(star_module)
+            if not star_info or star_info.all_exports is None or not star_info.all_exports_exact:
+                continue
+            for export_name in symbol_graph.export_names(star_module):
+                _add_edge((star_module, export_name), (mod_name, export_name), "star-import")
+
+    return dependents, edge_types, nodes
+
+
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None,
@@ -548,7 +615,9 @@ class HDDController:
         self._failure_entries: dict[tuple, dict] = {}  # cache_key -> {blockers, epoch, filepath}
         self._blocked_by: dict[str, set[tuple]] = {}   # blocker_id -> {cache_key}
         self._cross_imports: dict[str, dict] = {}      # {target_mod: {importer: {source_name: {local_names}}}}
-        self._referrers_cache: dict | None = None      # built lazily via _get_or_build_referrers
+        self._name_dependents_cache: dict | None = None  # dependency -> dependents, built lazily
+        self._name_dependent_edge_types: dict | None = None
+        self._name_dependent_nodes: set | None = None
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
         self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
@@ -556,6 +625,12 @@ class HDDController:
         self._hdd_epoch = 0                            # global oracle-verified progress counter
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
         self._sweep_last_epoch = 0                     # _hdd_epoch value at last sweep
+        # Epoch fallback config: when enabled, cached failures with live blockers
+        # are force-retried after this many epochs of global progress.
+        # Set to 0 (or env AUTO_TRIMMER_HDD_EPOCH_THRESHOLD=0) to disable.
+        self._epoch_threshold = int(
+            (os.environ.get("AUTO_TRIMMER_HDD_EPOCH_THRESHOLD") or "0").strip() or "0"
+        )
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -2244,110 +2319,94 @@ class HDDController:
 
         Retries happen via three mechanisms:
         1. WAKE-MULTI: precise wake when a blocker symbol is removed
-        2. Epoch fallback: force retry after 5 epochs of progress (handles stale blockers)
+        2. Epoch fallback: force retry after N epochs of progress (if enabled)
         3. Sweep: final pass rechecks entries with blockers gone or blocker=0
-        """
-        stored_epoch = entry.get("epoch", self._hdd_epoch)
-        epochs_stale = max(0, self._hdd_epoch - stored_epoch)
-        enough_progress = epochs_stale >= 5
 
+        Epoch fallback is controlled by self._epoch_threshold (env
+        AUTO_TRIMMER_HDD_EPOCH_THRESHOLD). Set to 0 to disable.
+        """
         alive, reason = self._blockers_still_alive(
             name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
         )
         if alive:
-            if not enough_progress:
+            if self._epoch_threshold > 0:
+                stored_epoch = entry.get("epoch", self._hdd_epoch)
+                epochs_stale = max(0, self._hdd_epoch - stored_epoch)
+                if epochs_stale >= self._epoch_threshold:
+                    self.logger.info(
+                        f"    [CACHE-RETRY] '{name}' stale {epochs_stale} epochs "
+                        f"({stored_epoch}→{self._hdd_epoch}, threshold={self._epoch_threshold}) "
+                        f"→ force retry"
+                    )
+                    self._invalidate_entry(cache_key)
+                    return False
                 self.logger.info(
                     f"    [CACHE] Skipping '{name}' in "
                     f"{os.path.basename(filepath)}:{lineno} "
                     f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch}, "
-                    f"stale={epochs_stale})"
+                    f"stale={epochs_stale}/{self._epoch_threshold})"
                 )
-                return True
-            # Epoch fallback: enough progress made, force retry even if blockers
-            # still reported alive (blockers may be stale due to static analysis).
-            self.logger.info(
-                f"    [CACHE-RETRY] '{name}' stale {epochs_stale} epochs "
-                f"({stored_epoch}→{self._hdd_epoch}) → force retry"
-            )
-            self._invalidate_entry(cache_key)
-            return False
+            else:
+                self.logger.info(
+                    f"    [CACHE] Skipping '{name}' in "
+                    f"{os.path.basename(filepath)}:{lineno} "
+                    f"(reason: {reason})"
+                )
+            return True
 
         # Blockers gone — retry immediately via fast-path (_woke_names).
         self._invalidate_entry(cache_key)
         return False
 
     def _find_root_active_dependents(self, module, name):
-        """Find root live symbols that use (module.name), going upward through referrers.
+        """Find live symbols that depend on the exact local candidate name.
 
-        BFS upward: start from the symbol being deleted, follow referrers
-        (who references this symbol), stop when encountering a live symbol.
-        This is the correct direction — downward from all live symbols
-        would be both slower and unable to module-qualify the match.
+        The candidate identity is always ``(module, name)``.  We deliberately
+        do not resolve it to a canonical origin, because deleting a local
+        import alias/re-export only affects dependents of that local binding,
+        not sibling aliases that import the same origin.
         """
-        if not self._symbol_graph:
+        if not self._symbol_graph or not module or not name:
             return set()
-        referrers = self._get_or_build_referrers()
+        dependents = self._get_or_build_name_dependents()
         roots = set()
         seen = set()
+        queue = [(module, name)]
 
-        # Resolve the starting (module, name) to its canonical target, so the
-        # lookup key matches the keys used when building the referrers index.
-        # Example: ("pandas", "ArrowDtype") → ("pandas.core.api", "ArrowDtype")
-        start = self._resolve_ref_target(module, name)
-        queue = [start]
         while queue:
             cur_mod, cur_name = queue.pop(0)
             if (cur_mod, cur_name) in seen:
                 continue
             seen.add((cur_mod, cur_name))
-            for ref_mod, ref_name in referrers.get((cur_mod, cur_name), set()):
-                if (ref_mod, ref_name) in seen:
+            for dep_mod, dep_name in dependents.get((cur_mod, cur_name), set()):
+                if (dep_mod, dep_name) in seen:
                     continue
-                live_names = self._symbol_graph.live_symbols.get(ref_mod, set())
-                if ref_name in live_names:
-                    roots.add((ref_mod, ref_name))
+                live_names = self._symbol_graph.live_symbols.get(dep_mod, set())
+                if dep_name in live_names:
+                    roots.add((dep_mod, dep_name))
                 else:
-                    queue.append((ref_mod, ref_name))
+                    queue.append((dep_mod, dep_name))
         return roots
 
-    def _get_or_build_referrers(self):
-        """Build and cache reverse index: (module, name) -> {(referrer_module, referrer_name)}."""
-        if self._referrers_cache is not None:
-            return self._referrers_cache
-        referrers = {}
-        for mod_name, info in self._symbol_graph.module_infos.items():
-            for sym_name, record in info.symbols.items():
-                for ref_name in record.refs:
-                    # Resolve which (module, name) the ref_name points to
-                    target = self._resolve_ref_target(mod_name, ref_name, info)
-                    if target:
-                        referrers.setdefault(target, set()).add((mod_name, sym_name))
-        self._referrers_cache = referrers
-        self.logger.info(
-            f"  [REFERRERS] built reverse index: {len(referrers)} symbols "
-            f"with inbound references across {len(self._symbol_graph.module_infos)} modules"
-        )
-        return referrers
+    def _get_or_build_name_dependents(self):
+        """Build and cache reverse local-name dependencies.
 
-    def _resolve_ref_target(self, module, ref_name, info=None):
-        """Resolve a referenced name to its (module, name) definition.
-
-        Follows import_symbol / import_module providers to find the origin.
+        Shape: (dependency_module, dependency_name) -> {(dependent_module, dependent_name)}.
+        This is alias-aware and preserves re-export layers.
         """
-        if info is None:
-            info = self._symbol_graph.module_infos.get(module)
-        if not info:
-            return (module, ref_name)
-        prov = info.providers.get(ref_name)
-        if prov is None:
-            return (module, ref_name)
-        if prov.kind == "import_symbol":
-            if prov.module_name and prov.symbol_name:
-                return (prov.module_name, prov.symbol_name)
-            return (prov.module_name or module, prov.symbol_name or ref_name)
-        if prov.kind == "import_module":
-            return (prov.module_name or module, ref_name)
-        return (module, ref_name)
+        if self._name_dependents_cache is not None:
+            return self._name_dependents_cache
+
+        dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(self._symbol_graph)
+        self._name_dependents_cache = dependents
+        self._name_dependent_edge_types = edge_types
+        self._name_dependent_nodes = nodes
+        edge_count = sum(len(v) for v in dependents.values())
+        self.logger.info(
+            f"  [NAME-DEPS] built local-name dependents: {len(nodes)} nodes, "
+            f"{edge_count} edges across {len(self._symbol_graph.module_infos) if self._symbol_graph else 0} modules"
+        )
+        return dependents
 
     def _blockers_still_alive(self, name, blockers, entry_filepath=None):
         """Check whether old-style blockers still justify skipping a candidate."""
