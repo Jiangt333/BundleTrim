@@ -458,6 +458,125 @@ def test_cached_failure_conservative_uses_same_global_epoch_rule():
     assert cache_key not in ctrl._failure_entries
 
 
+class _FakeSymbolGraph:
+    def __init__(self, live_symbols):
+        self.live_symbols = live_symbols
+        self.module_infos = {}
+
+
+def _setup_self_blocker_datetimes(ctrl, source=None):
+    datetimes_py = os.path.join(ctrl._tmpdir, "pkg", "tools", "datetimes.py")
+    _write(
+        datetimes_py,
+        source
+        or """
+def _assemble_from_unit_mappings(value):
+    return value
+
+to_datetime = _assemble_from_unit_mappings
+""".lstrip(),
+    )
+    ctrl._symbol_graph = _FakeSymbolGraph(
+        {"pkg.tools.datetimes": {"_assemble_from_unit_mappings"}}
+    )
+    ctrl._invalidate_source_caches(datetimes_py)
+    return datetimes_py
+
+
+def test_self_resolvable_same_file_bundle_blocker():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(ctrl)
+    blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+
+    resolved, retry_names, detail = ctrl._self_resolvable_blockers(
+        (datetimes_py, "to_datetime"), {blocker}
+    )
+
+    assert resolved is True
+    assert retry_names == {"to_datetime", "_assemble_from_unit_mappings"}
+    assert detail == "_assemble_from_unit_mappings"
+
+
+def test_self_resolvable_rejects_same_file_non_bundle_blocker():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(
+        ctrl,
+        """
+def _unrelated(value):
+    return value
+
+def to_datetime(value):
+    return value
+""".lstrip(),
+    )
+    ctrl._symbol_graph = _FakeSymbolGraph({"pkg.tools.datetimes": {"_unrelated"}})
+    blocker = "<live>:pkg.tools.datetimes._unrelated"
+
+    resolved, external, _detail = ctrl._self_resolvable_blockers(
+        (datetimes_py, "to_datetime"), {blocker}
+    )
+
+    assert resolved is False
+    assert external == {blocker}
+
+
+def test_self_resolvable_rejects_cross_file_blocker():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(ctrl)
+    other_py = os.path.join(ctrl._tmpdir, "pkg", "other.py")
+    _write(other_py, "def _assemble_from_unit_mappings(value):\n    return value\n")
+    ctrl._symbol_graph = _FakeSymbolGraph(
+        {"pkg.other": {"_assemble_from_unit_mappings"}}
+    )
+    blocker = "<live>:pkg.other._assemble_from_unit_mappings"
+
+    resolved, external, _detail = ctrl._self_resolvable_blockers(
+        (datetimes_py, "to_datetime"), {blocker}
+    )
+
+    assert resolved is False
+    assert external == {blocker}
+
+
+def test_self_resolvable_wake_promotes_partial_to_full_wake():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(ctrl)
+    api_py = os.path.join(ctrl._tmpdir, "pkg", "api.py")
+    _write(api_py, "from pkg.tools.datetimes import to_datetime\n")
+    cache_key = (datetimes_py, "to_datetime")
+    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+    static_blocker = ctrl._static_import_blocker_id(
+        "pkg.api", "pkg.tools.datetimes", "to_datetime", "to_datetime"
+    )
+    ctrl._cache_failure_entry(cache_key, {live_blocker, static_blocker}, datetimes_py)
+
+    ctrl._wake_up_blocked("pkg.api", "to_datetime", current_filepath=api_py)
+
+    assert cache_key not in ctrl._failure_entries
+    assert datetimes_py in ctrl._dirty_files
+    assert ctrl._woke_names[datetimes_py] == {
+        "to_datetime",
+        "_assemble_from_unit_mappings",
+    }
+    assert cache_key not in ctrl._blocked_by.get(live_blocker, set())
+    assert cache_key not in ctrl._blocked_by.get(static_blocker, set())
+
+
+def test_self_resolvable_sweep_does_not_requeue_live_self_blocker():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(ctrl)
+    cache_key = (datetimes_py, "to_datetime")
+    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+    ctrl._cache_failure_entry(cache_key, {live_blocker}, datetimes_py)
+
+    woke = ctrl._sweep_unblocked_failures()
+
+    assert woke is False
+    assert cache_key in ctrl._failure_entries
+    assert datetimes_py not in ctrl._dirty_files
+    assert datetimes_py not in ctrl._woke_names
+
+
 if __name__ == "__main__":
     import shutil
 
@@ -480,6 +599,11 @@ if __name__ == "__main__":
         test_cached_failure_force_retries_after_global_epoch_threshold()
         test_cached_failure_retries_immediately_when_blocker_dead()
         test_cached_failure_conservative_uses_same_global_epoch_rule()
+        test_self_resolvable_same_file_bundle_blocker()
+        test_self_resolvable_rejects_same_file_non_bundle_blocker()
+        test_self_resolvable_rejects_cross_file_blocker()
+        test_self_resolvable_wake_promotes_partial_to_full_wake()
+        test_self_resolvable_sweep_does_not_requeue_live_self_blocker()
     finally:
         for d in _TMPDIRS:
             shutil.rmtree(d, ignore_errors=True)

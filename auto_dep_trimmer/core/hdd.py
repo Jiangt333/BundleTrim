@@ -2293,7 +2293,7 @@ class HDDController:
 
         summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
         self.logger.info(
-            f"    [BLOCKER] '{name}' in {os.path.basename(filepath)} "
+            f"    [BLOCKER] '{name}' in {self._rel_path(filepath)} "
             f"→ {len(blockers)} blockers: {summary}"
         )
         return blockers
@@ -2342,14 +2342,14 @@ class HDDController:
                     return False
                 self.logger.info(
                     f"    [CACHE] Skipping '{name}' in "
-                    f"{os.path.basename(filepath)}:{lineno} "
+                    f"{self._rel_path(filepath)}:{lineno} "
                     f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch}, "
                     f"stale={epochs_stale}/{self._epoch_threshold})"
                 )
             else:
                 self.logger.info(
                     f"    [CACHE] Skipping '{name}' in "
-                    f"{os.path.basename(filepath)}:{lineno} "
+                    f"{self._rel_path(filepath)}:{lineno} "
                     f"(reason: {reason})"
                 )
             return True
@@ -2357,6 +2357,101 @@ class HDDController:
         # Blockers gone — retry immediately via fast-path (_woke_names).
         self._invalidate_entry(cache_key)
         return False
+
+    def _self_resolvable_blockers(self, cache_key, blockers):
+        """Return whether live blockers are all same-file bundle blockers.
+
+        The second return value is retry names when resolvable, otherwise the
+        live blockers that still require an external wake-up.
+        """
+        if not blockers or not isinstance(cache_key, tuple) or len(cache_key) < 2:
+            return False, set(), ""
+
+        filepath, name = cache_key[0], cache_key[1]
+        if not filepath or not name or name == "*" or not os.path.exists(filepath):
+            return False, set(blockers or set()), "unsupported cache key"
+
+        live_blockers, _ = self._filter_live_blockers(
+            name, blockers, entry_filepath=filepath
+        )
+        if not live_blockers:
+            return False, set(), "no live blockers"
+
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+            def_names, use_stmts, _stmt_location, _all_stmts, _class_body_sids = (
+                _build_unified_def_use(tree)
+            )
+        except Exception as e:
+            return False, set(live_blockers), f"def-use unavailable: {e}"
+
+        bundle_cache = {}
+
+        def bundle_for(symbol_name):
+            if symbol_name in bundle_cache:
+                return bundle_cache[symbol_name]
+            defining_sid = None
+            for sid, names in def_names.items():
+                if symbol_name in names:
+                    defining_sid = sid
+                    break
+            if defining_sid is None:
+                bundle_cache[symbol_name] = None
+                return None
+            bundle_stmts, bundle_names = _compute_name_bundle(
+                symbol_name, def_names, use_stmts
+            )
+            if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
+                bundle_cache[symbol_name] = None
+                return None
+            bundle_cache[symbol_name] = (bundle_stmts, bundle_names)
+            return bundle_cache[symbol_name]
+
+        candidate_bundle = bundle_for(name)
+        if candidate_bundle is None:
+            return False, set(live_blockers), "candidate bundle unavailable"
+        _candidate_stmts, candidate_names = candidate_bundle
+
+        retry_names = {name}
+        self_blocker_names = set()
+        external = set()
+        entry_abs = os.path.abspath(filepath)
+
+        for blocker in live_blockers:
+            if not blocker.startswith("<live>:"):
+                external.add(blocker)
+                continue
+
+            sym_id = blocker[len("<live>:"):]
+            parts = sym_id.rsplit(".", 1)
+            if len(parts) != 2:
+                external.add(blocker)
+                continue
+            mod, blocker_name = parts
+            blocker_path = self._module_to_filepath(mod)
+            if not blocker_path or os.path.abspath(blocker_path) != entry_abs:
+                external.add(blocker)
+                continue
+
+            same_bundle = blocker_name in candidate_names
+            if not same_bundle:
+                blocker_bundle = bundle_for(blocker_name)
+                if blocker_bundle is not None:
+                    _blocker_stmts, blocker_names = blocker_bundle
+                    same_bundle = name in blocker_names
+
+            if same_bundle:
+                retry_names.add(blocker_name)
+                self_blocker_names.add(blocker_name)
+            else:
+                external.add(blocker)
+
+        if external or not self_blocker_names:
+            detail = ", ".join(sorted(external)) if external else "no same-bundle blockers"
+            return False, external, detail
+
+        return True, retry_names, ", ".join(sorted(self_blocker_names))
 
     def _find_root_active_dependents(self, module, name):
         """Find live symbols that depend on the exact local candidate name.
@@ -2686,8 +2781,8 @@ class HDDController:
             return False
 
         # 2. Sweep cached failures whose blockers have disappeared.
-        # Only requeue entries where blockers are gone or blocker=0.
-        # Entries with live blockers are left for epoch fallback retry.
+        # Only requeue entries where blockers are gone or blocker=0. Same-file
+        # bundle self-blockers are promoted only by precise wake events.
         woke = 0
         skipped_alive = 0
         for cache_key, entry in list(self._failure_entries.items()):
@@ -2697,8 +2792,8 @@ class HDDController:
                 # blocker=0: no specific blocker found, but may become
                 # removable after other changes.  Requeue for retry.
                 self.logger.info(
-                    "    [CACHE-SWEEP] '%s' blocker=0 -> requeue for retry",
-                    cache_key[1],
+                    "    [CACHE-SWEEP] '%s' in %s blocker=0 -> requeue for retry",
+                    cache_key[1], self._rel_path(cache_key[0]),
                 )
             else:
                 # Check if blockers are still alive
@@ -2709,8 +2804,8 @@ class HDDController:
                     skipped_alive += 1
                     continue
                 self.logger.info(
-                    "    [CACHE-SWEEP] '%s' blockers gone -> requeue for retry",
-                    cache_key[1],
+                    "    [CACHE-SWEEP] '%s' in %s blockers gone -> requeue for retry",
+                    cache_key[1], self._rel_path(cache_key[0]),
                 )
 
             old_entry = self._invalidate_entry(cache_key)
@@ -2769,6 +2864,7 @@ class HDDController:
         partially_woken = set()
         remaining_by_cache = {}
         matched_by_cache = {}
+        retry_names_by_cache = {}
         for cache_key in all_blocked:
             entry = self._failure_entries.get(cache_key)
             if not entry:
@@ -2789,13 +2885,31 @@ class HDDController:
             remaining_by_cache[cache_key] = remaining
 
             if remaining:
-                for blocker in old_blockers - remaining:
-                    self._blocked_by.get(blocker, set()).discard(cache_key)
-                    wake_key = self._static_import_wake_key(blocker)
-                    if wake_key and wake_key != blocker:
-                        self._blocked_by.get(wake_key, set()).discard(cache_key)
-                entry["blockers"] = remaining
-                partially_woken.add(cache_key)
+                self_resolved, retry_names, detail = self._self_resolvable_blockers(
+                    cache_key, remaining
+                )
+                if self_resolved:
+                    remaining_by_cache[cache_key] = set()
+                    retry_names_by_cache[cache_key] = retry_names
+                    self.logger.info(
+                        "    [SELF-BLOCKER] '%s' in %s self-resolvable blockers: %s -> requeue",
+                        cache_key[1], self._rel_path(cache_key[0]), detail,
+                    )
+                    self._invalidate_entry(cache_key)
+                    fully_woken.add(cache_key)
+                    if current_filepath:
+                        fp = entry.get("filepath")
+                        if fp and fp != current_filepath:
+                            self._dirty_files.add(fp)
+                            self._woke_names.setdefault(fp, set()).update(retry_names)
+                else:
+                    for blocker in old_blockers - remaining:
+                        self._blocked_by.get(blocker, set()).discard(cache_key)
+                        wake_key = self._static_import_wake_key(blocker)
+                        if wake_key and wake_key != blocker:
+                            self._blocked_by.get(wake_key, set()).discard(cache_key)
+                    entry["blockers"] = remaining
+                    partially_woken.add(cache_key)
             else:
                 self._invalidate_entry(cache_key)
                 fully_woken.add(cache_key)
@@ -2803,8 +2917,8 @@ class HDDController:
                     fp = entry.get("filepath")
                     if fp and fp != current_filepath:
                         self._dirty_files.add(fp)
-                        woke_name = cache_key[1]
-                        self._woke_names.setdefault(fp, set()).add(woke_name)
+                        names_to_retry = retry_names_by_cache.get(cache_key, {cache_key[1]})
+                        self._woke_names.setdefault(fp, set()).update(names_to_retry)
 
         if all_blocked:
             parts = []
@@ -2883,6 +2997,15 @@ class HDDController:
                 )
             if len(partially_woken) > 8:
                 self.logger.info("      [WAKE-DETAIL] partial ... +%d more", len(partially_woken) - 8)
+
+    def _rel_path(self, filepath):
+        """Return a short relative path for logging, e.g. 'pandas/core/api.py'."""
+        if not filepath:
+            return "?"
+        for pkg_name, pkg_root in self._package_roots.items():
+            if filepath.startswith(pkg_root):
+                return os.path.relpath(filepath, os.path.dirname(pkg_root))
+        return os.path.basename(filepath)
 
     def _resolve_current_module_name(self, filepath):
         for pkg_name, pkg_root in self._package_roots.items():
