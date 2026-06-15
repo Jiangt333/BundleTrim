@@ -2633,9 +2633,10 @@ class HDDController:
     ):
         after_defs = self._defined_names_for_wake(tree)
         removed = set(before_defs) - after_defs
+        side_effect_removed = set()
         if candidate_names is not None:
             candidate_names = {n for n in candidate_names if n not in {"__all__", "*"}}
-            removed &= candidate_names
+            side_effect_removed = removed - candidate_names
         if not removed:
             return
 
@@ -2645,6 +2646,12 @@ class HDDController:
             "    [WAKE-MULTI] %smodule=%s removed_defs=%s",
             label, module, ", ".join(names[:20]),
         )
+        if side_effect_removed:
+            side_names = sorted(side_effect_removed)
+            self.logger.info(
+                "    [WAKE-MULTI] %smodule=%s side_effect_removed_defs=%s",
+                label, module, ", ".join(side_names[:20]),
+            )
         for removed_name in names:
             try:
                 self._wake_up_blocked(module, removed_name, current_filepath=current_filepath)
@@ -2760,6 +2767,8 @@ class HDDController:
 
         fully_woken = set()
         partially_woken = set()
+        remaining_by_cache = {}
+        matched_by_cache = {}
         for cache_key in all_blocked:
             entry = self._failure_entries.get(cache_key)
             if not entry:
@@ -2771,11 +2780,13 @@ class HDDController:
                 blocker for blocker in old_blockers
                 if blocker in matched_keys or self._static_import_wake_key(blocker) in matched_keys
             }
+            matched_by_cache[cache_key] = matched_blockers
             remaining = old_blockers - matched_blockers
             live_remaining, _ = self._filter_live_blockers(
                 cache_key[1], remaining, entry_filepath=entry.get("filepath")
             )
             remaining = set(live_remaining)
+            remaining_by_cache[cache_key] = remaining
 
             if remaining:
                 for blocker in old_blockers - remaining:
@@ -2811,11 +2822,67 @@ class HDDController:
                 f"tried {len(keys)} keys, hit {len(hits)}: {', '.join(hits)}, "
                 f"{detail}"
             )
+            self._log_wake_details(
+                fully_woken, partially_woken, matched_by_cache, remaining_by_cache
+            )
         elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
             self.logger.debug(
                 f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
                 f"(tried {[k for k in keys if k.startswith('<')][:3]})"
             )
+
+    def _format_cache_key_for_log(self, cache_key):
+        try:
+            filepath, name = cache_key[0], cache_key[1]
+        except Exception:
+            return repr(cache_key)
+        display = filepath
+        try:
+            if isinstance(filepath, str):
+                for lib_path in self.library_paths:
+                    lib_abs = os.path.abspath(lib_path)
+                    if filepath.startswith(lib_abs):
+                        display = os.path.join(
+                            os.path.basename(lib_abs),
+                            os.path.relpath(filepath, lib_abs),
+                        )
+                        break
+                else:
+                    display = os.path.basename(filepath)
+        except Exception:
+            display = str(filepath)
+        if len(cache_key) > 2:
+            return f"{display}:{name}:{cache_key[2:]}"
+        return f"{display}:{name}"
+
+    def _format_blockers_for_log(self, blockers, limit=4):
+        blockers = sorted(str(b) for b in (blockers or set()))
+        if not blockers:
+            return "none"
+        shown = blockers[:limit]
+        suffix = f", ...+{len(blockers) - limit}" if len(blockers) > limit else ""
+        return "; ".join(shown) + suffix
+
+    def _log_wake_details(self, fully_woken, partially_woken, matched_by_cache, remaining_by_cache):
+        if fully_woken:
+            for cache_key in sorted(fully_woken, key=lambda ck: self._format_cache_key_for_log(ck))[:8]:
+                self.logger.info(
+                    "      [WAKE-DETAIL] fully %s matched=%s",
+                    self._format_cache_key_for_log(cache_key),
+                    self._format_blockers_for_log(matched_by_cache.get(cache_key)),
+                )
+            if len(fully_woken) > 8:
+                self.logger.info("      [WAKE-DETAIL] fully ... +%d more", len(fully_woken) - 8)
+        if partially_woken:
+            for cache_key in sorted(partially_woken, key=lambda ck: self._format_cache_key_for_log(ck))[:8]:
+                self.logger.info(
+                    "      [WAKE-DETAIL] partial %s matched=%s remaining=%s",
+                    self._format_cache_key_for_log(cache_key),
+                    self._format_blockers_for_log(matched_by_cache.get(cache_key)),
+                    self._format_blockers_for_log(remaining_by_cache.get(cache_key)),
+                )
+            if len(partially_woken) > 8:
+                self.logger.info("      [WAKE-DETAIL] partial ... +%d more", len(partially_woken) - 8)
 
     def _resolve_current_module_name(self, filepath):
         for pkg_name, pkg_root in self._package_roots.items():

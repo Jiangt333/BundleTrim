@@ -398,12 +398,18 @@ def main():
     init_durations = [r["init_duration_ms"] for r in results if r.get("init_duration_ms") is not None]
     durations = [r["duration_ms"] for r in results if "duration_ms" in r]
     e2e_latencies = [r["e2e_latency_ms"] for r in results if "e2e_latency_ms" in r]
+    app_init = [r["app_init_ms"] for r in results if r.get("app_init_ms") is not None]
+    app_import = [r["app_import_time_s"] * 1000 for r in results if r.get("app_import_time_s") is not None]
+    app_init_or_import = app_init or app_import
 
     print(f"\n{'=' * 60}")
     print(f" 测量完成! 有效样本: {len(results)}")
     if init_durations:
         s = compute_stats(init_durations)
         print(f" Init Duration:  mean={s['mean']:.2f}ms  std={s['std']:.2f}ms  p50={s['p50']:.2f}ms")
+    if app_init_or_import:
+        s = compute_stats(app_init_or_import)
+        print(f" App Init/Import: mean={s['mean']:.2f}ms  std={s['std']:.2f}ms  p50={s['p50']:.2f}ms")
     if durations:
         s = compute_stats(durations)
         print(f" Handler Duration: mean={s['mean']:.2f}ms  std={s['std']:.2f}ms")

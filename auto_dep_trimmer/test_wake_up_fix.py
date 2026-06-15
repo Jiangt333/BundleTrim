@@ -315,7 +315,7 @@ def test_removed_defined_names_does_not_wake_when_name_still_defined():
     assert ctrl._blocked_by.get("<static-import>:consumer.Bar") == {cache_key}
 
 
-def test_removed_defined_names_candidate_filter_prevents_unrelated_wake():
+def test_removed_defined_names_wakes_side_effect_removed_names():
     ctrl = _make_controller()
     root = ctrl._tmpdir
     provider_dir = os.path.join(root, "provider")
@@ -338,13 +338,52 @@ def test_removed_defined_names_candidate_filter_prevents_unrelated_wake():
     )
 
     assert a_key not in ctrl._failure_entries
-    assert b_key in ctrl._failure_entries
-    assert ctrl._blocked_by.get("<static-import>:consumer.B") == {b_key}
-    assert ctrl._woke_names.get(provider_init) == {"ProviderA"}
+    assert b_key not in ctrl._failure_entries
+    assert provider_init in ctrl._dirty_files
+    assert ctrl._woke_names.get(provider_init) == {"ProviderA", "ProviderB"}
+
+
+def test_type_checking_side_effect_import_name_wakes_static_blocker():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    pandas_dir = os.path.join(root, "pandas")
+    frequencies_dir = os.path.join(pandas_dir, "tseries")
+    os.makedirs(frequencies_dir, exist_ok=True)
+    pandas_init = os.path.join(pandas_dir, "__init__.py")
+    frequencies_py = os.path.join(frequencies_dir, "frequencies.py")
+    _write(pandas_init, "from pandas.core.api import TimedeltaIndex\n")
+    _write(frequencies_py, "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from pandas import TimedeltaIndex\n")
+
+    cache_key = (pandas_init, "TimedeltaIndex")
+    blocker = ctrl._static_import_blocker_id(
+        "pandas.tseries.frequencies", "pandas", "TimedeltaIndex", "TimedeltaIndex"
+    )
+    ctrl._cache_failure_entry(cache_key, {blocker}, pandas_init, epoch=0)
+
+    before_tree = ast.parse(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from pandas import TimedeltaIndex\n"
+    )
+    after_tree = ast.parse("pass\n")
+    before_defs = ctrl._defined_names_for_wake(before_tree)
+
+    ctrl._wake_removed_defined_names(
+        "pandas.tseries.frequencies", before_defs, after_tree,
+        candidate_names={"TYPE_CHECKING"}, current_filepath=frequencies_py, context="test"
+    )
+
+    assert cache_key not in ctrl._failure_entries
+    assert pandas_init in ctrl._dirty_files
+    assert ctrl._woke_names.get(pandas_init) == {"TimedeltaIndex"}
+    assert cache_key not in ctrl._blocked_by.get(
+        "<static-import>:pandas.tseries.frequencies.TimedeltaIndex", set()
+    )
 
 
 def test_cached_failure_uses_global_epoch_threshold():
     ctrl = _make_controller()
+    ctrl._epoch_threshold = 8
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 10
     ctrl._failure_entries[cache_key] = {
@@ -363,6 +402,7 @@ def test_cached_failure_uses_global_epoch_threshold():
 
 def test_cached_failure_force_retries_after_global_epoch_threshold():
     ctrl = _make_controller()
+    ctrl._epoch_threshold = 8
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 11
     ctrl._failure_entries[cache_key] = {
@@ -400,6 +440,7 @@ def test_cached_failure_retries_immediately_when_blocker_dead():
 
 def test_cached_failure_conservative_uses_same_global_epoch_rule():
     ctrl = _make_controller()
+    ctrl._epoch_threshold = 8
     ctrl._strategy = "conservative"
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 11
@@ -433,7 +474,8 @@ if __name__ == "__main__":
         test_static_import_alias_uses_local_name_for_blocker_and_wake()
         test_multi_removed_defined_names_wake_each_alias()
         test_removed_defined_names_does_not_wake_when_name_still_defined()
-        test_removed_defined_names_candidate_filter_prevents_unrelated_wake()
+        test_removed_defined_names_wakes_side_effect_removed_names()
+        test_type_checking_side_effect_import_name_wakes_static_blocker()
         test_cached_failure_uses_global_epoch_threshold()
         test_cached_failure_force_retries_after_global_epoch_threshold()
         test_cached_failure_retries_immediately_when_blocker_dead()
