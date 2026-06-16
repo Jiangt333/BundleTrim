@@ -562,6 +562,65 @@ def test_self_resolvable_wake_promotes_partial_to_full_wake():
     assert cache_key not in ctrl._blocked_by.get(static_blocker, set())
 
 
+def test_same_file_wake_returns_local_retry_names_without_dirtying_file():
+    ctrl = _make_controller()
+    datetimes_py = _setup_self_blocker_datetimes(ctrl)
+    cache_key = (datetimes_py, "to_datetime")
+    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+    ctrl._cache_failure_entry(cache_key, {live_blocker}, datetimes_py)
+
+    local_woke = ctrl._wake_up_blocked(
+        "pkg.tools.datetimes",
+        "_assemble_from_unit_mappings",
+        current_filepath=datetimes_py,
+    )
+
+    assert local_woke == {"to_datetime"}
+    assert cache_key not in ctrl._failure_entries
+    assert datetimes_py not in ctrl._dirty_files
+    assert datetimes_py not in ctrl._woke_names
+
+
+def test_fast_retry_consumes_same_file_wake_queue():
+    ctrl = _make_controller()
+    target = os.path.join(ctrl._tmpdir, "pkg", "local_chain.py")
+    _write(
+        target,
+        """
+def root():
+    return 1
+
+def mid():
+    return 2
+
+def keep():
+    return 3
+""".lstrip(),
+    )
+    ctrl._package_roots = {"pkg": os.path.join(ctrl._tmpdir, "pkg")}
+    ctrl._test = lambda: True
+
+    original_wake = ctrl._wake_removed_defined_names
+
+    def fake_wake(module, before_defs, tree, candidate_names=None, current_filepath=None, context=""):
+        removed = set(before_defs) - ctrl._defined_names_for_wake(tree)
+        if removed == {"root"}:
+            return {"mid"}
+        return original_wake(
+            module, before_defs, tree, candidate_names, current_filepath, context
+        ) or set()
+
+    ctrl._wake_removed_defined_names = fake_wake
+
+    ctrl._prune_file_retry_woke(target, {"root"})
+
+    with open(target) as f:
+        result = f.read()
+    assert "def root" not in result
+    assert "def mid" not in result
+    assert "def keep" in result
+
+
 def test_self_resolvable_sweep_does_not_requeue_live_self_blocker():
     ctrl = _make_controller()
     datetimes_py = _setup_self_blocker_datetimes(ctrl)
@@ -603,6 +662,8 @@ if __name__ == "__main__":
         test_self_resolvable_rejects_same_file_non_bundle_blocker()
         test_self_resolvable_rejects_cross_file_blocker()
         test_self_resolvable_wake_promotes_partial_to_full_wake()
+        test_same_file_wake_returns_local_retry_names_without_dirtying_file()
+        test_fast_retry_consumes_same_file_wake_queue()
         test_self_resolvable_sweep_does_not_requeue_live_self_blocker()
     finally:
         for d in _TMPDIRS:

@@ -1586,7 +1586,7 @@ class HDDController:
                 self._record_stmt_attempt(stmt, removed=True, name=name)
                 made_progress = True
                 module = self._resolve_current_module_name(filepath)
-                self._wake_removed_defined_names(
+                local_woke = self._wake_removed_defined_names(
                     module,
                     before_defs_for_wake,
                     tree,
@@ -1594,6 +1594,11 @@ class HDDController:
                     current_filepath=filepath,
                     context="DA-HDD-FAST",
                 )
+                if local_woke:
+                    retry_queue.update(
+                        n for n in local_woke
+                        if n not in {"__all__", "*"} and n != name
+                    )
 
                 # Re-scan for newly-unblocked bundle=0 import aliases
                 # (names that depended on what we just removed are now free)
@@ -2733,9 +2738,10 @@ class HDDController:
             candidate_names = {n for n in candidate_names if n not in {"__all__", "*"}}
             side_effect_removed = removed - candidate_names
         if not removed:
-            return
+            return set()
 
         names = sorted(removed)
+        local_woke = set()
         label = f"{context} " if context else ""
         self.logger.info(
             "    [WAKE-MULTI] %smodule=%s removed_defs=%s",
@@ -2749,12 +2755,17 @@ class HDDController:
             )
         for removed_name in names:
             try:
-                self._wake_up_blocked(module, removed_name, current_filepath=current_filepath)
+                local_woke.update(
+                    self._wake_up_blocked(
+                        module, removed_name, current_filepath=current_filepath
+                    )
+                )
             except Exception as e:
                 self.logger.warning(
                     "    [WAKE-MULTI] _wake_up_blocked(%s, %s) failed: %s",
                     module, removed_name, e,
                 )
+        return local_woke
 
     def _sweep_unblocked_failures(self):
         """Revisit completed files whose cached blockers have disappeared on disk.
@@ -2865,6 +2876,7 @@ class HDDController:
         remaining_by_cache = {}
         matched_by_cache = {}
         retry_names_by_cache = {}
+        local_woke_names = set()
         for cache_key in all_blocked:
             entry = self._failure_entries.get(cache_key)
             if not entry:
@@ -2899,7 +2911,9 @@ class HDDController:
                     fully_woken.add(cache_key)
                     if current_filepath:
                         fp = entry.get("filepath")
-                        if fp and fp != current_filepath:
+                        if fp and fp == current_filepath:
+                            local_woke_names.update(retry_names)
+                        elif fp:
                             self._dirty_files.add(fp)
                             self._woke_names.setdefault(fp, set()).update(retry_names)
                 else:
@@ -2915,9 +2929,11 @@ class HDDController:
                 fully_woken.add(cache_key)
                 if current_filepath:
                     fp = entry.get("filepath")
-                    if fp and fp != current_filepath:
+                    names_to_retry = retry_names_by_cache.get(cache_key, {cache_key[1]})
+                    if fp and fp == current_filepath:
+                        local_woke_names.update(names_to_retry)
+                    elif fp:
                         self._dirty_files.add(fp)
-                        names_to_retry = retry_names_by_cache.get(cache_key, {cache_key[1]})
                         self._woke_names.setdefault(fp, set()).update(names_to_retry)
 
         if all_blocked:
@@ -2944,6 +2960,7 @@ class HDDController:
                 f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
                 f"(tried {[k for k in keys if k.startswith('<')][:3]})"
             )
+        return local_woke_names
 
     def _format_cache_key_for_log(self, cache_key):
         try:
