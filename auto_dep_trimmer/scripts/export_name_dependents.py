@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Export the alias-aware local-name dependents graph for one or more libraries.
+"""Export the unified local-name blocker dependency graph for libraries.
 
 This is read-only with respect to the input library directory.  It builds the
-same graph HDD uses for live blocker attribution.
+same dependency -> dependent graph HDD uses for blocker attribution.
 """
 import argparse
+import ast
 import json
 import os
 import sys
@@ -14,7 +15,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from core.hdd import build_name_dependents_from_symbol_graph
+from core.hdd import build_unified_name_dependents
 from core.symbol_graph import LibrarySymbolGraph
 
 
@@ -32,9 +33,53 @@ def _default_output(first_library):
     return os.path.join(log_dir, f"name_dep_graph_{base}_{stamp}.json")
 
 
+def _resolve_import_target(stmt, current_module, filepath):
+    if stmt.level == 0:
+        return stmt.module
+    if not current_module:
+        return None
+    parts = current_module.split(".")
+    if stmt.level > len(parts):
+        return None
+    base = ".".join(parts[:len(parts) - stmt.level])
+    if stmt.module:
+        return f"{base}.{stmt.module}" if base else stmt.module
+    return base
+
+
+def _build_cross_imports(graph):
+    """Mirror HDDController._build_cross_imports without mutating inputs."""
+    cross_imports = {}
+    total_edges = 0
+    for filepath, importer_mod in graph.path_to_module.items():
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=filepath)
+        except Exception:
+            continue
+        for stmt in ast.walk(tree):
+            if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                continue
+            for alias in stmt.names:
+                if isinstance(stmt, ast.Import):
+                    target_mod = alias.name.split(".")[0]
+                    source_name = alias.name.split(".")[0]
+                    local_name = alias.asname or source_name
+                else:
+                    target_mod = _resolve_import_target(stmt, importer_mod, filepath)
+                    source_name = alias.name
+                    local_name = alias.asname or source_name
+                if target_mod and target_mod != importer_mod:
+                    cross_imports.setdefault(target_mod, {}).setdefault(
+                        importer_mod, {}
+                    ).setdefault(source_name, set()).add(local_name)
+                    total_edges += 1
+    return cross_imports, total_edges
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Export alias-aware local-name dependents graph as JSON."
+        description="Export unified local-name blocker dependency graph as JSON."
     )
     parser.add_argument(
         "libraries",
@@ -52,7 +97,8 @@ def main():
 
     library_paths = [os.path.abspath(p) for p in args.libraries]
     graph = LibrarySymbolGraph(library_paths, covered_lines_map={}, target_usage={})
-    dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(graph)
+    cross_imports, cross_import_edge_count = _build_cross_imports(graph)
+    dependents, edge_types, nodes = build_unified_name_dependents(graph, cross_imports)
 
     edges = []
     for dependency, deps in sorted(dependents.items(), key=lambda item: _node_id(item[0])):
@@ -69,6 +115,8 @@ def main():
     data = {
         "library_paths": library_paths,
         "module_count": len(graph.module_infos),
+        "cross_import_target_count": len(cross_imports),
+        "cross_import_edge_count": cross_import_edge_count,
         "node_count": len(nodes),
         "edge_count": len(edges),
         "nodes": [
@@ -84,7 +132,12 @@ def main():
         json.dump(data, f, ensure_ascii=False, indent=2)
 
     print(f"Wrote {output}")
-    print(f"modules={data['module_count']} nodes={data['node_count']} edges={data['edge_count']}")
+    print(
+        f"modules={data['module_count']} "
+        f"cross_import_targets={data['cross_import_target_count']} "
+        f"cross_import_edges={data['cross_import_edge_count']} "
+        f"nodes={data['node_count']} edges={data['edge_count']}"
+    )
     for probe in args.probe:
         if "." not in probe:
             print(f"probe {probe}: invalid, expected module.name")

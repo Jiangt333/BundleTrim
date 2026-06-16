@@ -1,12 +1,12 @@
 """
 Test for _wake_up_blocked fix: partial invalidation.
 
-Simulates the scenario from the pandas_20260518 trimming log:
-  (__init__.py, "ArrowDtype") is blocked by 4 static-import blockers:
-    - <static-import>:pandas._testing.ArrowDtype
-    - <static-import>:pandas.core.reshape.merge.ArrowDtype
-    - <static-import>:pandas.io.json._json.ArrowDtype
-    - <static-import>:pandas.io.parsers.base_parser.ArrowDtype
+Simulates the scenario from the pandas trimming log:
+  (__init__.py, "ArrowDtype") is blocked by 4 unified dependency blockers:
+    - <dep>:pandas._testing.ArrowDtype
+    - <dep>:pandas.core.reshape.merge.ArrowDtype
+    - <dep>:pandas.io.json._json.ArrowDtype
+    - <dep>:pandas.io.parsers.base_parser.ArrowDtype
 
 When _testing removes ArrowDtype (wake-up 1), only that blocker should be removed.
 The cache entry should survive with the other 3 blockers, so that when merge.py
@@ -17,7 +17,7 @@ BUG (before fix):
   → wake-up 2 finds empty _blocked_by → silent failure → __init__.py never re-dirtied
 
 FIX:
-  wake-up 1 → only removes <static-import>:pandas._testing.ArrowDtype from entry's blockers
+  wake-up 1 → only removes <dep>:pandas._testing.ArrowDtype from entry's blockers
   → entry retained in _failure_entries with remaining 3 blockers
   → wake-up 2 correctly finds and removes another blocker
   → ... after all 4 removed → full invalidate + dirty
@@ -34,6 +34,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 
 from core.hdd import HDDController
+from core.symbol_graph import ModuleInfo, Provider, SymbolRecord
 
 
 def _make_controller():
@@ -136,7 +137,7 @@ def test_partial_wake_up():
     assert ctrl._woke_names.get(init_py) == {"ArrowDtype"}
     for blocker in blockers:
         assert cache_key not in ctrl._blocked_by.get(blocker, set())
-        wake_key = ctrl._static_import_wake_key(blocker)
+        wake_key = ctrl._blocker_wake_key(blocker)
         assert cache_key not in ctrl._blocked_by.get(wake_key, set())
 
 def test_cycle_wake_up():
@@ -219,9 +220,9 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
     cache_key = (provider_init, "Foo")
     ctrl._cache_failure_entry(cache_key, blockers, provider_init, epoch=0)
 
-    expected = ctrl._static_import_blocker_id("consumer", "provider", "Foo", "Bar")
+    expected = ctrl._dep_blocker_id("consumer", "Bar")
     assert blockers == {expected}
-    assert ctrl._blocked_by.get("<static-import>:consumer.Bar") == {cache_key}
+    assert ctrl._blocked_by.get("<dep>:consumer.Bar") == {cache_key}
     alive, reason = ctrl._blockers_still_alive("Foo", blockers, entry_filepath=provider_init)
     assert alive is True
     assert "Bar" in reason
@@ -253,7 +254,7 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
 
 def _cache_static_blocker(ctrl, entry_filepath, entry_name, blocker_module, blocker_name):
     cache_key = (entry_filepath, entry_name)
-    blocker = f"<static-import>:{blocker_module}.{blocker_name}"
+    blocker = ctrl._dep_blocker_id(blocker_module, blocker_name)
     ctrl._failure_entries[cache_key] = {
         "blockers": {blocker},
         "epoch": 0,
@@ -312,7 +313,7 @@ def test_removed_defined_names_does_not_wake_when_name_still_defined():
 
     assert cache_key in ctrl._failure_entries
     assert provider_init not in ctrl._dirty_files
-    assert ctrl._blocked_by.get("<static-import>:consumer.Bar") == {cache_key}
+    assert ctrl._blocked_by.get("<dep>:consumer.Bar") == {cache_key}
 
 
 def test_removed_defined_names_wakes_side_effect_removed_names():
@@ -355,9 +356,7 @@ def test_type_checking_side_effect_import_name_wakes_static_blocker():
     _write(frequencies_py, "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from pandas import TimedeltaIndex\n")
 
     cache_key = (pandas_init, "TimedeltaIndex")
-    blocker = ctrl._static_import_blocker_id(
-        "pandas.tseries.frequencies", "pandas", "TimedeltaIndex", "TimedeltaIndex"
-    )
+    blocker = ctrl._dep_blocker_id("pandas.tseries.frequencies", "TimedeltaIndex")
     ctrl._cache_failure_entry(cache_key, {blocker}, pandas_init, epoch=0)
 
     before_tree = ast.parse(
@@ -377,9 +376,128 @@ def test_type_checking_side_effect_import_name_wakes_static_blocker():
     assert pandas_init in ctrl._dirty_files
     assert ctrl._woke_names.get(pandas_init) == {"TimedeltaIndex"}
     assert cache_key not in ctrl._blocked_by.get(
-        "<static-import>:pandas.tseries.frequencies.TimedeltaIndex", set()
+        "<dep>:pandas.tseries.frequencies.TimedeltaIndex", set()
     )
 
+
+def test_unified_dep_keeps_nested_type_checking_import_blocker():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    pandas_dir = os.path.join(root, "pandas")
+    freq_dir = os.path.join(pandas_dir, "tseries")
+    os.makedirs(freq_dir, exist_ok=True)
+    pandas_init = os.path.join(pandas_dir, "__init__.py")
+    frequencies_py = os.path.join(freq_dir, "frequencies.py")
+    _write(pandas_init, "def TimedeltaIndex():\n    return 1\n")
+    _write(
+        frequencies_py,
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from pandas import TimedeltaIndex\n",
+    )
+
+    ctrl.library_paths = [pandas_dir]
+    ctrl._package_roots = {"pandas": pandas_dir}
+    ctrl._build_cross_imports([pandas_init, frequencies_py])
+
+    blockers = ctrl._build_blockers(
+        "TimedeltaIndex", pandas_init, "ImportError: cannot import name 'TimedeltaIndex'"
+    )
+    assert blockers == {"<dep>:pandas.tseries.frequencies.TimedeltaIndex"}
+
+
+
+
+def _module_info(module_name, filepath, source):
+    tree = ast.parse(source)
+    info = ModuleInfo(module_name=module_name, filepath=filepath, tree=tree)
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                info.providers[local] = Provider(
+                    kind="import_symbol",
+                    module_name=node.module,
+                    symbol_name=alias.name,
+                    node=node,
+                )
+                info.symbols[local] = SymbolRecord(local, node, refs=set())
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            refs = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            info.providers[node.name] = Provider("local_symbol", module_name, node.name, node)
+            info.symbols[node.name] = SymbolRecord(node.name, node, refs=refs)
+    return info
+
+
+def test_unified_dep_prefers_nearest_live_downstream_symbol():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+    provider_src = "def Foo():\n    return 1\n"
+    consumer_src = "from provider import Foo\ndef use():\n    return Foo\n"
+    _write(provider_init, provider_src)
+    _write(consumer_init, consumer_src)
+
+    ctrl.library_paths = [provider_dir, consumer_dir]
+    ctrl._package_roots = {"provider": provider_dir, "consumer": consumer_dir}
+    ctrl._symbol_graph = _FakeSymbolGraph({"consumer": {"use"}})
+    ctrl._symbol_graph.module_infos = {
+        "consumer": _module_info("consumer", consumer_init, consumer_src),
+    }
+    ctrl._build_cross_imports([provider_init, consumer_init])
+
+    blockers = ctrl._build_blockers("Foo", provider_init, "ImportError")
+    assert blockers == {"<dep>:consumer.use"}
+
+
+def test_unified_dep_uses_nearest_existing_node_when_branch_has_no_live():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+    _write(provider_init, "def Foo():\n    return 1\n")
+    _write(consumer_init, "from provider import Foo as Bar\n")
+
+    ctrl.library_paths = [provider_dir, consumer_dir]
+    ctrl._package_roots = {"provider": provider_dir, "consumer": consumer_dir}
+    ctrl._build_cross_imports([provider_init, consumer_init])
+
+    blockers = ctrl._build_blockers("Foo", provider_init, "ImportError")
+    assert blockers == {"<dep>:consumer.Bar"}
+
+
+def test_unified_dep_does_not_jump_to_same_origin_sibling_imports():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    paths = {}
+    for name in ["origin", "a", "b", "rootpkg"]:
+        pkg_dir = os.path.join(root, name)
+        os.makedirs(pkg_dir, exist_ok=True)
+        paths[name] = os.path.join(pkg_dir, "__init__.py")
+    _write(paths["origin"], "def X():\n    return 1\n")
+    _write(paths["a"], "from origin import X\n")
+    b_src = "from origin import X\ndef use():\n    return X\n"
+    _write(paths["b"], b_src)
+    _write(paths["rootpkg"], "from a import X\n")
+
+    ctrl.library_paths = [os.path.dirname(paths[n]) for n in ["origin", "a", "b", "rootpkg"]]
+    ctrl._package_roots = {n: os.path.dirname(paths[n]) for n in ["origin", "a", "b", "rootpkg"]}
+    ctrl._symbol_graph = _FakeSymbolGraph({"b": {"use"}})
+    ctrl._symbol_graph.module_infos = {"b": _module_info("b", paths["b"], b_src)}
+    ctrl._build_cross_imports(list(paths.values()))
+
+    blockers = ctrl._build_blockers("X", paths["a"], "ImportError")
+    assert blockers == {"<dep>:rootpkg.X"}
+    assert "<dep>:b.use" not in blockers
 
 def test_cached_failure_uses_global_epoch_threshold():
     ctrl = _make_controller()
@@ -387,11 +505,11 @@ def test_cached_failure_uses_global_epoch_threshold():
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 10
     ctrl._failure_entries[cache_key] = {
-        "blockers": {"<live>:pkg.root"},
+        "blockers": {"<dep>:pkg.root"},
         "epoch": 3,
         "filepath": cache_key[0],
     }
-    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
     ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
 
     should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 99)
@@ -406,18 +524,18 @@ def test_cached_failure_force_retries_after_global_epoch_threshold():
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 11
     ctrl._failure_entries[cache_key] = {
-        "blockers": {"<live>:pkg.root"},
+        "blockers": {"<dep>:pkg.root"},
         "epoch": 3,
         "filepath": cache_key[0],
     }
-    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
     ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
 
     should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
 
     assert should_skip is False
     assert cache_key not in ctrl._failure_entries
-    assert cache_key not in ctrl._blocked_by.get("<live>:pkg.root", set())
+    assert cache_key not in ctrl._blocked_by.get("<dep>:pkg.root", set())
 
 
 def test_cached_failure_retries_immediately_when_blocker_dead():
@@ -425,11 +543,11 @@ def test_cached_failure_retries_immediately_when_blocker_dead():
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 3
     ctrl._failure_entries[cache_key] = {
-        "blockers": {"<live>:pkg.root"},
+        "blockers": {"<dep>:pkg.root"},
         "epoch": 3,
         "filepath": cache_key[0],
     }
-    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
     ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (False, "dead")
 
     should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
@@ -445,11 +563,11 @@ def test_cached_failure_conservative_uses_same_global_epoch_rule():
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
     ctrl._hdd_epoch = 11
     ctrl._failure_entries[cache_key] = {
-        "blockers": {"<live>:pkg.root"},
+        "blockers": {"<dep>:pkg.root"},
         "epoch": 3,
         "filepath": cache_key[0],
     }
-    ctrl._blocked_by["<live>:pkg.root"] = {cache_key}
+    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
     ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
 
     should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
@@ -545,9 +663,7 @@ def test_self_resolvable_wake_promotes_partial_to_full_wake():
     _write(api_py, "from pkg.tools.datetimes import to_datetime\n")
     cache_key = (datetimes_py, "to_datetime")
     live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
-    static_blocker = ctrl._static_import_blocker_id(
-        "pkg.api", "pkg.tools.datetimes", "to_datetime", "to_datetime"
-    )
+    static_blocker = ctrl._dep_blocker_id("pkg.api", "to_datetime")
     ctrl._cache_failure_entry(cache_key, {live_blocker, static_blocker}, datetimes_py)
 
     ctrl._wake_up_blocked("pkg.api", "to_datetime", current_filepath=api_py)
@@ -654,6 +770,10 @@ if __name__ == "__main__":
         test_removed_defined_names_does_not_wake_when_name_still_defined()
         test_removed_defined_names_wakes_side_effect_removed_names()
         test_type_checking_side_effect_import_name_wakes_static_blocker()
+        test_unified_dep_keeps_nested_type_checking_import_blocker()
+        test_unified_dep_prefers_nearest_live_downstream_symbol()
+        test_unified_dep_uses_nearest_existing_node_when_branch_has_no_live()
+        test_unified_dep_does_not_jump_to_same_origin_sibling_imports()
         test_cached_failure_uses_global_epoch_threshold()
         test_cached_failure_force_retries_after_global_epoch_threshold()
         test_cached_failure_retries_immediately_when_blocker_dead()

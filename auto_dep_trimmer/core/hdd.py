@@ -515,16 +515,32 @@ def _append_stage_marker(filepath):
     append_stage_marker_to_file(filepath, "DA-HDD")
 
 
+def _valid_name_dep_node(node):
+    mod, name = node
+    return bool(mod and name and name != "*")
+
+
+def _add_name_dep_edge(dependents, edge_types, nodes, dependency, dependent, edge_type):
+    if not (_valid_name_dep_node(dependency) and _valid_name_dep_node(dependent)):
+        return
+    if dependency == dependent:
+        return
+    nodes.add(dependency)
+    nodes.add(dependent)
+    dependents.setdefault(dependency, set()).add(dependent)
+    edge_types.setdefault((dependency, dependent), set()).add(edge_type)
+
+
 def build_name_dependents_from_symbol_graph(symbol_graph):
-    """Build alias-aware reverse name dependencies from a LibrarySymbolGraph.
+    """Build local-ref reverse name dependencies from a LibrarySymbolGraph.
 
     The returned graph is keyed by local binding identity:
       dependency (module, name) -> dependents {(module, name), ...}
 
-    It intentionally preserves import/re-export layers instead of resolving
-    every name to its canonical origin.  That keeps sibling imports separate:
-    deleting ``a.X`` should not be blocked by ``b.B`` just because both import
-    ``origin.X``.
+    This intentionally uses only local def-use references. Import/re-export
+    edges are added from the current-source cross-import index so the unified
+    blocker graph has exactly the same explicit-import coverage as the old
+    static-import blocker logic.
     """
     dependents = {}
     edge_types = {}
@@ -532,53 +548,58 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
     if not symbol_graph:
         return dependents, edge_types, nodes
 
-    def _valid(node):
-        mod, name = node
-        return bool(mod and name and name != "*")
-
-    def _add_edge(dependency, dependent, edge_type):
-        if not (_valid(dependency) and _valid(dependent)):
-            return
-        if dependency == dependent:
-            return
-        nodes.add(dependency)
-        nodes.add(dependent)
-        dependents.setdefault(dependency, set()).add(dependent)
-        edge_types.setdefault((dependency, dependent), set()).add(edge_type)
-
     for mod_name, info in symbol_graph.module_infos.items():
         for name in info.providers:
             nodes.add((mod_name, name))
 
         # Local references: if a symbol body references a local binding, the
-        # symbol depends on that binding.  Do not resolve imports to origins here.
+        # symbol depends on that binding. Do not resolve imports to origins here.
         for sym_name, record in info.symbols.items():
             nodes.add((mod_name, sym_name))
             for ref_name in record.refs:
                 if ref_name in info.providers or ref_name in info.symbols:
-                    _add_edge((mod_name, ref_name), (mod_name, sym_name), "local-ref")
+                    _add_name_dep_edge(
+                        dependents,
+                        edge_types,
+                        nodes,
+                        (mod_name, ref_name),
+                        (mod_name, sym_name),
+                        "local-ref",
+                    )
 
-        # Direct import/re-export edges preserve every alias layer.
-        for local_name, provider in info.providers.items():
-            if (
-                provider.kind == "import_symbol"
-                and provider.module_name
-                and provider.symbol_name
-            ):
-                _add_edge(
-                    (provider.module_name, provider.symbol_name),
-                    (mod_name, local_name),
-                    "import",
-                )
+    return dependents, edge_types, nodes
 
-        # Star import edges are only added when the provider's exports are exact.
-        for star_module in info.star_imports:
-            star_info = symbol_graph.module_infos.get(star_module)
-            if not star_info or star_info.all_exports is None or not star_info.all_exports_exact:
-                continue
-            for export_name in symbol_graph.export_names(star_module):
-                _add_edge((star_module, export_name), (mod_name, export_name), "star-import")
 
+def build_unified_name_dependents(symbol_graph, cross_imports=None):
+    """Build the unified blocker graph.
+
+    Edges are local binding dependencies:
+      dependency (module, name) -> dependent (module, name)
+
+    Sources:
+      * local-ref edges from SymbolGraph def-use records.
+      * explicit AST import edges from the current cross-import scan.
+
+    Star imports are deliberately excluded here; HDD's existing star deletion
+    and expansion machinery remains responsible for ``from X import *``.
+    """
+    dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(symbol_graph)
+    for target_mod, importer_map in (cross_imports or {}).items():
+        for importer_mod, source_to_locals in importer_map.items():
+            for source_name, local_names in source_to_locals.items():
+                if source_name == "*":
+                    continue
+                for local_name in local_names:
+                    if local_name == "*":
+                        continue
+                    _add_name_dep_edge(
+                        dependents,
+                        edge_types,
+                        nodes,
+                        (target_mod, source_name),
+                        (importer_mod, local_name),
+                        "static-import",
+                    )
     return dependents, edge_types, nodes
 
 
@@ -622,6 +643,7 @@ class HDDController:
         self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
+        self._local_ref_cache: dict[str, dict] = {}     # filepath→{defined name: referenced names}
         self._hdd_epoch = 0                            # global oracle-verified progress counter
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
         self._sweep_last_epoch = 0                     # _hdd_epoch value at last sweep
@@ -1254,6 +1276,7 @@ class HDDController:
         self._woke_names.clear()
         self._import_cache.clear()
         self._import_edge_cache.clear()
+        self._local_ref_cache.clear()
         if hasattr(self, "_defined_cache"):
             self._defined_cache.clear()
         worklist = list(files_to_process)
@@ -1334,6 +1357,9 @@ class HDDController:
                       for ck in list(self._failure_entries.keys()):
                           if ck[0] == filepath_star and ck[1] == "*":
                               self._invalidate_entry(ck)
+                      # Star expansion creates new explicit import edges; rebuild
+                      # the cross-import index so later unified blockers see them.
+                      self._build_cross_imports(files_to_process)
                       star_expanded = True
                       worklist.append(filepath_star)
                   else:
@@ -2175,6 +2201,7 @@ class HDDController:
         # Source changed: imported-name cache, defined-name cache, and bytecode are stale.
         self._import_cache.pop(filepath, None)
         self._import_edge_cache.pop(filepath, None)
+        self._local_ref_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
@@ -2236,6 +2263,7 @@ class HDDController:
                     if target_mod and target_mod != importer_mod:
                         self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, {}).setdefault(source_name, set()).add(local_name)
                         total_edges += 1
+        self._invalidate_name_dependents_cache()
         self.logger.info(
             f"  [CROSS-IMPORT] scanned {len(files_to_process)} files, "
             f"found {total_edges} cross-file import edges "
@@ -2257,38 +2285,21 @@ class HDDController:
             return f"{base}.{stmt.module}" if base else stmt.module
         return base
 
+
     def _build_blockers(self, name, filepath, oracle_error):
-        """Build blocker set from live/static evidence plus old-style cycle fallback."""
+        """Build blockers from the unified dependency graph plus cycle fallback."""
         blockers = set()
         module = self._resolve_current_module_name(filepath)
         sources = []  # (source_tag, detail)
 
-        # Source 1: active symbol dependencies (SymbolGraph)
-        if self._symbol_graph is not None and module:
-            roots = self._find_root_active_dependents(module, name)
-            for root_mod, root_name in roots:
-                bid = f"<live>:{root_mod}.{root_name}"
+        if module and name != "*":
+            for dep_mod, dep_name in sorted(self._find_unified_blocker_nodes(module, name)):
+                bid = self._dep_blocker_id(dep_mod, dep_name)
                 blockers.add(bid)
-                sources.append(("live", f"{root_mod}.{root_name}"))
+                sources.append(("dep", f"{dep_mod}.{dep_name}"))
 
-        # Source 2: static cross-file import references.  The graph is built once
-        # as a candidate index, so confirm each edge against current source before
-        # using it as a blocker.
-        if module:
-            for importer, source_to_locals in self._cross_imports.get(module, {}).items():
-                for local_name in source_to_locals.get(name, set()):
-                    alive, _ = self._static_import_edge_alive(importer, module, name, local_name)
-                    if not alive:
-                        continue
-                    bid = self._static_import_blocker_id(importer, module, name, local_name)
-                    blockers.add(bid)
-                    if local_name == name:
-                        sources.append(("static-import", f"{importer}.{local_name}"))
-                    else:
-                        sources.append(("static-import", f"{importer}.{local_name}<-{name}"))
-
-        # Source 3: old-style circular import marker.  Keep it intentionally
-        # coarse for now; cycle attribution will be refined in a separate pass.
+        # Old-style circular import marker remains a fallback when the unified
+        # graph cannot explain an import-time failure.
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
@@ -2303,6 +2314,7 @@ class HDDController:
         )
         return blockers
 
+
     def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0):
         """Cache a failed candidate using the old failure-entry shape."""
         self._invalidate_entry(cache_key)
@@ -2314,7 +2326,7 @@ class HDDController:
         self._failure_entries[cache_key] = entry
         for blocker in entry["blockers"]:
             self._blocked_by.setdefault(blocker, set()).add(cache_key)
-            wake_key = self._static_import_wake_key(blocker)
+            wake_key = self._blocker_wake_key(blocker)
             if wake_key and wake_key != blocker:
                 self._blocked_by.setdefault(wake_key, set()).add(cache_key)
         return entry
@@ -2363,11 +2375,13 @@ class HDDController:
         self._invalidate_entry(cache_key)
         return False
 
-    def _self_resolvable_blockers(self, cache_key, blockers):
-        """Return whether live blockers are all same-file bundle blockers.
 
-        The second return value is retry names when resolvable, otherwise the
-        live blockers that still require an external wake-up.
+    def _self_resolvable_blockers(self, cache_key, blockers):
+        """Return whether blockers are all same-file bundle blockers.
+
+        This is used after wake-up: if the only remaining blockers are in the
+        same file and in the same removable bundle, requeue the related names
+        together instead of waiting for an external wake-up.
         """
         if not blockers or not isinstance(cache_key, tuple) or len(cache_key) < 2:
             return False, set(), ""
@@ -2376,11 +2390,11 @@ class HDDController:
         if not filepath or not name or name == "*" or not os.path.exists(filepath):
             return False, set(blockers or set()), "unsupported cache key"
 
-        live_blockers, _ = self._filter_live_blockers(
+        active_blockers, _ = self._filter_active_blockers(
             name, blockers, entry_filepath=filepath
         )
-        if not live_blockers:
-            return False, set(), "no live blockers"
+        if not active_blockers:
+            return False, set(), "no active blockers"
 
         try:
             with open(filepath) as f:
@@ -2389,7 +2403,7 @@ class HDDController:
                 _build_unified_def_use(tree)
             )
         except Exception as e:
-            return False, set(live_blockers), f"def-use unavailable: {e}"
+            return False, set(active_blockers), f"def-use unavailable: {e}"
 
         bundle_cache = {}
 
@@ -2415,7 +2429,7 @@ class HDDController:
 
         candidate_bundle = bundle_for(name)
         if candidate_bundle is None:
-            return False, set(live_blockers), "candidate bundle unavailable"
+            return False, set(active_blockers), "candidate bundle unavailable"
         _candidate_stmts, candidate_names = candidate_bundle
 
         retry_names = {name}
@@ -2423,17 +2437,20 @@ class HDDController:
         external = set()
         entry_abs = os.path.abspath(filepath)
 
-        for blocker in live_blockers:
-            if not blocker.startswith("<live>:"):
+        for blocker in active_blockers:
+            blocker_name = None
+            mod = None
+            if blocker.startswith("<dep>:"):
+                mod, blocker_name = self._parse_dep_blocker(blocker)
+            elif blocker.startswith("<live>:"):
+                sym_id = blocker[len("<live>:"):]
+                parts = sym_id.rsplit(".", 1)
+                if len(parts) == 2:
+                    mod, blocker_name = parts
+            if not mod or not blocker_name:
                 external.add(blocker)
                 continue
 
-            sym_id = blocker[len("<live>:"):]
-            parts = sym_id.rsplit(".", 1)
-            if len(parts) != 2:
-                external.add(blocker)
-                continue
-            mod, blocker_name = parts
             blocker_path = self._module_to_filepath(mod)
             if not blocker_path or os.path.abspath(blocker_path) != entry_abs:
                 external.add(blocker)
@@ -2458,82 +2475,207 @@ class HDDController:
 
         return True, retry_names, ", ".join(sorted(self_blocker_names))
 
-    def _find_root_active_dependents(self, module, name):
-        """Find live symbols that depend on the exact local candidate name.
 
-        The candidate identity is always ``(module, name)``.  We deliberately
-        do not resolve it to a canonical origin, because deleting a local
-        import alias/re-export only affects dependents of that local binding,
-        not sibling aliases that import the same origin.
+    def _find_unified_blocker_nodes(self, module, name):
+        """Find blocker nodes in the unified dependency graph.
+
+        For each direct dependent branch, prefer the nearest live symbol.  If a
+        branch has no live symbol, use the nearest currently existing node as a
+        conservative import-time blocker.
         """
-        if not self._symbol_graph or not module or not name:
+        if not module or not name or name == "*":
             return set()
         dependents = self._get_or_build_name_dependents()
+        start = (module, name)
         roots = set()
-        seen = set()
-        queue = [(module, name)]
+        direct_deps = sorted(dependents.get(start, set()))
 
-        while queue:
-            cur_mod, cur_name = queue.pop(0)
-            if (cur_mod, cur_name) in seen:
+        for first in direct_deps:
+            if not self._unified_edge_still_alive(start, first):
                 continue
-            seen.add((cur_mod, cur_name))
-            for dep_mod, dep_name in dependents.get((cur_mod, cur_name), set()):
-                if (dep_mod, dep_name) in seen:
+            branch_roots = set()
+            first_existing = None
+            seen = set()
+            queue = [first]
+            while queue:
+                cur = queue.pop(0)
+                if cur in seen or cur == start:
                     continue
-                live_names = self._symbol_graph.live_symbols.get(dep_mod, set())
-                if dep_name in live_names:
-                    roots.add((dep_mod, dep_name))
-                else:
-                    queue.append((dep_mod, dep_name))
+                seen.add(cur)
+                cur_mod, cur_name = cur
+                if not self._node_currently_exists(cur_mod, cur_name):
+                    continue
+                if first_existing is None:
+                    first_existing = cur
+                if self._node_is_live(cur_mod, cur_name):
+                    branch_roots.add(cur)
+                    continue
+                for nxt in sorted(dependents.get(cur, set())):
+                    if nxt in seen:
+                        continue
+                    if self._unified_edge_still_alive(cur, nxt):
+                        queue.append(nxt)
+            if branch_roots:
+                roots.update(branch_roots)
+            elif first_existing:
+                roots.add(first_existing)
         return roots
 
     def _get_or_build_name_dependents(self):
-        """Build and cache reverse local-name dependencies.
-
-        Shape: (dependency_module, dependency_name) -> {(dependent_module, dependent_name)}.
-        This is alias-aware and preserves re-export layers.
-        """
+        """Build and cache the unified reverse local-name dependency graph."""
         if self._name_dependents_cache is not None:
             return self._name_dependents_cache
 
-        dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(self._symbol_graph)
+        dependents, edge_types, nodes = build_unified_name_dependents(
+            self._symbol_graph,
+            self._cross_imports,
+        )
         self._name_dependents_cache = dependents
         self._name_dependent_edge_types = edge_types
         self._name_dependent_nodes = nodes
         edge_count = sum(len(v) for v in dependents.values())
+        module_count = len(self._symbol_graph.module_infos) if self._symbol_graph else 0
         self.logger.info(
-            f"  [NAME-DEPS] built local-name dependents: {len(nodes)} nodes, "
-            f"{edge_count} edges across {len(self._symbol_graph.module_infos) if self._symbol_graph else 0} modules"
+            f"  [NAME-DEPS] built unified name dependents: {len(nodes)} nodes, "
+            f"{edge_count} edges across {module_count} symbol modules "
+            f"and {len(self._cross_imports)} import target modules"
         )
         return dependents
 
+    def _invalidate_name_dependents_cache(self):
+        self._name_dependents_cache = None
+        self._name_dependent_edge_types = None
+        self._name_dependent_nodes = None
+
+    def _node_is_live(self, module, name):
+        return bool(self._symbol_graph and name in self._symbol_graph.live_symbols.get(module, set()))
+
+    def _node_currently_exists(self, module, name):
+        fpath = self._module_to_filepath(module)
+        if not fpath:
+            return False
+        if self._name_defined_in_file_cached(fpath, name):
+            return True
+        # Explicit import edges are collected with ast.walk(), so nested imports
+        # such as TYPE_CHECKING blocks must also count as existing bindings.
+        return self._name_imported_in_file_cached(fpath, name)
+
+    def _unified_edge_still_alive(self, dependency, dependent):
+        edge_types = (self._name_dependent_edge_types or {}).get((dependency, dependent), set())
+        if not edge_types:
+            return True
+        dep_mod, dep_name = dependency
+        dependent_mod, dependent_name = dependent
+        if "static-import" in edge_types:
+            alive, _ = self._static_import_edge_alive(
+                dependent_mod, dep_mod, dep_name, dependent_name
+            )
+            if alive:
+                return True
+        if "local-ref" in edge_types:
+            if self._local_ref_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+                return True
+        return False
+
+    def _local_ref_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
+        if dependency_mod != dependent_mod:
+            return False
+        fpath = self._module_to_filepath(dependent_mod)
+        if not fpath or not os.path.exists(fpath):
+            return False
+        refs_by_name = self._local_refs_in_file_cached(fpath)
+        return dependency_name in refs_by_name.get(dependent_name, set())
+
+    def _local_refs_in_file_cached(self, filepath):
+        if filepath in self._local_ref_cache:
+            return self._local_ref_cache[filepath]
+        refs_by_name = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._local_ref_cache[filepath] = refs_by_name
+            return refs_by_name
+        for stmt in tree.body:
+            defined_names = _names_defined_by_stmt(stmt)
+            if not defined_names:
+                continue
+            used_names = _names_used_in_list([stmt])
+            for defined_name in defined_names:
+                refs_by_name.setdefault(defined_name, set()).update(used_names)
+        self._local_ref_cache[filepath] = refs_by_name
+        return refs_by_name
+
+    def _dep_blocker_id(self, module, name):
+        return f"<dep>:{module}.{name}"
+
+    def _parse_dep_blocker(self, blocker):
+        payload = blocker[len("<dep>:"):]
+        parts = payload.rsplit(".", 1)
+        if len(parts) != 2:
+            return None, None
+        return parts[0], parts[1]
+
+    def _current_dep_blocker_ids_for_entry(self, name, entry_filepath):
+        module = self._resolve_current_module_name(entry_filepath) if entry_filepath else None
+        if not module:
+            return set()
+        return {
+            self._dep_blocker_id(mod, dep_name)
+            for mod, dep_name in self._find_unified_blocker_nodes(module, name)
+        }
+
+
+
     def _blockers_still_alive(self, name, blockers, entry_filepath=None):
-        """Check whether old-style blockers still justify skipping a candidate."""
-        live, dead = self._filter_live_blockers(name, blockers, entry_filepath=entry_filepath)
-        if live:
-            blocker, reason = next(iter(live.items()))
+        """Check whether cached blockers still justify skipping a candidate."""
+        active, dead = self._filter_active_blockers(name, blockers, entry_filepath=entry_filepath)
+        if active:
+            blocker, reason = next(iter(active.items()))
             return True, reason
         if dead:
             self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone -> {', '.join(dead)}")
         return False, f"all dead: {dead}"
 
-    def _filter_live_blockers(self, name, blockers, entry_filepath=None):
-        """Return live blockers with reasons plus dead descriptions after disk refresh."""
+    def _filter_active_blockers(self, name, blockers, entry_filepath=None):
+        """Return still-active blockers with reasons plus dead descriptions."""
         if not blockers:
             return {}, ["no blockers (reason unknown - retry)"]
 
-        live = {}
+        current_dep_blockers = None
+        if entry_filepath and any(str(b).startswith("<dep>:") for b in blockers):
+            current_dep_blockers = self._current_dep_blocker_ids_for_entry(name, entry_filepath)
+
+        active = {}
         dead = []
         for blocker in blockers:
-            alive, reason = self._blocker_still_alive(name, blocker, entry_filepath=entry_filepath)
+            alive, reason = self._blocker_still_alive(
+                name,
+                blocker,
+                entry_filepath=entry_filepath,
+                current_dep_blockers=current_dep_blockers,
+            )
             if alive:
-                live[blocker] = reason
+                active[blocker] = reason
             else:
                 dead.append(reason)
-        return live, dead
+        return active, dead
 
-    def _blocker_still_alive(self, name, blocker, entry_filepath=None):
+    def _blocker_still_alive(self, name, blocker, entry_filepath=None, current_dep_blockers=None):
+        if blocker.startswith("<dep>:"):
+            mod, sname = self._parse_dep_blocker(blocker)
+            if not mod or not sname:
+                return False, f"{blocker}(invalid dep blocker)"
+            if current_dep_blockers is not None:
+                if blocker in current_dep_blockers:
+                    return True, f"{blocker} still reachable from candidate and on disk"
+                return False, f"{blocker}(no longer reachable from candidate)"
+            if self._node_currently_exists(mod, sname):
+                return True, f"{blocker} still on disk"
+            return False, f"{blocker}(removed from {mod})"
+
+        # Legacy support for older in-memory entries/tests; new blocker builds
+        # produce <dep>: ids instead.
         if blocker.startswith("<live>:"):
             sym_id = blocker[len("<live>:"):]
             parts = sym_id.rsplit(".", 1)
@@ -2575,8 +2717,6 @@ class HDDController:
 
         return False, f"{blocker}(unknown blocker type - retry)"
 
-    def _static_import_blocker_id(self, importer_mod, target_mod, source_name, local_name):
-        return f"<static-import>:{importer_mod}|{target_mod}|{source_name}|{local_name}"
 
     def _parse_static_import_blocker(self, blocker, fallback_name=None):
         payload = blocker[len("<static-import>:"):]
@@ -2596,6 +2736,17 @@ class HDDController:
         if not importer_mod or not local_name:
             return None
         return f"<static-import>:{importer_mod}.{local_name}"
+
+    def _blocker_wake_key(self, blocker):
+        if blocker.startswith("<dep>:"):
+            return blocker
+        if blocker.startswith("<live>:"):
+            return blocker
+        if blocker.startswith("<static-import>:"):
+            return self._static_import_wake_key(blocker)
+        if blocker.startswith("<cycle>:"):
+            return blocker
+        return None
 
     def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name):
         fpath = self._module_to_filepath(importer_mod)
@@ -2844,7 +2995,7 @@ class HDDController:
             blockers = entry.get("blockers", set())
             for b in blockers:
                 self._blocked_by.get(b, set()).discard(cache_key)
-                wake_key = self._static_import_wake_key(b)
+                wake_key = self._blocker_wake_key(b)
                 if wake_key and wake_key != b:
                     self._blocked_by.get(wake_key, set()).discard(cache_key)
             self.logger.debug(
@@ -2856,6 +3007,8 @@ class HDDController:
         """After successful removal, wake up entries blocked by this old-style symbol."""
         keys = [
             f"{module}.{removed_name}" if module else removed_name,
+            f"<dep>:{module}.{removed_name}" if module else f"<dep>:{removed_name}",
+            # Legacy keys are kept only so old in-memory entries/tests can drain.
             f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
             f"<static-import>:{module}.{removed_name}",
             f"<cycle>:{module}",
@@ -2886,14 +3039,14 @@ class HDDController:
             matched_keys = matched_keys_by_cache.get(cache_key, set())
             matched_blockers = {
                 blocker for blocker in old_blockers
-                if blocker in matched_keys or self._static_import_wake_key(blocker) in matched_keys
+                if blocker in matched_keys or self._blocker_wake_key(blocker) in matched_keys
             }
             matched_by_cache[cache_key] = matched_blockers
             remaining = old_blockers - matched_blockers
-            live_remaining, _ = self._filter_live_blockers(
+            active_remaining, _ = self._filter_active_blockers(
                 cache_key[1], remaining, entry_filepath=entry.get("filepath")
             )
-            remaining = set(live_remaining)
+            remaining = set(active_remaining)
             remaining_by_cache[cache_key] = remaining
 
             if remaining:
@@ -2919,7 +3072,7 @@ class HDDController:
                 else:
                     for blocker in old_blockers - remaining:
                         self._blocked_by.get(blocker, set()).discard(cache_key)
-                        wake_key = self._static_import_wake_key(blocker)
+                        wake_key = self._blocker_wake_key(blocker)
                         if wake_key and wake_key != blocker:
                             self._blocked_by.get(wake_key, set()).discard(cache_key)
                     entry["blockers"] = remaining
@@ -2955,7 +3108,7 @@ class HDDController:
             self._log_wake_details(
                 fully_woken, partially_woken, matched_by_cache, remaining_by_cache
             )
-        elif any(k for k in keys if k.startswith("<static-import>") or k.startswith("<cycle>")):
+        elif any(k for k in keys if k.startswith("<dep>") or k.startswith("<cycle>")):
             self.logger.debug(
                 f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
                 f"(tried {[k for k in keys if k.startswith('<')][:3]})"
