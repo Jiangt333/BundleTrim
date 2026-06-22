@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List, Tuple
 
 from analysis.library_branch_hints import collect_library_branch_hints
@@ -22,6 +23,52 @@ from core.static_gate import build_static_gate
 
 STRATEGY_ENV = "AUTO_TRIMMER_STRATEGY"
 VALID_STRATEGIES = {"auto", "aggressive", "conservative"}
+
+
+class _StageTimings:
+    """Collect ordered wall-clock timings and emit one final comparison table."""
+
+    def __init__(self, logger: logging.Logger) -> None:
+        self.logger = logger
+        self.started = time.perf_counter()
+        self.records: List[Dict[str, Any]] = []
+
+    def start(self, name: str) -> Tuple[str, float]:
+        return name, time.perf_counter()
+
+    def stop(self, token: Tuple[str, float]) -> float:
+        name, started = token
+        elapsed = time.perf_counter() - started
+        self.records.append({"stage": name, "elapsed_sec": elapsed})
+        self.logger.info("[STAGE-TIME] %s: %.3f 秒 (%.2f 分钟)", name, elapsed, elapsed / 60.0)
+        return elapsed
+
+    def elapsed(self) -> float:
+        return time.perf_counter() - self.started
+
+    def log_summary(self) -> None:
+        pipeline_elapsed = self.elapsed()
+        self.logger.info("==== 各阶段耗时汇总 ====")
+        self.logger.info("%-52s %12s %12s %9s", "Stage", "Seconds", "Minutes", "Pipeline%")
+        self.logger.info("-" * 90)
+        for record in self.records:
+            elapsed = float(record["elapsed_sec"])
+            percent = elapsed / pipeline_elapsed * 100.0 if pipeline_elapsed else 0.0
+            self.logger.info(
+                "%-52s %12.3f %12.2f %8.2f%%",
+                record["stage"], elapsed, elapsed / 60.0, percent,
+            )
+        self.logger.info("-" * 90)
+        self.logger.info(
+            "%-52s %12.3f %12.2f %8.2f%%",
+            "TrimPipelineTotal", pipeline_elapsed, pipeline_elapsed / 60.0, 100.0,
+        )
+
+    def to_jsonable(self) -> Dict[str, Any]:
+        return {
+            "pipeline_total_sec": self.elapsed(),
+            "stages": [dict(record) for record in self.records],
+        }
 
 
 def _normalize_strategy(value: str | None) -> str:
@@ -136,8 +183,11 @@ def run_trim_passes(
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
 
+    stage_timings = _StageTimings(logger)
+    stage_timer = stage_timings.start("InitialLibraryBackup")
     _cleanup_original_backups(library_paths)
     _backup_original_libraries(library_paths)
+    stage_timings.stop(stage_timer)
 
     prev_signature = None
     last_covered: Dict[str, Any] = {}
@@ -159,6 +209,7 @@ def run_trim_passes(
 
         logger.info("==== Tracer ====")
         logger.info("[Tracer] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.Tracer")
         tracer = Tracer(entry_script, library_paths)
         covered_lines_map = tracer.run_trace() or {}
         last_branch_summary = getattr(tracer, "branch_summary", None) or {}
@@ -174,21 +225,27 @@ def run_trim_passes(
         else:
             logger.info(f"Coverage collected for {len(covered_lines_map)} files.")
         logger.info("[Tracer] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== Usage ====")
         logger.info("[Usage] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.Usage")
         target_usage = analyze_target_usage(lambda_script, library_paths)
         last_target_usage = target_usage
         logger.info(f"Detected target package usage: {target_usage}")
         logger.info("[Usage] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== SymbolGraph(pre) ====")
         logger.info("[SymbolGraph(pre)] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.SymbolGraph(pre)")
         pre_slim_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         logger.info("[SymbolGraph(pre)] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== PackageEntrySlimmer ====")
         logger.info("[PackageEntrySlimmer] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.PackageEntrySlimmer")
         if False and any(covered_lines_map.values()):  # DISABLED: let HDD handle __init__.py slimming
 
             def _package_slimmer_oracle() -> tuple[bool, dict]:
@@ -206,9 +263,11 @@ def run_trim_passes(
         else:
             logger.info("PackageEntrySlimmer DISABLED — will rely on HDD only.")
         logger.info("[PackageEntrySlimmer] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== 补全 covered_lines_map ====")
         logger.info("[补全 covered_lines_map] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.CompleteCoverageMap")
         for lp in library_paths:
             if os.path.isdir(lp):
                 for root, _dirs, files in os.walk(lp):
@@ -221,14 +280,18 @@ def run_trim_passes(
                 if lp not in covered_lines_map:
                     covered_lines_map[lp] = set()
         logger.info("[补全 covered_lines_map] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== SymbolGraph(完整) ====")
         logger.info("[SymbolGraph(完整)] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.SymbolGraph(full)")
         symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         logger.info("[SymbolGraph(完整)] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         logger.info("==== RiskAnalyzer ====")
         logger.info("[RiskAnalyzer] 阶段开始")
+        stage_timer = stage_timings.start(f"pass{pass_idx}.RiskAnalyzer")
         risk_profile = analyze_risk(library_paths, entry_script, symbol_graph, logger)
         try:
             risk_path = os.path.join(os.path.dirname(entry_script), "risk_profile.json")
@@ -238,6 +301,7 @@ def run_trim_passes(
         except Exception as e:
             logger.warning("[RiskAnalyzer] failed to write profile: %s", e)
         logger.info("[RiskAnalyzer] 阶段结束")
+        stage_timings.stop(stage_timer)
 
         strategy_profile: Dict[str, Any] = {
             "pass_idx": pass_idx,
@@ -288,11 +352,15 @@ def run_trim_passes(
                 "failed_exception_type": "",
                 "failed_trace_file_line": "",
             }
+            timing_prefix = f"pass{pass_idx}.attempt{attempt_idx}.{strategy}"
 
             logger.info("==== SymbolGraph(%s) ====", strategy)
+            stage_timer = stage_timings.start(f"{timing_prefix}.SymbolGraph")
             attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
+            stage_timings.stop(stage_timer)
 
             logger.info("==== StaticGate(%s) ====", strategy)
+            stage_timer = stage_timings.start(f"{timing_prefix}.StaticGate")
             attempt_static_gate = build_static_gate(
                 library_paths,
                 attempt_symbol_graph,
@@ -307,9 +375,11 @@ def run_trim_passes(
                 logger.info("[StaticGate] profile written to %s", gate_path)
             except Exception as e:
                 logger.warning("[StaticGate] failed to write profile: %s", e)
+            stage_timings.stop(stage_timer)
 
             logger.info("==== PreSlimRewriter(%s) ====", strategy)
             logger.info("[PreSlimRewriter] 阶段开始")
+            stage_timer = stage_timings.start(f"{timing_prefix}.PreSlimRewriter")
             _skip_preslim = os.environ.get("AUTO_TRIMMER_SKIP_PRESLIM", "").strip().lower() in (
                 "1", "true", "yes", "on",
             ) or os.environ.get("AUTO_TRIMMER_SKIP_ASTREWRITER", "").strip().lower() in (
@@ -343,10 +413,12 @@ def run_trim_passes(
             else:
                 logger.info("No coverage/live-symbol information available; skipping PreSlimRewriter.")
             logger.info("[PreSlimRewriter] 阶段结束")
+            stage_timings.stop(stage_timer)
             attempt_meta["pre_slim_stats"] = pre_slim_stats
 
             logger.info("==== HDD(%s) ====", strategy)
             logger.info("[HDD] 阶段开始")
+            stage_timer = stage_timings.start(f"{timing_prefix}.HDD")
             protected_files = {
                 info.filepath
                 for info in attempt_symbol_graph.module_infos.values()
@@ -381,6 +453,7 @@ def run_trim_passes(
             for k in oracle_stats_total:
                 oracle_stats_total[k] += int(st.get(k, 0))
             logger.info("[HDD] 阶段结束")
+            stage_timings.stop(stage_timer)
 
             attempt_meta.update({
                 "success": bool(success),
@@ -405,7 +478,9 @@ def run_trim_passes(
                 logger.warning(
                     "[Strategy] Falling back from aggressive to conservative; restoring original libraries before retry."
                 )
+                stage_timer = stage_timings.start(f"pass{pass_idx}.attempt{attempt_idx}.RestoreOriginal")
                 _restore_original_libraries(library_paths)
+                stage_timings.stop(stage_timer)
                 strategy_profile["fallback"] = True
                 if not strategy_profile["fallback_reason"]:
                     strategy_profile["fallback_reason"] = final_attempt_meta.get("failure_reason", "aggressive_failed")
@@ -424,9 +499,12 @@ def run_trim_passes(
 
         if success:
             logger.info("==== DCE (function-local) ====")
+            stage_timer = stage_timings.start(f"pass{pass_idx}.DCE")
             run_function_dead_code_elimination(library_paths, logger)
+            stage_timings.stop(stage_timer)
 
             logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
+            stage_timer = stage_timings.start(f"pass{pass_idx}.FinalOracle")
             final_ok, final_detail = run_entry_script_oracle(entry_script)
             if not final_ok:
                 logger.warning(
@@ -435,6 +513,7 @@ def run_trim_passes(
                 )
             else:
                 logger.info("[Final Oracle] correctness verified, .pyc regenerated")
+            stage_timings.stop(stage_timer)
 
         if not success:
             _restore_original_libraries(library_paths)
@@ -442,6 +521,7 @@ def run_trim_passes(
             strategy_profiles.append(strategy_profile)
             _write_strategy_profile()
             logger.error("Trimming failed or broke the script. Check logs.")
+            stage_timings.log_summary()
             return False, {
                 "pass_idx": pass_idx,
                 "pass_covered": last_covered,
@@ -455,13 +535,16 @@ def run_trim_passes(
                 "failed_trace_file_line": str(final_attempt_meta.get("failed_trace_file_line") or ""),
                 "block_decision": "rollback",
                 "trim_strategy_profile": strategy_profile,
+                "stage_timings": stage_timings.to_jsonable(),
             }
 
         strategy_profiles.append(strategy_profile)
         _write_strategy_profile()
 
+        stage_timer = stage_timings.start(f"pass{pass_idx}.RefreshLibraryBackup")
         _cleanup_original_backups(library_paths)
         _backup_original_libraries(library_paths)
+        stage_timings.stop(stage_timer)
 
         signature = tuple(
             sorted((path, tuple(sorted(lines))) for path, lines in covered_lines_map.items() if lines)
@@ -472,7 +555,10 @@ def run_trim_passes(
         prev_signature = signature
         last_hint = _compute_coverage_hint(covered_lines_map, library_paths)
 
+    stage_timer = stage_timings.start("FinalBackupCleanup")
     _cleanup_original_backups(library_paths)
+    stage_timings.stop(stage_timer)
+    stage_timings.log_summary()
     return True, {
         "last_target_usage": last_target_usage,
         "coverage_hint": last_hint,
@@ -480,4 +566,5 @@ def run_trim_passes(
         "pass_covered": last_covered,
         "oracle_stats": dict(oracle_stats_total),
         "trim_strategy_profiles": strategy_profiles,
+        "stage_timings": stage_timings.to_jsonable(),
     }

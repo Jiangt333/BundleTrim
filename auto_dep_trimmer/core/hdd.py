@@ -11,6 +11,7 @@ import sys
 import logging
 
 from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
+from core.symbol_graph import collect_direct_module_attr_refs, collect_module_aliases
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +568,17 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                         "local-ref",
                     )
 
+            # A proven module alias attribute is a cross-module dependency.
+            for provider_mod, provider_name in getattr(record, "external_refs", set()):
+                _add_name_dep_edge(
+                    dependents,
+                    edge_types,
+                    nodes,
+                    (provider_mod, provider_name),
+                    (mod_name, sym_name),
+                    "module-attr",
+                )
+
     return dependents, edge_types, nodes
 
 
@@ -644,6 +656,17 @@ class HDDController:
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
         self._local_ref_cache: dict[str, dict] = {}     # filepath→{defined name: referenced names}
+        self._module_attr_ref_cache: dict[str, dict] = {} # filepath→{defined name: {(module, attr)}}
+        self._blocker_attribution_seen = {
+            "dep": set(),
+            "cycle": set(),
+            "zero": set(),
+        }
+        self._blocker_graph_stats = {
+            "cross_import_scanned_files": 0,
+            "cross_import_edges": 0,
+            "module_attr_edges": 0,
+        }
         self._hdd_epoch = 0                            # global oracle-verified progress counter
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
         self._sweep_last_epoch = 0                     # _hdd_epoch value at last sweep
@@ -812,6 +835,46 @@ class HDDController:
     def get_oracle_stats(self) -> dict:
         """Snapshot of oracle counters for this HDD run (after prune returns)."""
         return dict(self._oracle_stats)
+
+    def get_blocker_attribution_stats(self) -> dict:
+        """Return unique candidate attribution and graph coverage statistics."""
+        unique_candidates = set()
+        attribution = {}
+        for category, candidates in self._blocker_attribution_seen.items():
+            attribution[category] = len(candidates)
+            unique_candidates.update(candidates)
+        return {
+            "candidate_attribution": {
+                **attribution,
+                "total_unique": len(unique_candidates),
+            },
+            "graph": dict(self._blocker_graph_stats),
+        }
+
+    def _write_blocker_attribution_report(self) -> None:
+        report = self.get_blocker_attribution_stats()
+        attribution = report["candidate_attribution"]
+        graph = report["graph"]
+        self.logger.info(
+            "[BLOCKER-SUMMARY] unique=%d dep=%d cycle=%d zero=%d "
+            "module_attr_edges=%d scanned_files=%d cross_import_edges=%d",
+            attribution["total_unique"],
+            attribution["dep"],
+            attribution["cycle"],
+            attribution["zero"],
+            graph["module_attr_edges"],
+            graph["cross_import_scanned_files"],
+            graph["cross_import_edges"],
+        )
+        if not self._target_dir:
+            return
+        try:
+            path = os.path.join(self._target_dir, "blocker_attribution_stats.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(report, f, ensure_ascii=False, indent=2, sort_keys=True)
+            self.logger.info("[BLOCKER-SUMMARY] report written to %s", path)
+        except Exception as exc:
+            self.logger.warning("[BLOCKER-SUMMARY] failed to write report: %s", exc)
 
     def get_last_oracle_error(self) -> str:
         return self._last_oracle_error or ""
@@ -1265,8 +1328,10 @@ class HDDController:
 
         n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
         self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
-        # Build cross-file import graph for blocker-based caching
-        self._build_cross_imports(files_to_process)
+        # Build blocker imports from every current source file. Uncovered
+        # files that survived the fast pass can still import trimmed symbols.
+        all_current_files = self._iter_current_library_py_files()
+        self._build_cross_imports(all_current_files)
         # Worklist loop — successes in _wake_up_blocked may mark files
         # whose blockers were resolved as dirty, so re-visit them until
         # no more pending re-tries.  Each re-visit either removes at
@@ -1277,6 +1342,7 @@ class HDDController:
         self._import_cache.clear()
         self._import_edge_cache.clear()
         self._local_ref_cache.clear()
+        self._module_attr_ref_cache.clear()
         if hasattr(self, "_defined_cache"):
             self._defined_cache.clear()
         worklist = list(files_to_process)
@@ -1359,7 +1425,8 @@ class HDDController:
                               self._invalidate_entry(ck)
                       # Star expansion creates new explicit import edges; rebuild
                       # the cross-import index so later unified blockers see them.
-                      self._build_cross_imports(files_to_process)
+                      all_current_files = self._iter_current_library_py_files()
+                      self._build_cross_imports(all_current_files)
                       star_expanded = True
                       worklist.append(filepath_star)
                   else:
@@ -1378,6 +1445,8 @@ class HDDController:
               if star_expanded:
                   continue  # re-enter the worklist loop
           break  # no expansion — exit outer while True
+
+        self._write_blocker_attribution_report()
 
         if not self._test():
             if self._last_failure_meta.get("should_block", True):
@@ -2202,6 +2271,7 @@ class HDDController:
         self._import_cache.pop(filepath, None)
         self._import_edge_cache.pop(filepath, None)
         self._local_ref_cache.pop(filepath, None)
+        self._module_attr_ref_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
@@ -2225,6 +2295,26 @@ class HDDController:
     # -----------------------------------------------------------------
     # Blocker-based failure cache
     # -----------------------------------------------------------------
+
+    def _iter_current_library_py_files(self):
+        """Return every current Python source under all trim roots."""
+        result = []
+        seen = set()
+        for library_path in self.library_paths:
+            if os.path.isfile(library_path):
+                candidates = [library_path] if library_path.endswith(".py") else []
+            else:
+                candidates = []
+                for root, _dirs, files in os.walk(library_path):
+                    for filename in files:
+                        if filename.endswith(".py"):
+                            candidates.append(os.path.join(root, filename))
+            for filepath in candidates:
+                absolute = os.path.abspath(filepath)
+                if absolute not in seen and os.path.exists(absolute):
+                    seen.add(absolute)
+                    result.append(absolute)
+        return sorted(result)
 
     def _build_cross_imports(self, files_to_process):
         """Build static cross-file import map.
@@ -2264,6 +2354,8 @@ class HDDController:
                         self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, {}).setdefault(source_name, set()).add(local_name)
                         total_edges += 1
         self._invalidate_name_dependents_cache()
+        self._blocker_graph_stats["cross_import_scanned_files"] = len(files_to_process)
+        self._blocker_graph_stats["cross_import_edges"] = total_edges
         self.logger.info(
             f"  [CROSS-IMPORT] scanned {len(files_to_process)} files, "
             f"found {total_edges} cross-file import edges "
@@ -2308,6 +2400,14 @@ class HDDController:
             sources.append(("cycle", module or "unknown"))
 
         summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
+        candidate_key = (os.path.abspath(filepath), name)
+        if any(str(item).startswith("<dep>:") for item in blockers):
+            category = "dep"
+        elif any(str(item).startswith("<cycle>:") for item in blockers):
+            category = "cycle"
+        else:
+            category = "zero"
+        self._blocker_attribution_seen[category].add(candidate_key)
         self.logger.info(
             f"    [BLOCKER] '{name}' in {self._rel_path(filepath)} "
             f"→ {len(blockers)} blockers: {summary}"
@@ -2534,11 +2634,18 @@ class HDDController:
         self._name_dependent_edge_types = edge_types
         self._name_dependent_nodes = nodes
         edge_count = sum(len(v) for v in dependents.values())
+        module_attr_edges = sum(
+            1
+            for types in edge_types.values()
+            if "module-attr" in types
+        )
+        self._blocker_graph_stats["module_attr_edges"] = module_attr_edges
         module_count = len(self._symbol_graph.module_infos) if self._symbol_graph else 0
         self.logger.info(
             f"  [NAME-DEPS] built unified name dependents: {len(nodes)} nodes, "
             f"{edge_count} edges across {module_count} symbol modules "
-            f"and {len(self._cross_imports)} import target modules"
+            f"and {len(self._cross_imports)} import target modules "
+            f"({module_attr_edges} module-attr edges)"
         )
         return dependents
 
@@ -2575,7 +2682,45 @@ class HDDController:
         if "local-ref" in edge_types:
             if self._local_ref_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
                 return True
+        if "module-attr" in edge_types:
+            if self._module_attr_edge_alive(
+                dep_mod, dep_name, dependent_mod, dependent_name
+            ):
+                return True
         return False
+
+    def _module_attr_edge_alive(
+        self, dependency_mod, dependency_name, dependent_mod, dependent_name
+    ):
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        refs_by_name = self._module_attr_refs_in_file_cached(filepath)
+        return (dependency_mod, dependency_name) in refs_by_name.get(
+            dependent_name, set()
+        )
+
+    def _module_attr_refs_in_file_cached(self, filepath):
+        if filepath in self._module_attr_ref_cache:
+            return self._module_attr_ref_cache[filepath]
+        refs_by_name = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._module_attr_ref_cache[filepath] = refs_by_name
+            return refs_by_name
+
+        aliases = collect_module_aliases(tree)
+        for stmt in tree.body:
+            defined_names = _names_defined_by_stmt(stmt)
+            if not defined_names:
+                continue
+            refs = collect_direct_module_attr_refs(stmt, aliases)
+            for defined_name in defined_names:
+                refs_by_name.setdefault(defined_name, set()).update(refs)
+        self._module_attr_ref_cache[filepath] = refs_by_name
+        return refs_by_name
 
     def _local_ref_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
         if dependency_mod != dependent_mod:
@@ -2833,18 +2978,7 @@ class HDDController:
                 return False
             names = set()
             for stmt in tree.body:
-                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    names.add(stmt.name)
-                elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-                    t = stmt.targets[0]
-                    if isinstance(t, ast.Name):
-                        names.add(t.id)
-                elif isinstance(stmt, ast.ImportFrom):
-                    for a in stmt.names:
-                        names.add(a.asname if a.asname else a.name)
-                elif isinstance(stmt, ast.Import):
-                    for a in stmt.names:
-                        names.add(a.asname if a.asname else a.name.split(".")[0])
+                names.update(_names_defined_by_stmt(stmt))
             self._defined_cache[filepath] = names
         return name in self._defined_cache[filepath]
 

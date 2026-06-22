@@ -16,6 +16,7 @@ class SymbolRecord:
     name: str
     node: ast.AST
     refs: set[str] = field(default_factory=set)
+    external_refs: set[tuple[str, str]] = field(default_factory=set)
     lines: set[int] = field(default_factory=set)
     provider: Provider | None = None
 
@@ -33,6 +34,7 @@ class ModuleInfo:
     all_exports_exact: bool = True
     loaded_names: set[str] = field(default_factory=set)
     covered_stmt_refs: set[str] = field(default_factory=set)
+    module_aliases: dict[str, str] = field(default_factory=dict)
 
 
 def _collect_load_names(node):
@@ -42,6 +44,134 @@ def _collect_load_names(node):
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
             loads.add(n.id)
     return loads
+
+
+def collect_module_aliases(tree):
+    """Return aliases that are statically known to reference imported modules.
+
+    Phase one intentionally handles only direct import-module aliases. A
+    from-import binding may be either a submodule or a regular attribute, so
+    resolving it is left to the later multi-level analysis.
+    """
+    aliases = {}
+    for node in getattr(tree, "body", []):
+        if not isinstance(node, ast.Import):
+            continue
+        for alias in node.names:
+            if alias.asname:
+                aliases[alias.asname] = alias.name
+            else:
+                root = alias.name.split(".", 1)[0]
+                aliases[root] = root
+    return aliases
+
+
+def _function_local_bindings(node):
+    """Collect names that shadow module aliases in one function scope."""
+    bindings = set()
+    global_names = set()
+
+    for arg in (
+        list(node.args.posonlyargs)
+        + list(node.args.args)
+        + list(node.args.kwonlyargs)
+    ):
+        bindings.add(arg.arg)
+    if node.args.vararg:
+        bindings.add(node.args.vararg.arg)
+    if node.args.kwarg:
+        bindings.add(node.args.kwarg.arg)
+
+    class BindingVisitor(ast.NodeVisitor):
+        def visit_Global(self, child):
+            global_names.update(child.names)
+
+        def visit_Name(self, child):
+            if isinstance(child.ctx, ast.Store):
+                bindings.add(child.id)
+
+        def visit_Import(self, child):
+            for alias in child.names:
+                bindings.add(alias.asname or alias.name.split(".", 1)[0])
+
+        def visit_ImportFrom(self, child):
+            for alias in child.names:
+                bindings.add(alias.asname or alias.name)
+
+        def visit_FunctionDef(self, child):
+            bindings.add(child.name)
+
+        def visit_AsyncFunctionDef(self, child):
+            bindings.add(child.name)
+
+        def visit_ClassDef(self, child):
+            bindings.add(child.name)
+
+        def visit_Lambda(self, child):
+            return
+
+    visitor = BindingVisitor()
+    for stmt in node.body:
+        visitor.visit(stmt)
+    return bindings - global_names
+
+
+def collect_direct_module_attr_refs(node, module_aliases):
+    """Collect proven direct module_alias.attr references from an AST node."""
+
+    refs = set()
+
+    def visit(child, aliases):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # Decorators/defaults/annotations execute in the enclosing scope.
+            for decorator in child.decorator_list:
+                visit(decorator, aliases)
+            for default in list(child.args.defaults) + [
+                item for item in child.args.kw_defaults if item is not None
+            ]:
+                visit(default, aliases)
+            if child.returns is not None:
+                visit(child.returns, aliases)
+            for arg in (
+                list(child.args.posonlyargs)
+                + list(child.args.args)
+                + list(child.args.kwonlyargs)
+            ):
+                if arg.annotation is not None:
+                    visit(arg.annotation, aliases)
+
+            local_bindings = _function_local_bindings(child)
+            body_aliases = {
+                name: module
+                for name, module in aliases.items()
+                if name not in local_bindings
+            }
+            for stmt in child.body:
+                visit(stmt, body_aliases)
+            return
+
+        if isinstance(child, ast.Lambda):
+            local_names = {arg.arg for arg in child.args.args}
+            lambda_aliases = {
+                name: module
+                for name, module in aliases.items()
+                if name not in local_names
+            }
+            visit(child.body, lambda_aliases)
+            return
+
+        if (
+            isinstance(child, ast.Attribute)
+            and isinstance(child.value, ast.Name)
+            and child.value.id in aliases
+        ):
+            refs.add((aliases[child.value.id], child.attr))
+
+        for grandchild in ast.iter_child_nodes(child):
+            visit(grandchild, aliases)
+
+    visit(node, dict(module_aliases))
+    return refs
 
 
 def _node_lines(node):
@@ -139,6 +269,7 @@ class LibrarySymbolGraph:
             return None
 
         info = ModuleInfo(module_name=module_name, filepath=filepath, tree=tree)
+        info.module_aliases = collect_module_aliases(tree)
         is_package = os.path.basename(filepath) == "__init__.py"
         info.loaded_names = _collect_load_names(tree)
         covered_lines = self.covered_lines_map.get(filepath, set())
@@ -149,7 +280,13 @@ class LibrarySymbolGraph:
                 info.covered_stmt_refs.update(_collect_load_names(node))
 
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                record = SymbolRecord(name=node.name, node=node, refs=_collect_load_names(node), lines=node_lines)
+                record = SymbolRecord(
+                    name=node.name,
+                    node=node,
+                    refs=_collect_load_names(node),
+                    external_refs=collect_direct_module_attr_refs(node, info.module_aliases),
+                    lines=node_lines,
+                )
                 info.symbols[node.name] = record
                 info.providers[node.name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=node.name, node=node)
                 continue
@@ -166,7 +303,13 @@ class LibrarySymbolGraph:
                     if not isinstance(target, ast.Name):
                         continue
                     name = target.id
-                    record = SymbolRecord(name=name, node=node, refs=_collect_load_names(node.value), lines=node_lines)
+                    record = SymbolRecord(
+                        name=name,
+                        node=node,
+                        refs=_collect_load_names(node.value),
+                        external_refs=collect_direct_module_attr_refs(node.value, info.module_aliases),
+                        lines=node_lines,
+                    )
                     info.symbols[name] = record
                     info.providers[name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
                     try:
@@ -184,7 +327,17 @@ class LibrarySymbolGraph:
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 name = node.target.id
                 refs = _collect_load_names(node.value) if node.value is not None else set()
-                record = SymbolRecord(name=name, node=node, refs=refs, lines=node_lines)
+                record = SymbolRecord(
+                    name=name,
+                    node=node,
+                    refs=refs,
+                    external_refs=(
+                        collect_direct_module_attr_refs(node.value, info.module_aliases)
+                        if node.value is not None
+                        else set()
+                    ),
+                    lines=node_lines,
+                )
                 info.symbols[name] = record
                 info.providers[name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
                 continue

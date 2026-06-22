@@ -1,0 +1,12 @@
+--- core/hdd.py
++++ core/hdd.py
+@@ -656,8 +656,9 @@
+         # Oracle run statistics for this HDDController instance (one inner trim pass).
+         self._oracle_stats = {
+             "attempts": 0,
+             "pass_strict": 0,
+             "fail_nonzero": 0,
+             "timeouts": 0,
+             "nonblocking_failures": 0,
++            "wall_time_sec": 0.0,
+         }

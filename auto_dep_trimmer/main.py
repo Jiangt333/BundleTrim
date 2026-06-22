@@ -363,6 +363,13 @@ def main():
 
 
 def _main_run(args, target_dir, lambda_script):
+    main_stage_timings = []
+
+    def _record_main_stage(name, started):
+        elapsed = time.perf_counter() - started
+        main_stage_timings.append((name, elapsed))
+        logger.info("[STAGE-TIME] %s: %.3f 秒 (%.2f 分钟)", name, elapsed, elapsed / 60.0)
+
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     _apply_branch_feature_args(args)
     logger.info(
@@ -397,13 +404,19 @@ def _main_run(args, target_dir, lambda_script):
         logger.warning(f"Failed to attach file log handler ({e}); continuing with console-only.")
 
     # 3) Prepare a runnable entry script for tracer/oracle (do NOT modify original lambda.py)
+    stage_started = time.perf_counter()
     entry_script = prepare_entry_script(lambda_script, handler_name="handler", test_file="data.json")
+    _record_main_stage("PrepareEntryScript", stage_started)
     logger.info(f"Prepared auto-trim entry script (for tracer/oracle): {entry_script}")
 
     # 4) If requirements.txt exists, ensure dependencies are installed into target dir (pip install -r requirements.txt -t .)
+    stage_started = time.perf_counter()
     _ensure_requirements_installed(target_dir)
+    _record_main_stage("DependencyInstall", stage_started)
 
+    stage_started = time.perf_counter()
     library_paths = _collect_library_paths(target_dir)
+    _record_main_stage("LibraryDiscovery", stage_started)
     logger.info(f"Detected {len(library_paths)} libraries to trim: {library_paths}")
 
     if not library_paths:
@@ -412,6 +425,7 @@ def _main_run(args, target_dir, lambda_script):
 
     max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
 
+    stage_started = time.perf_counter()
     success, _artifacts = run_trim_passes(
         lambda_script=lambda_script,
         entry_script=entry_script,
@@ -419,6 +433,12 @@ def _main_run(args, target_dir, lambda_script):
         logger=logger,
         max_trim_passes=max_trim_passes,
     )
+    _record_main_stage("TrimPipeline", stage_started)
+    logger.info("==== 顶层阶段耗时汇总 ====")
+    logger.info("%-28s %12s %12s", "Stage", "Seconds", "Minutes")
+    logger.info("-" * 56)
+    for stage_name, elapsed in main_stage_timings:
+        logger.info("%-28s %12.3f %12.2f", stage_name, elapsed, elapsed / 60.0)
     if not success:
         logger.error("Pipeline failed — timestamped log is kept for debugging: %s", detailed_log_path)
         raise SystemExit(1)
