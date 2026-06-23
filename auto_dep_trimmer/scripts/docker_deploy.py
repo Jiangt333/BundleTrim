@@ -243,7 +243,7 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     os.makedirs(app_dst, exist_ok=True)
 
     # 只复制已知的应用源文件
-    for fname in os.listdir(app_dir):
+    for fname in sorted(os.listdir(app_dir)):
         src = os.path.join(app_dir, fname)
         dst = os.path.join(app_dst, fname)
         if fname in _keep_patterns:
@@ -404,7 +404,7 @@ steps_tail_pid=$!
 ) &
 detail_tail_pid=$!
 set +e
-python -u main.py --target-dir "${LAMBDA_TASK_ROOT}" ${TRIM_FLAGS} 2>&1 | tee /host_logs/autotrim_console.log
+PYTHONHASHSEED=0 python -u main.py --target-dir "${LAMBDA_TASK_ROOT}" ${TRIM_FLAGS} 2>&1 | tee /host_logs/autotrim_console.log
 status=${PIPESTATUS[0]}
 set -e
 kill "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
@@ -424,6 +424,7 @@ exit "${status}"
         "docker", "run",
         "--name", container_name,
         "--entrypoint", "/bin/bash",
+        "-e", "PYTHONHASHSEED=0",
         "-e", f"TRIM_FLAGS={trim_flags}",
         "-v", f"{live_log_dir}:/host_logs",
         runner_image_tag,
@@ -492,7 +493,7 @@ def save_trim_logs(output_dir: str, app_basename: str, deploy_ts: str) -> None:
     os.makedirs(log_dir, exist_ok=True)
 
     saved = []
-    for fname in os.listdir(output_dir):
+    for fname in sorted(os.listdir(output_dir)):
         src = os.path.join(output_dir, fname)
         if not os.path.isfile(src):
             continue

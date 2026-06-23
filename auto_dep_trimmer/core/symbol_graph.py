@@ -249,8 +249,9 @@ class LibrarySymbolGraph:
         for library_path in self.library_paths:
             if os.path.isdir(library_path):
                 library_name = self._library_name_from_path(library_path)
-                for root, _, files in os.walk(library_path):
-                    for filename in files:
+                for root, dirs, files in os.walk(library_path):
+                    dirs.sort()
+                    for filename in sorted(files):
                         if not filename.endswith(".py"):
                             continue
                         filepath = os.path.join(root, filename)
@@ -490,12 +491,14 @@ class LibrarySymbolGraph:
 
         Shared by live-symbol propagation helpers.
         """
+        from collections import deque
+
         live = {module_name: set() for module_name in self.module_infos}
-        queue = list(seeds)
+        queue = deque(sorted(seeds))
         seen = set(queue)
 
         while queue:
-            module_name, symbol_name = queue.pop()
+            module_name, symbol_name = queue.popleft()
             live.setdefault(module_name, set()).add(symbol_name)
             info = self.module_infos.get(module_name)
             if not info:
@@ -514,13 +517,13 @@ class LibrarySymbolGraph:
                         queue.append(target)
                 elif provider.kind == "import_module" and provider.module_name in self.module_infos:
                     module_target = self.module_infos[provider.module_name]
-                    for exported_name in self.export_names(module_target.module_name):
+                    for exported_name in sorted(self.export_names(module_target.module_name)):
                         target = self.resolve_symbol(module_target.module_name, exported_name) or (module_target.module_name, exported_name)
                         if target not in seen:
                             seen.add(target)
                             queue.append(target)
 
-            for ref_name in record.refs:
+            for ref_name in sorted(record.refs):
                 if ref_name in info.providers:
                     local_ref = (module_name, ref_name)
                     if local_ref not in seen:

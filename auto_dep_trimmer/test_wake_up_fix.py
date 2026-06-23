@@ -788,3 +788,84 @@ if __name__ == "__main__":
     finally:
         for d in _TMPDIRS:
             shutil.rmtree(d, ignore_errors=True)
+
+
+def test_deterministic_fast_retry_order():
+    ctrl = _make_controller()
+    module_path = os.path.join(ctrl._tmpdir, "pkg", "ordered.py")
+    _write(module_path, "a = 1\nz = 2\n")
+
+    attempted = []
+
+    def record_and_skip(_filepath, name):
+        attempted.append(name)
+        return "test-only"
+
+    ctrl._should_skip_candidate_name = record_and_skip
+    ctrl._prune_file_retry_woke(module_path, {"z", "a"})
+
+    assert attempted == ["a", "z"]
+
+
+def test_deterministic_sweep_order_and_single_stagnant_stop():
+    ctrl = _make_controller()
+    a_path = os.path.join(ctrl._tmpdir, "pkg", "a.py")
+    z_path = os.path.join(ctrl._tmpdir, "pkg", "z.py")
+    _write(a_path, "a = 1\n")
+    _write(z_path, "z = 1\n")
+
+    # Insert in reverse order; sweep must still enqueue by stable cache key.
+    ctrl._failure_entries[(z_path, "z")] = {
+        "blockers": set(), "epoch": 0, "filepath": z_path,
+    }
+    ctrl._failure_entries[(a_path, "a")] = {
+        "blockers": set(), "epoch": 0, "filepath": a_path,
+    }
+    ctrl._hdd_epoch = 1
+
+    assert ctrl._sweep_unblocked_failures() is True
+    assert list(ctrl._woke_names) == [a_path, z_path]
+
+    # No verified deletion happened after the prior sweep. A deterministic
+    # rerun would see identical state, so it must stop without requeueing.
+    stalled_key = (a_path, "stalled")
+    ctrl._failure_entries[stalled_key] = {
+        "blockers": set(), "epoch": ctrl._hdd_epoch, "filepath": a_path,
+    }
+    assert ctrl._sweep_unblocked_failures() is False
+    assert stalled_key in ctrl._failure_entries
+
+
+def test_deterministic_star_topological_order():
+    ctrl = _make_controller()
+    graph_one = {
+        "b.py": {"d.py"},
+        "a.py": {"c.py"},
+        "d.py": set(),
+        "c.py": set(),
+    }
+    graph_two = {
+        "c.py": set(),
+        "d.py": set(),
+        "a.py": {"c.py"},
+        "b.py": {"d.py"},
+    }
+
+    expected = ["c.py", "d.py", "a.py", "b.py"]
+    assert ctrl._topo_sort_files(graph_one) == expected
+    assert ctrl._topo_sort_files(graph_two) == expected
+
+
+def test_deploy_sets_parent_python_hash_seed():
+    root = os.path.dirname(__file__)
+    dockerfile = os.path.join(root, "docker", "Dockerfile.trimmed")
+    deploy_script = os.path.join(root, "scripts", "docker_deploy.py")
+
+    with open(dockerfile) as f:
+        docker_text = f.read()
+    with open(deploy_script) as f:
+        deploy_text = f.read()
+
+    assert "ENV PYTHONHASHSEED=0" in docker_text
+    assert '"-e", "PYTHONHASHSEED=0"' in deploy_text
+    assert "PYTHONHASHSEED=0 python -u main.py" in deploy_text

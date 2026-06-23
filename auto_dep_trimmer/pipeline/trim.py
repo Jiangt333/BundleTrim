@@ -102,12 +102,12 @@ def _compute_coverage_hint(
 ) -> Dict[str, Any]:
     lib_abs = [os.path.abspath(p) for p in library_paths]
     covered_files = []
-    for fpath, lines in covered_lines_map.items():
+    for fpath, lines in sorted(covered_lines_map.items()):
         ap = os.path.abspath(fpath)
         if not any(ap.startswith(lp) for lp in lib_abs):
             continue
         covered_files.append((ap, len(lines) if lines else 0))
-    covered_files.sort(key=lambda x: x[1])
+    covered_files.sort(key=lambda x: (x[1], x[0]))
     return {
         "num_files_in_lib": len(covered_files),
         "num_nonzero_files": sum(1 for _, n in covered_files if n > 0),
@@ -270,8 +270,9 @@ def run_trim_passes(
         stage_timer = stage_timings.start(f"pass{pass_idx}.CompleteCoverageMap")
         for lp in library_paths:
             if os.path.isdir(lp):
-                for root, _dirs, files in os.walk(lp):
-                    for file in files:
+                for root, dirs, files in os.walk(lp):
+                    dirs.sort()
+                    for file in sorted(files):
                         if file.endswith(".py"):
                             fullpath = os.path.join(root, file)
                             if fullpath not in covered_lines_map:

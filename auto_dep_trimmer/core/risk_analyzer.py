@@ -263,8 +263,9 @@ def _analyze_static_modules(library_paths: list[str], symbol_graph: Any | None) 
         for library_path in library_paths:
             library_path = os.path.abspath(library_path)
             library_name = os.path.basename(library_path.rstrip(os.sep))
-            for root, _, files in os.walk(library_path):
-                for filename in files:
+            for root, dirs, files in os.walk(library_path):
+                dirs.sort()
+                for filename in sorted(files):
                     if not filename.endswith(".py"):
                         continue
                     path = os.path.join(root, filename)
@@ -273,7 +274,7 @@ def _analyze_static_modules(library_paths: list[str], symbol_graph: Any | None) 
                     module = library_name if not parts else ".".join([library_name] + parts)
                     items.append((module, path))
 
-    for module, filepath in items:
+    for module, filepath in sorted(items):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 tree = ast.parse(f.read(), filename=filepath)

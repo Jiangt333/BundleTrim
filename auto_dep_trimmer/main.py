@@ -118,7 +118,7 @@ def _parse_requirement_names(target_dir):
 def _requirement_satisfied(target_dir, req_name, entries=None):
     """Return True if target_dir has a dir or .dist-info matching req_name (or python_X -> X)."""
     if entries is None:
-        entries = os.listdir(target_dir)
+        entries = sorted(os.listdir(target_dir))
     entry_norm_map = {_normalize_req_name(e): e for e in entries}
     if req_name in entry_norm_map:
         p = os.path.join(target_dir, entry_norm_map[req_name])
@@ -144,7 +144,7 @@ def _ensure_requirements_installed(target_dir):
     req_names = _parse_requirement_names(target_dir)
     if not req_names:
         return
-    entries = os.listdir(target_dir)
+    entries = sorted(os.listdir(target_dir))
     missing = [n for n in req_names if not _requirement_satisfied(target_dir, n, entries)]
     if not missing:
         logger.info("Requirements already present in target dir; skipping pip install.")
@@ -193,7 +193,7 @@ def _collect_library_paths_from_records(target_dir):
     target_dir = os.path.abspath(target_dir)
     roots = set()
     dist_info_dirs = [
-        d for d in os.listdir(target_dir) if d.endswith(".dist-info") and os.path.isdir(os.path.join(target_dir, d))
+        d for d in sorted(os.listdir(target_dir)) if d.endswith(".dist-info") and os.path.isdir(os.path.join(target_dir, d))
     ]
     for dname in sorted(dist_info_dirs):
         record_path = os.path.join(target_dir, dname, "RECORD")
@@ -249,7 +249,7 @@ def _collect_library_paths(target_dir):
 
     # 2) If RECORD produced nothing, use dist-info top_level.txt / egg-info
     if not library_paths:
-        for d in os.listdir(target_dir):
+        for d in sorted(os.listdir(target_dir)):
             if d.endswith(".dist-info") or d.endswith(".egg-info"):
                 top_level = os.path.join(target_dir, d, "top_level.txt")
                 if os.path.exists(top_level):
@@ -279,7 +279,7 @@ def _collect_library_paths(target_dir):
                             break
                     req_names.append(_normalize_req_name(req))
 
-            entries = os.listdir(target_dir)
+            entries = sorted(os.listdir(target_dir))
             for req_name in req_names:
                 for entry in entries:
                     entry_norm = _normalize_req_name(entry)

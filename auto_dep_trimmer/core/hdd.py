@@ -549,15 +549,15 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
     if not symbol_graph:
         return dependents, edge_types, nodes
 
-    for mod_name, info in symbol_graph.module_infos.items():
-        for name in info.providers:
+    for mod_name, info in sorted(symbol_graph.module_infos.items()):
+        for name in sorted(info.providers):
             nodes.add((mod_name, name))
 
         # Local references: if a symbol body references a local binding, the
         # symbol depends on that binding. Do not resolve imports to origins here.
-        for sym_name, record in info.symbols.items():
+        for sym_name, record in sorted(info.symbols.items()):
             nodes.add((mod_name, sym_name))
-            for ref_name in record.refs:
+            for ref_name in sorted(record.refs):
                 if ref_name in info.providers or ref_name in info.symbols:
                     _add_name_dep_edge(
                         dependents,
@@ -569,7 +569,7 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                     )
 
             # A proven module alias attribute is a cross-module dependency.
-            for provider_mod, provider_name in getattr(record, "external_refs", set()):
+            for provider_mod, provider_name in sorted(getattr(record, "external_refs", set())):
                 _add_name_dep_edge(
                     dependents,
                     edge_types,
@@ -596,12 +596,12 @@ def build_unified_name_dependents(symbol_graph, cross_imports=None):
     and expansion machinery remains responsible for ``from X import *``.
     """
     dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(symbol_graph)
-    for target_mod, importer_map in (cross_imports or {}).items():
-        for importer_mod, source_to_locals in importer_map.items():
-            for source_name, local_names in source_to_locals.items():
+    for target_mod, importer_map in sorted((cross_imports or {}).items()):
+        for importer_mod, source_to_locals in sorted(importer_map.items()):
+            for source_name, local_names in sorted(source_to_locals.items()):
                 if source_name == "*":
                     continue
-                for local_name in local_names:
+                for local_name in sorted(local_names):
                     if local_name == "*":
                         continue
                     _add_name_dep_edge(
@@ -621,7 +621,7 @@ class HDDController:
                  symbol_graph=None, risk_profile=None, static_gate=None, strategy="auto"):
         self.logger = logging.getLogger("AutoTrimmer")
         self.target_script = target_script
-        self.library_paths = [os.path.abspath(lp) for lp in library_paths]
+        self.library_paths = sorted(os.path.abspath(lp) for lp in library_paths)
         self.backup_paths = [lp + ".bak" for lp in self.library_paths]
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._symbol_graph = symbol_graph
@@ -814,7 +814,9 @@ class HDDController:
             return
 
         os.makedirs(dst, exist_ok=True)
-        for root, _, files in os.walk(src):
+        for root, dirs, files in os.walk(src):
+            dirs.sort()
+            files.sort()
             rel_root = os.path.relpath(root, src)
             dest_root = dst if rel_root == "." else os.path.join(dst, rel_root)
             os.makedirs(dest_root, exist_ok=True)
@@ -840,7 +842,7 @@ class HDDController:
         """Return unique candidate attribution and graph coverage statistics."""
         unique_candidates = set()
         attribution = {}
-        for category, candidates in self._blocker_attribution_seen.items():
+        for category, candidates in sorted(self._blocker_attribution_seen.items()):
             attribution[category] = len(candidates)
             unique_candidates.update(candidates)
         return {
@@ -1067,7 +1069,9 @@ class HDDController:
             if os.path.isfile(bp):
                 shutil.copy2(bp, lp)
                 continue
-            for root, _, files in os.walk(bp):
+            for root, dirs, files in os.walk(bp):
+                dirs.sort()
+                files.sort()
                 rel_root = os.path.relpath(root, bp)
                 dest_root = lp if rel_root == "." else os.path.join(lp, rel_root)
                 os.makedirs(dest_root, exist_ok=True)
@@ -1130,7 +1134,9 @@ class HDDController:
             if os.path.isfile(src):
                 shutil.copy2(src, lp)
                 continue
-            for root, _, files in os.walk(src):
+            for root, dirs, files in os.walk(src):
+                dirs.sort()
+                files.sort()
                 rel_root = os.path.relpath(root, src)
                 dest_root = lp if rel_root == "." else os.path.join(lp, rel_root)
                 os.makedirs(dest_root, exist_ok=True)
@@ -1286,7 +1292,7 @@ class HDDController:
         files_to_process = []
         uncovered_files = []
         if isinstance(covered_files, dict):
-            for fpath, lines in covered_files.items():
+            for fpath, lines in sorted(covered_files.items()):
                 if any(fpath.startswith(lp) for lp in self.library_paths):
                     if lines:
                         files_to_process.append(fpath)
@@ -1297,11 +1303,16 @@ class HDDController:
         else:
             for lp in self.library_paths:
                 for root, dirs, files in os.walk(lp):
+                    dirs.sort()
+                    files.sort()
                     if '/tests/' in root or '/testing/' in root or root.endswith('/tests') or root.endswith('/testing'):
                         continue
                     for file in files:
                         if file.endswith(".py"):
                             files_to_process.append(os.path.join(root, file))
+
+        files_to_process = sorted(dict.fromkeys(files_to_process))
+        uncovered_files = sorted(dict.fromkeys(uncovered_files))
 
         # Fast path: first try collapsing non-covered modules to `pass`.
         if uncovered_files:
@@ -1363,8 +1374,9 @@ class HDDController:
                     f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
                 )
             # Enqueue any files that were dirtied during this file's processing
-            while self._dirty_files:
-                dirty = self._dirty_files.pop()
+            dirty_files = sorted(self._dirty_files)
+            self._dirty_files.clear()
+            for dirty in dirty_files:
                 if dirty not in worklist and dirty != filepath:
                     worklist.append(dirty)
 
@@ -1373,8 +1385,9 @@ class HDDController:
           # Some files may have completed before their downstream static blockers
           # were removed. Refresh cached blockers from disk and revisit those files.
           if self._sweep_unblocked_failures():
-              while self._dirty_files:
-                  dirty = self._dirty_files.pop()
+              dirty_files = sorted(self._dirty_files)
+              self._dirty_files.clear()
+              for dirty in dirty_files:
                   if dirty not in worklist:
                       worklist.append(dirty)
               continue
@@ -1584,7 +1597,8 @@ class HDDController:
         retry_queue = set(woke_names)
 
         while retry_queue:
-            name = retry_queue.pop()
+            name = min(retry_queue)
+            retry_queue.remove(name)
 
             skip_reason = self._should_skip_candidate_name(filepath, name)
             if skip_reason:
@@ -2305,8 +2319,9 @@ class HDDController:
                 candidates = [library_path] if library_path.endswith(".py") else []
             else:
                 candidates = []
-                for root, _dirs, files in os.walk(library_path):
-                    for filename in files:
+                for root, dirs, files in os.walk(library_path):
+                    dirs.sort()
+                    for filename in sorted(files):
                         if filename.endswith(".py"):
                             candidates.append(os.path.join(root, filename))
             for filepath in candidates:
@@ -2329,7 +2344,7 @@ class HDDController:
         """
         self._cross_imports.clear()
         total_edges = 0
-        for fpath in files_to_process:
+        for fpath in sorted(files_to_process):
             importer_mod = self._resolve_current_module_name(fpath)
             if not importer_mod:
                 continue
@@ -3056,8 +3071,8 @@ class HDDController:
         """Revisit completed files whose cached blockers have disappeared on disk.
 
         Uses convergence-based stagnation tracking: requeue entries with dead
-        blockers only when global progress is being made.  After 3 consecutive
-        sweeps with no progress, stops to prevent infinite loops.
+        blockers only while global progress is being made. With deterministic
+        scheduling, one full sweep without progress is a fixed point.
         """
         # 1. Track global stagnation
         if self._hdd_epoch > self._sweep_last_epoch:
@@ -3066,10 +3081,10 @@ class HDDController:
         else:
             self._sweep_stagnation += 1
 
-        if self._sweep_stagnation >= 3:
+        if self._sweep_stagnation >= 1:
             if self._failure_entries:
                 self.logger.info(
-                    "  [CACHE-SWEEP] %d consecutive stagnant sweeps → stop "
+                    "  [CACHE-SWEEP] %d stagnant sweep → stop "
                     "(epoch=%d, last_progress_epoch=%d, %d cached failures remain)",
                     self._sweep_stagnation, self._hdd_epoch,
                     self._sweep_last_epoch, len(self._failure_entries),
@@ -3081,7 +3096,11 @@ class HDDController:
         # bundle self-blockers are promoted only by precise wake events.
         woke = 0
         skipped_alive = 0
-        for cache_key, entry in list(self._failure_entries.items()):
+        failure_entries = sorted(
+            self._failure_entries.items(),
+            key=lambda item: tuple(str(part) for part in item[0]),
+        )
+        for cache_key, entry in failure_entries:
             blockers = entry.get("blockers", set())
 
             if not blockers:
@@ -3411,7 +3430,10 @@ class HDDController:
         star_files = set()
 
         # 收集所有包含 * 失败条目的文件
-        for cache_key, entry in self._failure_entries.items():
+        for cache_key, entry in sorted(
+            self._failure_entries.items(),
+            key=lambda item: tuple(str(part) for part in item[0]),
+        ):
             if cache_key[1] != "*":
                 continue
             filepath_star = cache_key[0]
@@ -3420,7 +3442,7 @@ class HDDController:
             star_files.add(filepath_star)
 
         # 对每个文件解析 AST，找 star import 的目标文件
-        for filepath_star in star_files:
+        for filepath_star in sorted(star_files):
             try:
                 with open(filepath_star) as f:
                     tree = ast.parse(f.read())
@@ -3462,11 +3484,11 @@ class HDDController:
             all_nodes.update(deps)
 
         # 计算入度（只统计在 dep_graph 中的节点间的边）
-        in_degree = {n: 0 for n in all_nodes}
+        in_degree = {n: 0 for n in sorted(all_nodes)}
         # 反向图：dep -> [dependent_files]
-        reverse = {n: [] for n in all_nodes}
-        for filepath, deps in dep_graph.items():
-            for dep in deps:
+        reverse = {n: [] for n in sorted(all_nodes)}
+        for filepath, deps in sorted(dep_graph.items()):
+            for dep in sorted(deps):
                 if dep in all_nodes:
                     in_degree[filepath] = in_degree.get(filepath, 0)
                     reverse.setdefault(dep, []).append(filepath)
@@ -3474,23 +3496,25 @@ class HDDController:
 
         # Kahn BFS：入度为 0 的先出队
         from collections import deque
-        queue = deque(n for n, d in in_degree.items() if d == 0)
+        queue = deque(sorted(n for n, d in in_degree.items() if d == 0))
         result = []
         while queue:
             node = queue.popleft()
             # 只输出在 dep_graph 中的文件（有 * 需要展开的）
             if node in dep_graph:
                 result.append(node)
-            for neighbor in reverse.get(node, []):
+            newly_ready = []
+            for neighbor in sorted(reverse.get(node, [])):
                 in_degree[neighbor] -= 1
                 if in_degree[neighbor] == 0:
-                    queue.append(neighbor)
+                    newly_ready.append(neighbor)
+            queue.extend(sorted(newly_ready))
 
-        # 循环依赖：剩余未处理的节点按原顺序追加
-        remaining = [n for n in dep_graph if n not in set(result)]
+        # 循环依赖：剩余未处理的节点按稳定顺序追加
+        remaining = sorted(n for n in dep_graph if n not in set(result))
         if remaining:
             self.logger.debug(
-                f"  [STAR-DAG] Cycle detected, appending {len(remaining)} files in original order"
+                f"  [STAR-DAG] Cycle detected, appending {len(remaining)} files in stable order"
             )
             result.extend(remaining)
 
