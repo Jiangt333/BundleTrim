@@ -43,6 +43,45 @@ def shadowed(np):
     assert collect_direct_module_attr_refs(records["shadowed"], aliases) == set()
 
 
+def test_importfrom_submodule_alias_examples_and_shadowing():
+    tree = ast.parse(
+        """
+from pandas.core import common as com
+from pandas.compat.numpy import function as nv
+from pandas import DataFrame as DF
+
+def build(data, index):
+    com.require_length_match(data, index)
+    nv.validate_func("sum", (), {})
+    return DF(data)
+
+def shadowed(com):
+    return com.require_length_match(data, index)
+"""
+    )
+
+    def resolve_imported_module(_stmt, alias_name):
+        return {
+            "common": "pandas.core.common",
+            "function": "pandas.compat.numpy.function",
+        }.get(alias_name)
+
+    aliases = collect_module_aliases(
+        tree, resolve_imported_module=resolve_imported_module
+    )
+    assert aliases == {
+        "com": "pandas.core.common",
+        "nv": "pandas.compat.numpy.function",
+    }
+
+    records = {node.name: node for node in tree.body if hasattr(node, "name")}
+    assert collect_direct_module_attr_refs(records["build"], aliases) == {
+        ("pandas.core.common", "require_length_match"),
+        ("pandas.compat.numpy.function", "validate_func"),
+    }
+    assert collect_direct_module_attr_refs(records["shadowed"], aliases) == set()
+
+
 def test_symbol_graph_adds_module_attribute_dependents(tmp_path):
     provider = tmp_path / "provider"
     consumer = tmp_path / "consumer"
@@ -95,6 +134,67 @@ class Wrapper:
     assert ("consumer", "convert") in dependents[("provider", "asarray")]
     assert edge_types[
         (("provider", "__version__"), ("consumer", "provider_version"))
+    ] == {"module-attr"}
+
+
+def test_symbol_graph_adds_importfrom_module_attribute_dependents(tmp_path):
+    pandas = tmp_path / "pandas"
+    _write(pandas / "__init__.py", "")
+    _write(pandas / "core" / "__init__.py", "")
+    _write(
+        pandas / "core" / "common.py",
+        """
+def require_length_match(data, index):
+    return None
+""",
+    )
+    _write(pandas / "compat" / "__init__.py", "")
+    _write(pandas / "compat" / "numpy" / "__init__.py", "")
+    _write(
+        pandas / "compat" / "numpy" / "function.py",
+        """
+def validate_func(name, args, kwargs):
+    return None
+""",
+    )
+    _write(
+        pandas / "core" / "series.py",
+        """
+from pandas.core import common as com
+from pandas.compat.numpy import function as nv
+from pandas import DataFrame as DF
+
+class Series:
+    def __init__(self, data, index):
+        com.require_length_match(data, index)
+        nv.validate_func("sum", (), {})
+        self.data = data
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(pandas)], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["pandas.core.series"]
+    assert info.module_aliases == {
+        "com": "pandas.core.common",
+        "nv": "pandas.compat.numpy.function",
+    }
+    assert info.symbols["Series"].external_refs == {
+        ("pandas.core.common", "require_length_match"),
+        ("pandas.compat.numpy.function", "validate_func"),
+    }
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    assert ("pandas.core.series", "Series") in dependents[
+        ("pandas.core.common", "require_length_match")
+    ]
+    assert ("pandas.core.series", "Series") in dependents[
+        ("pandas.compat.numpy.function", "validate_func")
+    ]
+    assert edge_types[
+        (
+            ("pandas.core.common", "require_length_match"),
+            ("pandas.core.series", "Series"),
+        )
     ] == {"module-attr"}
 
 
@@ -170,7 +270,267 @@ def test_hdd_attributes_failed_provider_removal_to_dependent_symbol(tmp_path):
             "cross_import_scanned_files": 2,
             "cross_import_edges": 1,
             "module_attr_edges": 1,
+            "class_member_edges": 0,
+            "class_attr_edges": 0,
+            "annotation_edges": 0,
+            "reexport_edges": 1,
         }
+    finally:
+        ctrl.cleanup()
+
+
+def test_hdd_attributes_importfrom_module_alias_failure_to_dependent_symbol(tmp_path):
+    pandas = tmp_path / "pandas"
+    target = tmp_path / "lambda.py"
+    common_py = pandas / "core" / "common.py"
+    series_py = pandas / "core" / "series.py"
+    _write(pandas / "__init__.py", "")
+    _write(pandas / "core" / "__init__.py", "")
+    _write(
+        common_py,
+        """
+def require_length_match(data, index):
+    return None
+""",
+    )
+    _write(
+        series_py,
+        """
+from pandas.core import common as com
+
+class Series:
+    def __init__(self, data, index):
+        com.require_length_match(data, index)
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(pandas)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(
+        str(target),
+        [str(pandas)],
+        symbol_graph=graph,
+        strategy="aggressive",
+    )
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "require_length_match",
+            str(common_py),
+            "AttributeError: module pandas.core.common has no attribute require_length_match",
+        )
+
+        assert blockers == {"<dep>:pandas.core.series.Series"}
+        assert ctrl._module_attr_edge_alive(
+            "pandas.core.common",
+            "require_length_match",
+            "pandas.core.series",
+            "Series",
+        )
+
+        _write(
+            series_py,
+            """
+class Series:
+    def __init__(self, data, index):
+        self.data = data
+""",
+        )
+        ctrl._module_attr_ref_cache.clear()
+        assert not ctrl._module_attr_edge_alive(
+            "pandas.core.common",
+            "require_length_match",
+            "pandas.core.series",
+            "Series",
+        )
+    finally:
+        ctrl.cleanup()
+
+
+def test_hdd_attributes_same_class_member_failure_to_dependent_method(tmp_path):
+    pkg = tmp_path / "pkg"
+    target = tmp_path / "lambda.py"
+    mod_py = pkg / "ops.py"
+    _write(pkg / "__init__.py", "")
+    _write(
+        mod_py,
+        """
+class OpsMixin:
+    def _arith_method(self, other):
+        return other
+
+    def __pow__(self, other):
+        return self._arith_method(other)
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "_arith_method",
+            str(mod_py),
+            "AttributeError: 'OpsMixin' object has no attribute '_arith_method'",
+        )
+        assert blockers == {"<dep>:pkg.ops.__pow__"}
+        assert ctrl.get_blocker_attribution_stats()["graph"]["class_member_edges"] == 1
+        assert ctrl._class_member_edge_alive("pkg.ops", "_arith_method", "pkg.ops", "__pow__")
+
+        _write(
+            mod_py,
+            """
+class OpsMixin:
+    def _arith_method(self, other):
+        return other
+
+    def __pow__(self, other):
+        return other
+""",
+        )
+        ctrl._class_member_ref_cache.clear()
+        assert not ctrl._class_member_edge_alive("pkg.ops", "_arith_method", "pkg.ops", "__pow__")
+    finally:
+        ctrl.cleanup()
+
+
+def test_hdd_attributes_property_backing_field_failure_to_property(tmp_path):
+    pkg = tmp_path / "pkg"
+    target = tmp_path / "lambda.py"
+    mod_py = pkg / "categorical.py"
+    _write(pkg / "__init__.py", "")
+    _write(
+        mod_py,
+        """
+class Categorical:
+    _codes = ()
+
+    @property
+    def codes(self):
+        return self._codes
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "_codes",
+            str(mod_py),
+            "AttributeError: 'Categorical' object has no attribute '_codes'",
+        )
+        assert blockers == {"<dep>:pkg.categorical.codes"}
+    finally:
+        ctrl.cleanup()
+
+
+def test_hdd_attributes_explicit_class_attr_failure_to_consumer(tmp_path):
+    pkg = tmp_path / "pkg"
+    target = tmp_path / "lambda.py"
+    mod_py = pkg / "frame.py"
+    _write(pkg / "__init__.py", "")
+    _write(
+        mod_py,
+        """
+class DataFrame:
+    @classmethod
+    def _from_mgr(cls, mgr):
+        return cls()
+
+def make_frame(mgr):
+    return DataFrame._from_mgr(mgr)
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "_from_mgr",
+            str(mod_py),
+            "AttributeError: type object 'DataFrame' has no attribute '_from_mgr'",
+        )
+        assert blockers == {"<dep>:pkg.frame.make_frame"}
+        assert ctrl._class_attr_edge_alive("pkg.frame", "_from_mgr", "pkg.frame", "make_frame")
+
+        _write(
+            mod_py,
+            """
+class DataFrame:
+    @classmethod
+    def _from_mgr(cls, mgr):
+        return cls()
+
+def make_frame(mgr):
+    return DataFrame()
+""",
+        )
+        ctrl._class_attr_ref_cache.clear()
+        assert not ctrl._class_attr_edge_alive("pkg.frame", "_from_mgr", "pkg.frame", "make_frame")
+    finally:
+        ctrl.cleanup()
+
+
+def test_relative_init_reexport_uses_package_aware_import_resolution(tmp_path):
+    numpy = tmp_path / "numpy"
+    target = tmp_path / "lambda.py"
+    version_py = numpy / "version.py"
+    init_py = numpy / "__init__.py"
+    _write(init_py, "from .version import __version__\n")
+    _write(version_py, "__version__ = '1.0'\n")
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(numpy)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(str(target), [str(numpy)], symbol_graph=graph, strategy="aggressive")
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "__version__",
+            str(version_py),
+            "ImportError: cannot import name '__version__' from 'numpy.version'",
+        )
+        assert blockers == {"<dep>:numpy.__version__"}
+        assert ctrl._static_import_edge_alive("numpy", "numpy.version", "__version__", "__version__")[0]
+
+        _write(init_py, "\n")
+        ctrl._import_edge_cache.clear()
+        assert not ctrl._static_import_edge_alive("numpy", "numpy.version", "__version__", "__version__")[0]
+    finally:
+        ctrl.cleanup()
+
+
+def test_hdd_attributes_future_annotations_failure_to_annotated_symbol(tmp_path):
+    pkg = tmp_path / "pkg"
+    target = tmp_path / "lambda.py"
+    mod_py = pkg / "model.py"
+    _write(pkg / "__init__.py", "")
+    _write(
+        mod_py,
+        """
+from __future__ import annotations
+
+class Model:
+    value: MissingType
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        blockers = ctrl._build_blockers(
+            "annotations",
+            str(mod_py),
+            "NameError: name 'MissingType' is not defined",
+        )
+        assert blockers == {"<dep>:pkg.model.Model"}
+        assert ctrl.get_blocker_attribution_stats()["graph"]["annotation_edges"] == 1
     finally:
         ctrl.cleanup()
 
@@ -207,6 +567,10 @@ def test_blocker_attribution_report_shape(tmp_path):
         "cross_import_scanned_files": 7,
         "cross_import_edges": 11,
         "module_attr_edges": 3,
+        "class_member_edges": 5,
+        "class_attr_edges": 2,
+        "annotation_edges": 1,
+        "reexport_edges": 11,
     }
     ctrl._target_dir = str(tmp_path)
     ctrl.logger = logging.getLogger("phase1-test")
@@ -222,6 +586,10 @@ def test_blocker_attribution_report_shape(tmp_path):
             "cross_import_scanned_files": 7,
             "cross_import_edges": 11,
             "module_attr_edges": 3,
+            "class_member_edges": 5,
+            "class_attr_edges": 2,
+            "annotation_edges": 1,
+            "reexport_edges": 11,
         },
     }
     assert ctrl.get_blocker_attribution_stats() == expected

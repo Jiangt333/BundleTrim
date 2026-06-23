@@ -35,6 +35,9 @@ class ModuleInfo:
     loaded_names: set[str] = field(default_factory=set)
     covered_stmt_refs: set[str] = field(default_factory=set)
     module_aliases: dict[str, str] = field(default_factory=dict)
+    class_member_refs: dict[str, set[str]] = field(default_factory=dict)
+    class_attr_refs: dict[str, set[str]] = field(default_factory=dict)
+    annotation_refs: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _collect_load_names(node):
@@ -46,23 +49,33 @@ def _collect_load_names(node):
     return loads
 
 
-def collect_module_aliases(tree):
+def collect_module_aliases(tree, resolve_imported_module=None):
     """Return aliases that are statically known to reference imported modules.
 
-    Phase one intentionally handles only direct import-module aliases. A
-    from-import binding may be either a submodule or a regular attribute, so
-    resolving it is left to the later multi-level analysis.
+    Direct imports are always module aliases. For ``from X import y as z``, the
+    caller must prove that ``X.y`` is a module before we treat ``z`` as one;
+    otherwise regular objects such as ``from pandas import DataFrame`` would be
+    misclassified.
     """
     aliases = {}
     for node in getattr(tree, "body", []):
-        if not isinstance(node, ast.Import):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    root = alias.name.split(".", 1)[0]
+                    aliases[root] = root
+            continue
+
+        if not isinstance(node, ast.ImportFrom) or resolve_imported_module is None:
             continue
         for alias in node.names:
-            if alias.asname:
-                aliases[alias.asname] = alias.name
-            else:
-                root = alias.name.split(".", 1)[0]
-                aliases[root] = root
+            if alias.name == "*":
+                continue
+            imported_module = resolve_imported_module(node, alias.name)
+            if imported_module:
+                aliases[alias.asname or alias.name] = imported_module
     return aliases
 
 
@@ -174,6 +187,222 @@ def collect_direct_module_attr_refs(node, module_aliases):
     return refs
 
 
+def _import_executing_child_lists(node):
+    """Child statement lists executed while importing a module."""
+    lists = []
+    if isinstance(node, ast.If):
+        lists.append(node.body)
+        lists.append(node.orelse)
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        lists.append(node.body)
+        lists.append(node.orelse)
+    elif isinstance(node, ast.Try):
+        lists.append(node.body)
+        lists.append(node.orelse)
+        lists.append(node.finalbody)
+    elif hasattr(ast, "TryStar") and isinstance(node, ast.TryStar):
+        lists.append(node.body)
+        lists.append(node.orelse)
+        lists.append(node.finalbody)
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        lists.append(node.body)
+    elif isinstance(node, ast.ClassDef):
+        lists.append(node.body)
+    return lists
+
+
+def _iter_import_executed_stmts(stmt_list):
+    for stmt in stmt_list:
+        yield stmt
+        for child_list in _import_executing_child_lists(stmt):
+            yield from _iter_import_executed_stmts(child_list)
+
+
+def _names_defined_by_target(target):
+    names = set()
+    if isinstance(target, ast.Name):
+        names.add(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            names.update(_names_defined_by_target(elt))
+    return names
+
+
+def _names_defined_by_module_stmt(node):
+    names = set()
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        names.add(node.name)
+    elif isinstance(node, ast.Assign):
+        for target in node.targets:
+            names.update(_names_defined_by_target(target))
+    elif isinstance(node, ast.AnnAssign):
+        names.update(_names_defined_by_target(node.target))
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            names.add(alias.asname or alias.name.split(".", 1)[0])
+    elif isinstance(node, ast.ImportFrom):
+        for alias in node.names:
+            names.add(alias.asname or alias.name)
+    return names
+
+
+def _class_member_names(class_node):
+    members = set()
+    for stmt in class_node.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            members.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                members.update(_names_defined_by_target(target))
+        elif isinstance(stmt, ast.AnnAssign):
+            members.update(_names_defined_by_target(stmt.target))
+    return members
+
+
+def _decorator_name(decorator):
+    if isinstance(decorator, ast.Name):
+        return decorator.id
+    if isinstance(decorator, ast.Attribute):
+        return decorator.attr
+    if isinstance(decorator, ast.Call):
+        return _decorator_name(decorator.func)
+    return ""
+
+
+def _method_receiver_names(method_node):
+    decorators = {_decorator_name(item) for item in getattr(method_node, "decorator_list", [])}
+    if "staticmethod" in decorators:
+        return set()
+    if not getattr(method_node, "args", None) or not method_node.args.args:
+        return set()
+    return {method_node.args.args[0].arg}
+
+
+def _collect_receiver_member_refs(method_node, member_names):
+    receivers = _method_receiver_names(method_node)
+    if not receivers:
+        return set()
+    refs = set()
+
+    class Visitor(ast.NodeVisitor):
+        def visit_Attribute(self, child):
+            if (
+                isinstance(child.value, ast.Name)
+                and child.value.id in receivers
+                and child.attr in member_names
+                and isinstance(child.ctx, ast.Load)
+            ):
+                refs.add(child.attr)
+            self.generic_visit(child)
+
+        def visit_FunctionDef(self, child):
+            return
+
+        def visit_AsyncFunctionDef(self, child):
+            return
+
+        def visit_ClassDef(self, child):
+            return
+
+        def visit_Lambda(self, child):
+            return
+
+    visitor = Visitor()
+    for stmt in method_node.body:
+        visitor.visit(stmt)
+    return refs
+
+
+def collect_class_member_refs(tree):
+    """Return same-class member dependencies as {dependent_name: {member_names}}."""
+    refs_by_name = {}
+    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
+        if not isinstance(stmt, ast.ClassDef):
+            continue
+        member_names = _class_member_names(stmt)
+        if not member_names:
+            continue
+        for child in stmt.body:
+            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            refs = _collect_receiver_member_refs(child, member_names)
+            if refs:
+                refs_by_name.setdefault(child.name, set()).update(refs)
+    return refs_by_name
+
+
+def collect_class_attr_refs(tree):
+    """Return explicit ClassName.member deps as {dependent_name: {member_names}}."""
+    class_members = {}
+    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
+        if isinstance(stmt, ast.ClassDef):
+            class_members[stmt.name] = _class_member_names(stmt)
+    if not class_members:
+        return {}
+
+    refs_by_name = {}
+
+    class Visitor(ast.NodeVisitor):
+        def __init__(self):
+            self.refs = set()
+
+        def visit_Attribute(self, child):
+            if (
+                isinstance(child.value, ast.Name)
+                and child.value.id in class_members
+                and child.attr in class_members[child.value.id]
+                and isinstance(child.ctx, ast.Load)
+            ):
+                self.refs.add(child.attr)
+            self.generic_visit(child)
+
+    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
+        defined_names = _names_defined_by_module_stmt(stmt)
+        if not defined_names:
+            continue
+        visitor = Visitor()
+        visitor.visit(stmt)
+        if not visitor.refs:
+            continue
+        for defined_name in defined_names:
+            refs_by_name.setdefault(defined_name, set()).update(visitor.refs)
+    return refs_by_name
+
+
+def _has_future_annotations(tree):
+    for stmt in getattr(tree, "body", []):
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
+            if any(alias.name == "annotations" for alias in stmt.names):
+                return True
+    return False
+
+
+def _node_has_annotation(node):
+    for child in ast.walk(node):
+        if isinstance(child, ast.arg) and child.annotation is not None:
+            return True
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.returns is not None:
+            return True
+        if isinstance(child, ast.AnnAssign) and child.annotation is not None:
+            return True
+    return False
+
+
+def collect_future_annotation_refs(tree):
+    """Return future-annotations dependencies as {dependent_name: {"annotations"}}."""
+    if not _has_future_annotations(tree):
+        return {}
+    refs_by_name = {}
+    for stmt in getattr(tree, "body", []):
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
+            continue
+        if not _node_has_annotation(stmt):
+            continue
+        for defined_name in _names_defined_by_module_stmt(stmt):
+            refs_by_name.setdefault(defined_name, set()).add("annotations")
+    return refs_by_name
+
+
 def _node_lines(node):
     start = getattr(node, "lineno", None)
     end = getattr(node, "end_lineno", start)
@@ -245,7 +474,25 @@ class LibrarySymbolGraph:
             return ".".join(base_parts + [alias_name])
         return ".".join(base_parts) if base_parts else None
 
+    def _resolve_imported_module_alias(self, current_module, filepath, stmt, alias_name):
+        if not isinstance(stmt, ast.ImportFrom) or alias_name == "*":
+            return None
+        is_package = os.path.basename(filepath) == "__init__.py"
+        base_module = self._resolve_relative_module(
+            current_module,
+            stmt.module,
+            stmt.level,
+            is_package=is_package,
+        )
+        if not base_module:
+            return None
+        candidate = f"{base_module}.{alias_name}"
+        if candidate in getattr(self, "known_modules", set()):
+            return candidate
+        return None
+
     def _build(self):
+        module_paths = []
         for library_path in self.library_paths:
             if os.path.isdir(library_path):
                 library_name = self._library_name_from_path(library_path)
@@ -257,9 +504,17 @@ class LibrarySymbolGraph:
                         filepath = os.path.join(root, filename)
                         module_name = self._module_name_from_path(library_name, library_path, filepath)
                         self.path_to_module[filepath] = module_name
-                        info = self._parse_module(module_name, filepath)
-                        if info:
-                            self.module_infos[module_name] = info
+                        module_paths.append((module_name, filepath))
+            elif os.path.isfile(library_path) and library_path.endswith(".py"):
+                library_name = self._library_name_from_path(library_path)
+                self.path_to_module[library_path] = library_name
+                module_paths.append((library_name, library_path))
+
+        self.known_modules = {module_name for module_name, _ in module_paths}
+        for module_name, filepath in sorted(module_paths):
+            info = self._parse_module(module_name, filepath)
+            if info:
+                self.module_infos[module_name] = info
 
     def _parse_module(self, module_name, filepath):
         try:
@@ -270,7 +525,15 @@ class LibrarySymbolGraph:
             return None
 
         info = ModuleInfo(module_name=module_name, filepath=filepath, tree=tree)
-        info.module_aliases = collect_module_aliases(tree)
+        info.module_aliases = collect_module_aliases(
+            tree,
+            resolve_imported_module=lambda stmt, alias_name: self._resolve_imported_module_alias(
+                module_name, filepath, stmt, alias_name
+            ),
+        )
+        info.class_member_refs = collect_class_member_refs(tree)
+        info.class_attr_refs = collect_class_attr_refs(tree)
+        info.annotation_refs = collect_future_annotation_refs(tree)
         is_package = os.path.basename(filepath) == "__init__.py"
         info.loaded_names = _collect_load_names(tree)
         covered_lines = self.covered_lines_map.get(filepath, set())

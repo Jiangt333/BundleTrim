@@ -11,7 +11,13 @@ import sys
 import logging
 
 from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
-from core.symbol_graph import collect_direct_module_attr_refs, collect_module_aliases
+from core.symbol_graph import (
+    collect_class_attr_refs,
+    collect_class_member_refs,
+    collect_direct_module_attr_refs,
+    collect_future_annotation_refs,
+    collect_module_aliases,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -579,6 +585,39 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                     "module-attr",
                 )
 
+        for dependent_name, dependency_names in sorted(getattr(info, "class_member_refs", {}).items()):
+            for dependency_name in sorted(dependency_names):
+                _add_name_dep_edge(
+                    dependents,
+                    edge_types,
+                    nodes,
+                    (mod_name, dependency_name),
+                    (mod_name, dependent_name),
+                    "class-member",
+                )
+
+        for dependent_name, dependency_names in sorted(getattr(info, "class_attr_refs", {}).items()):
+            for dependency_name in sorted(dependency_names):
+                _add_name_dep_edge(
+                    dependents,
+                    edge_types,
+                    nodes,
+                    (mod_name, dependency_name),
+                    (mod_name, dependent_name),
+                    "class-attr",
+                )
+
+        for dependent_name, dependency_names in sorted(getattr(info, "annotation_refs", {}).items()):
+            for dependency_name in sorted(dependency_names):
+                _add_name_dep_edge(
+                    dependents,
+                    edge_types,
+                    nodes,
+                    (mod_name, dependency_name),
+                    (mod_name, dependent_name),
+                    "annotation",
+                )
+
     return dependents, edge_types, nodes
 
 
@@ -657,6 +696,9 @@ class HDDController:
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
         self._local_ref_cache: dict[str, dict] = {}     # filepath→{defined name: referenced names}
         self._module_attr_ref_cache: dict[str, dict] = {} # filepath→{defined name: {(module, attr)}}
+        self._class_member_ref_cache: dict[str, dict] = {} # filepath→{defined name: {member names}}
+        self._class_attr_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {member names}}
+        self._annotation_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {annotation deps}}
         self._blocker_attribution_seen = {
             "dep": set(),
             "cycle": set(),
@@ -666,6 +708,10 @@ class HDDController:
             "cross_import_scanned_files": 0,
             "cross_import_edges": 0,
             "module_attr_edges": 0,
+            "class_member_edges": 0,
+            "class_attr_edges": 0,
+            "annotation_edges": 0,
+            "reexport_edges": 0,
         }
         self._hdd_epoch = 0                            # global oracle-verified progress counter
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
@@ -859,12 +905,17 @@ class HDDController:
         graph = report["graph"]
         self.logger.info(
             "[BLOCKER-SUMMARY] unique=%d dep=%d cycle=%d zero=%d "
-            "module_attr_edges=%d scanned_files=%d cross_import_edges=%d",
+            "module_attr_edges=%d class_member_edges=%d class_attr_edges=%d "
+            "annotation_edges=%d reexport_edges=%d scanned_files=%d cross_import_edges=%d",
             attribution["total_unique"],
             attribution["dep"],
             attribution["cycle"],
             attribution["zero"],
             graph["module_attr_edges"],
+            graph.get("class_member_edges", 0),
+            graph.get("class_attr_edges", 0),
+            graph.get("annotation_edges", 0),
+            graph.get("reexport_edges", 0),
             graph["cross_import_scanned_files"],
             graph["cross_import_edges"],
         )
@@ -1354,6 +1405,9 @@ class HDDController:
         self._import_edge_cache.clear()
         self._local_ref_cache.clear()
         self._module_attr_ref_cache.clear()
+        self._class_member_ref_cache.clear()
+        self._class_attr_ref_cache.clear()
+        self._annotation_ref_cache.clear()
         if hasattr(self, "_defined_cache"):
             self._defined_cache.clear()
         worklist = list(files_to_process)
@@ -2286,6 +2340,9 @@ class HDDController:
         self._import_edge_cache.pop(filepath, None)
         self._local_ref_cache.pop(filepath, None)
         self._module_attr_ref_cache.pop(filepath, None)
+        self._class_member_ref_cache.pop(filepath, None)
+        self._class_attr_ref_cache.pop(filepath, None)
+        self._annotation_ref_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
@@ -2362,7 +2419,7 @@ class HDDController:
                         source_name = alias.name.split(".")[0]
                         local_name = alias.asname or source_name
                     else:
-                        target_mod = self._resolve_import_target(stmt, fpath)
+                        target_mod = self._resolve_import_from_module(stmt, fpath)
                         source_name = alias.name
                         local_name = alias.asname or source_name
                     if target_mod and target_mod != importer_mod:
@@ -2391,6 +2448,18 @@ class HDDController:
         if stmt.module:
             return f"{base}.{stmt.module}" if base else stmt.module
         return base
+
+    def _resolve_imported_module_alias(self, stmt, filepath, alias_name):
+        if not isinstance(stmt, ast.ImportFrom) or alias_name == "*":
+            return None
+        base_module = self._resolve_import_from_module(stmt, filepath)
+        if not base_module:
+            return None
+        candidate = f"{base_module}.{alias_name}"
+        candidate_path = self._module_to_filepath(candidate)
+        if candidate_path and os.path.exists(candidate_path):
+            return candidate
+        return None
 
 
     def _build_blockers(self, name, filepath, oracle_error):
@@ -2649,18 +2718,32 @@ class HDDController:
         self._name_dependent_edge_types = edge_types
         self._name_dependent_nodes = nodes
         edge_count = sum(len(v) for v in dependents.values())
-        module_attr_edges = sum(
-            1
-            for types in edge_types.values()
-            if "module-attr" in types
-        )
+        edge_type_counts = {
+            edge_type: sum(1 for types in edge_types.values() if edge_type in types)
+            for edge_type in (
+                "module-attr",
+                "class-member",
+                "class-attr",
+                "annotation",
+                "static-import",
+            )
+        }
+        module_attr_edges = edge_type_counts["module-attr"]
         self._blocker_graph_stats["module_attr_edges"] = module_attr_edges
+        self._blocker_graph_stats["class_member_edges"] = edge_type_counts["class-member"]
+        self._blocker_graph_stats["class_attr_edges"] = edge_type_counts["class-attr"]
+        self._blocker_graph_stats["annotation_edges"] = edge_type_counts["annotation"]
+        self._blocker_graph_stats["reexport_edges"] = edge_type_counts["static-import"]
         module_count = len(self._symbol_graph.module_infos) if self._symbol_graph else 0
         self.logger.info(
             f"  [NAME-DEPS] built unified name dependents: {len(nodes)} nodes, "
             f"{edge_count} edges across {module_count} symbol modules "
             f"and {len(self._cross_imports)} import target modules "
-            f"({module_attr_edges} module-attr edges)"
+            f"({module_attr_edges} module-attr, "
+            f"{edge_type_counts['class-member']} class-member, "
+            f"{edge_type_counts['class-attr']} class-attr, "
+            f"{edge_type_counts['annotation']} annotation, "
+            f"{edge_type_counts['static-import']} static-import edges)"
         )
         return dependents
 
@@ -2702,6 +2785,15 @@ class HDDController:
                 dep_mod, dep_name, dependent_mod, dependent_name
             ):
                 return True
+        if "class-member" in edge_types:
+            if self._class_member_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+                return True
+        if "class-attr" in edge_types:
+            if self._class_attr_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+                return True
+        if "annotation" in edge_types:
+            if self._annotation_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+                return True
         return False
 
     def _module_attr_edge_alive(
@@ -2726,7 +2818,12 @@ class HDDController:
             self._module_attr_ref_cache[filepath] = refs_by_name
             return refs_by_name
 
-        aliases = collect_module_aliases(tree)
+        aliases = collect_module_aliases(
+            tree,
+            resolve_imported_module=lambda stmt, alias_name: self._resolve_imported_module_alias(
+                stmt, filepath, alias_name
+            ),
+        )
         for stmt in tree.body:
             defined_names = _names_defined_by_stmt(stmt)
             if not defined_names:
@@ -2735,6 +2832,75 @@ class HDDController:
             for defined_name in defined_names:
                 refs_by_name.setdefault(defined_name, set()).update(refs)
         self._module_attr_ref_cache[filepath] = refs_by_name
+        return refs_by_name
+
+    def _class_member_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
+        if dependency_mod != dependent_mod:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        refs_by_name = self._class_member_refs_in_file_cached(filepath)
+        return dependency_name in refs_by_name.get(dependent_name, set())
+
+    def _class_attr_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
+        if dependency_mod != dependent_mod:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        refs_by_name = self._class_attr_refs_in_file_cached(filepath)
+        return dependency_name in refs_by_name.get(dependent_name, set())
+
+    def _annotation_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
+        if dependency_mod != dependent_mod:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        refs_by_name = self._annotation_refs_in_file_cached(filepath)
+        return dependency_name in refs_by_name.get(dependent_name, set())
+
+    def _class_member_refs_in_file_cached(self, filepath):
+        if filepath in self._class_member_ref_cache:
+            return self._class_member_ref_cache[filepath]
+        refs_by_name = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._class_member_ref_cache[filepath] = refs_by_name
+            return refs_by_name
+        refs_by_name = collect_class_member_refs(tree)
+        self._class_member_ref_cache[filepath] = refs_by_name
+        return refs_by_name
+
+    def _class_attr_refs_in_file_cached(self, filepath):
+        if filepath in self._class_attr_ref_cache:
+            return self._class_attr_ref_cache[filepath]
+        refs_by_name = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._class_attr_ref_cache[filepath] = refs_by_name
+            return refs_by_name
+        refs_by_name = collect_class_attr_refs(tree)
+        self._class_attr_ref_cache[filepath] = refs_by_name
+        return refs_by_name
+
+    def _annotation_refs_in_file_cached(self, filepath):
+        if filepath in self._annotation_ref_cache:
+            return self._annotation_ref_cache[filepath]
+        refs_by_name = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._annotation_ref_cache[filepath] = refs_by_name
+            return refs_by_name
+        refs_by_name = collect_future_annotation_refs(tree)
+        self._annotation_ref_cache[filepath] = refs_by_name
         return refs_by_name
 
     def _local_ref_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
@@ -2943,7 +3109,7 @@ class HDDController:
                         local_name = alias.asname or source_name
                         edges.add((target_mod, source_name, local_name))
                 elif isinstance(stmt, ast.ImportFrom):
-                    target_mod = self._resolve_import_target(stmt, filepath)
+                    target_mod = self._resolve_import_from_module(stmt, filepath)
                     if not target_mod:
                         continue
                     for alias in stmt.names:
@@ -2992,8 +3158,13 @@ class HDDController:
                 self._defined_cache[filepath] = set()
                 return False
             names = set()
-            for stmt in tree.body:
-                names.update(_names_defined_by_stmt(stmt))
+            try:
+                def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
+                for defined in def_names.values():
+                    names.update(defined)
+            except Exception:
+                for stmt in tree.body:
+                    names.update(_names_defined_by_stmt(stmt))
             self._defined_cache[filepath] = names
         return name in self._defined_cache[filepath]
 
