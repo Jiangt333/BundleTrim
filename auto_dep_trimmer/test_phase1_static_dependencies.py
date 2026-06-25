@@ -279,6 +279,140 @@ def test_hdd_attributes_failed_provider_removal_to_dependent_symbol(tmp_path):
         ctrl.cleanup()
 
 
+def test_failed_bundle_blame_includes_side_effect_removed_name(tmp_path):
+    provider = tmp_path / "provider"
+    consumer = tmp_path / "consumer"
+    target = tmp_path / "lambda.py"
+    provider_init = provider / "__init__.py"
+    _write(
+        provider_init,
+        """
+def primary():
+    return side()
+
+def side():
+    return 1
+""",
+    )
+    _write(consumer / "__init__.py", "from provider import side\n")
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph(
+        [str(provider), str(consumer)],
+        covered_lines_map={},
+        target_usage={},
+    )
+    ctrl = HDDController(
+        str(target),
+        [str(provider), str(consumer)],
+        symbol_graph=graph,
+        strategy="aggressive",
+    )
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        before_defs = {"primary", "side"}
+        trial_tree = ast.parse("pass\n")
+
+        blame = ctrl._blame_names_for_failed_trial(
+            "primary",
+            before_defs,
+            trial_tree,
+            {"primary", "side"},
+            "RuntimeError: failed",
+        )
+        assert blame == {"primary", "side"}
+        blockers = ctrl._build_blockers_for_names(
+            blame,
+            str(provider_init),
+            "RuntimeError: failed",
+            primary_name="primary",
+        )
+        assert blockers == {"<dep>:consumer.side"}
+
+        hinted, narrowed = ctrl._blame_names_for_failed_trial(
+            "primary",
+            before_defs,
+            trial_tree,
+            {"primary", "side"},
+            "ImportError: cannot import name 'side' from 'provider'",
+            return_hint_narrowed=True,
+        )
+        assert narrowed is True
+        assert hinted == {"side"}
+    finally:
+        ctrl.cleanup()
+
+
+def test_hint_blame_without_downstream_uses_hinted_name_as_blocker(tmp_path):
+    provider = tmp_path / "provider"
+    target = tmp_path / "lambda.py"
+    provider_init = provider / "__init__.py"
+    _write(
+        provider_init,
+        """
+def primary():
+    return side()
+
+def side():
+    return 1
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph(
+        [str(provider)],
+        covered_lines_map={},
+        target_usage={},
+    )
+    ctrl = HDDController(
+        str(target),
+        [str(provider)],
+        symbol_graph=graph,
+        strategy="aggressive",
+    )
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        before_defs = {"primary", "side"}
+        trial_tree = ast.parse("pass\n")
+        oracle_error = "ImportError: cannot import name 'side' from 'provider'"
+
+        hinted, narrowed = ctrl._blame_names_for_failed_trial(
+            "primary",
+            before_defs,
+            trial_tree,
+            {"primary", "side"},
+            oracle_error,
+            return_hint_narrowed=True,
+        )
+        assert narrowed is True
+        assert hinted == {"side"}
+
+        blockers = ctrl._build_blockers_for_names(
+            hinted,
+            str(provider_init),
+            oracle_error,
+            primary_name="primary",
+            direct_fallback_names=hinted - {"primary"},
+        )
+        assert blockers == {"side"}
+        assert ctrl._blockers_still_alive(
+            "primary", blockers, entry_filepath=str(provider_init)
+        )[0]
+
+        cache_key = (str(provider_init), "primary")
+        ctrl._cache_failure_entry(cache_key, blockers, str(provider_init), epoch=0)
+        assert cache_key in ctrl._blocked_by["side"]
+        assert cache_key in ctrl._blocked_by["provider.side"]
+
+        _write(provider_init, "def primary():\n    return 1\n")
+        ctrl._invalidate_source_caches(str(provider_init))
+        woke = ctrl._wake_up_blocked("provider", "side", current_filepath=str(provider_init))
+        assert woke == {"primary"}
+        assert cache_key not in ctrl._failure_entries
+    finally:
+        ctrl.cleanup()
+
+
 def test_hdd_attributes_importfrom_module_alias_failure_to_dependent_symbol(tmp_path):
     pandas = tmp_path / "pandas"
     target = tmp_path / "lambda.py"

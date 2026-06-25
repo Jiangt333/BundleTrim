@@ -904,12 +904,13 @@ class HDDController:
         attribution = report["candidate_attribution"]
         graph = report["graph"]
         self.logger.info(
-            "[BLOCKER-SUMMARY] unique=%d dep=%d cycle=%d zero=%d "
+            "[BLOCKER-SUMMARY] unique=%d dep=%d cycle=%d direct=%d zero=%d "
             "module_attr_edges=%d class_member_edges=%d class_attr_edges=%d "
             "annotation_edges=%d reexport_edges=%d scanned_files=%d cross_import_edges=%d",
             attribution["total_unique"],
             attribution["dep"],
             attribution["cycle"],
+            attribution.get("direct", 0),
             attribution["zero"],
             graph["module_attr_edges"],
             graph.get("class_member_edges", 0),
@@ -1740,7 +1741,8 @@ class HDDController:
             if not actually_modified:
                 continue
 
-            if self._write_tree(tree, filepath) and self._test():
+            wrote_trial = self._write_tree(tree, filepath)
+            if wrote_trial and self._test():
                 stmt_desc = _import_desc(stmt, name)
                 self.logger.info(
                     f"    [DA-HDD-FAST {self._stmt_type_code(stmt, name)}] Removed '{name}' from {stmt_desc} "
@@ -1783,6 +1785,21 @@ class HDDController:
                         if len(b_s) == 0:
                             retry_queue.add(n_)
             else:
+                # Compute bundle-aware blame from the failed trial, then build
+                # cache blockers after rollback so dependency edges reflect the
+                # pre-deletion source state.
+                if wrote_trial:
+                    blame_names, hint_narrowed = self._blame_names_for_failed_trial(
+                        name,
+                        before_defs_for_wake,
+                        tree,
+                        bundle_names,
+                        self._last_oracle_error or "",
+                        return_hint_narrowed=True,
+                    )
+                else:
+                    blame_names = {name} if name else set()
+                    hint_narrowed = False
                 # Rollback
                 for s, (pl, idx, orig) in saved.items():
                     if s in saved_names:
@@ -1800,9 +1817,14 @@ class HDDController:
                     and self._is_recursion_risk_failure()
                 ):
                     self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
-                # Re-cache with fresh blockers (always cache, even with
-                # 0 blockers — so epoch mechanism and STAR expansion can track it).
-                blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
+                direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
+                blockers = self._build_blockers_for_names(
+                    blame_names,
+                    filepath,
+                    self._last_oracle_error or "",
+                    primary_name=name,
+                    direct_fallback_names=direct_fallback_names,
+                )
                 if name == "*" and isinstance(stmt, ast.ImportFrom):
                     ck = _star_cache_key(filepath, stmt)
                 else:
@@ -2011,7 +2033,8 @@ class HDDController:
                     continue
 
                 # Test with oracle
-                if self._write_tree(tree, filepath) and self._test():
+                wrote_trial = self._write_tree(tree, filepath)
+                if wrote_trial and self._test():
                     stmt_desc = _import_desc(stmt, name)
                     file_loc = f"{os.path.basename(filepath)}:{stmt.lineno}"
                     code = self._stmt_type_code(stmt, name)
@@ -2040,6 +2063,21 @@ class HDDController:
                         context="DA-HDD",
                     )
                 else:
+                    # Compute bundle-aware blame from the failed trial, then
+                    # restore before blocker construction. This keeps blame
+                    # precise without losing pre-deletion dependency edges.
+                    if wrote_trial:
+                        blame_names, hint_narrowed = self._blame_names_for_failed_trial(
+                            name,
+                            before_defs_for_wake,
+                            tree,
+                            bundle_names,
+                            self._last_oracle_error or "",
+                            return_hint_narrowed=True,
+                        )
+                    else:
+                        blame_names = {name} if name else set()
+                        hint_narrowed = False
                     # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
                         if s in saved_names:
@@ -2059,12 +2097,14 @@ class HDDController:
                     ):
                         self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
 
-                    # Build blockers from three sources.
-                    # Always cache — even with 0 blockers — so epoch tracking
-                    # and STAR expansion can reach it.  Empty blockers mean the
-                    # oracle failed for an unknown reason; retrying every round
-                    # wastes oracle calls.
-                    blockers = self._build_blockers(name, filepath, self._last_oracle_error or "")
+                    direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
+                    blockers = self._build_blockers_for_names(
+                        blame_names,
+                        filepath,
+                        self._last_oracle_error or "",
+                        primary_name=name,
+                        direct_fallback_names=direct_fallback_names,
+                    )
                     if name == "*" and isinstance(stmt, ast.ImportFrom):
                         cache_key = _star_cache_key(filepath, stmt)
                     else:
@@ -2462,17 +2502,116 @@ class HDDController:
         return None
 
 
-    def _build_blockers(self, name, filepath, oracle_error):
-        """Build blockers from the unified dependency graph plus cycle fallback."""
-        blockers = set()
-        module = self._resolve_current_module_name(filepath)
-        sources = []  # (source_tag, detail)
+    def _oracle_symbol_hints(self, oracle_error):
+        """Extract missing/imported attribute names from common Python errors."""
+        text = oracle_error or ""
+        if not text:
+            return set()
+        patterns = (
+            r"NameError:\s+name ['\"]([^'\"]+)['\"] is not defined",
+            r"ImportError:\s+cannot import name ['\"]([^'\"]+)['\"]",
+            r"cannot import name ['\"]([^'\"]+)['\"]",
+            r"AttributeError:\s+[^\n]* has no attribute ['\"]([^'\"]+)['\"]",
+        )
+        hints = set()
+        for pattern in patterns:
+            for match in re.finditer(pattern, text):
+                name = match.group(1)
+                if name and name.isidentifier():
+                    hints.add(name)
+        return hints
 
-        if module and name != "*":
-            for dep_mod, dep_name in sorted(self._find_unified_blocker_nodes(module, name)):
-                bid = self._dep_blocker_id(dep_mod, dep_name)
-                blockers.add(bid)
-                sources.append(("dep", f"{dep_mod}.{dep_name}"))
+    def _blame_names_for_failed_trial(
+        self,
+        primary_name,
+        before_defs,
+        trial_tree,
+        bundle_names,
+        oracle_error,
+        return_hint_narrowed=False,
+    ):
+        """Names whose removal should explain a failed bundle trial.
+
+        DA-HDD applies a whole bundle, so the actual failing edit may be a
+        definition removed as a side effect of the primary candidate.  Use a
+        cheap in-memory def-name diff from the trial AST; no extra oracle run.
+        """
+        ignored = {"__all__", "*"}
+        blame = set()
+        if primary_name and primary_name not in ignored:
+            blame.add(primary_name)
+
+        actual_removed = set()
+        try:
+            before = set(before_defs or set())
+            after = self._defined_names_for_wake(trial_tree)
+            actual_removed = before - after
+        except Exception as exc:
+            self.logger.debug("    [BLOCKER] failed to compute trial removed defs: %s", exc)
+
+        if bundle_names is not None:
+            actual_removed &= set(bundle_names)
+        actual_removed -= ignored
+        blame.update(actual_removed)
+
+        hints = self._oracle_symbol_hints(oracle_error)
+        narrowed = blame & hints
+        if narrowed:
+            self.logger.info(
+                "    [BLOCKER] oracle hint narrowed blame for '%s': %s",
+                primary_name,
+                ", ".join(sorted(narrowed)),
+            )
+            return (narrowed, True) if return_hint_narrowed else narrowed
+
+        side_effect = actual_removed - ({primary_name} if primary_name else set())
+        if side_effect:
+            self.logger.info(
+                "    [BLOCKER] bundle side-effect blame for '%s': %s",
+                primary_name,
+                ", ".join(sorted(side_effect)),
+            )
+        result = blame or ({primary_name} if primary_name else set())
+        return (result, False) if return_hint_narrowed else result
+
+    def _build_blockers_for_names(
+        self,
+        names,
+        filepath,
+        oracle_error,
+        primary_name=None,
+        direct_fallback_names=None,
+    ):
+        """Build blockers for one failed trial from all blamed removed names."""
+        module = self._resolve_current_module_name(filepath)
+        primary = primary_name or next(iter(sorted(names or [])), "?")
+        blame_names = sorted({n for n in (names or set()) if n and n != "__all__"})
+        if not blame_names and primary_name:
+            blame_names = [primary_name]
+        direct_fallback_names = set(direct_fallback_names or set())
+
+        blockers = set()
+        sources = set()  # (source_tag, detail)
+
+        if module:
+            for blamed in blame_names:
+                if blamed == "*":
+                    continue
+                blamed_blockers = set()
+                for dep_mod, dep_name in sorted(self._find_unified_blocker_nodes(module, blamed)):
+                    if dep_mod == module and dep_name == primary:
+                        continue
+                    bid = self._dep_blocker_id(dep_mod, dep_name)
+                    blamed_blockers.add(bid)
+                    if blamed == primary:
+                        detail = f"{dep_mod}.{dep_name}"
+                    else:
+                        detail = f"{blamed}->{dep_mod}.{dep_name}"
+                    sources.add(("dep", detail))
+                if not blamed_blockers and blamed in direct_fallback_names:
+                    blamed_blockers.add(blamed)
+                    sources.add(("hint", blamed))
+                blockers.update(blamed_blockers)
 
         # Old-style circular import marker remains a fallback when the unified
         # graph cannot explain an import-time failure.
@@ -2481,22 +2620,34 @@ class HDDController:
                 or "partially initialized" in oracle_error):
             bid = f"<cycle>:{module or 'unknown'}"
             blockers.add(bid)
-            sources.append(("cycle", module or "unknown"))
+            sources.add(("cycle", module or "unknown"))
 
-        summary = ", ".join(f"[{tag}]{detail}" for tag, detail in sources) if sources else "(none)"
-        candidate_key = (os.path.abspath(filepath), name)
+        summary = ", ".join(
+            f"[{tag}]{detail}" for tag, detail in sorted(sources)
+        ) if sources else "(none)"
+        candidate_key = (os.path.abspath(filepath), primary)
         if any(str(item).startswith("<dep>:") for item in blockers):
             category = "dep"
         elif any(str(item).startswith("<cycle>:") for item in blockers):
             category = "cycle"
+        elif blockers:
+            category = "direct"
         else:
             category = "zero"
-        self._blocker_attribution_seen[category].add(candidate_key)
+        self._blocker_attribution_seen.setdefault(category, set()).add(candidate_key)
+        blame_suffix = ""
+        visible_blame = [n for n in blame_names if n != primary]
+        if visible_blame:
+            blame_suffix = f" blame={{{', '.join(blame_names)}}}"
         self.logger.info(
-            f"    [BLOCKER] '{name}' in {self._rel_path(filepath)} "
+            f"    [BLOCKER] '{primary}' in {self._rel_path(filepath)}{blame_suffix} "
             f"→ {len(blockers)} blockers: {summary}"
         )
         return blockers
+
+    def _build_blockers(self, name, filepath, oracle_error):
+        """Backward-compatible single-name blocker builder."""
+        return self._build_blockers_for_names({name}, filepath, oracle_error, primary_name=name)
 
 
     def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0):
@@ -2510,7 +2661,7 @@ class HDDController:
         self._failure_entries[cache_key] = entry
         for blocker in entry["blockers"]:
             self._blocked_by.setdefault(blocker, set()).add(cache_key)
-            wake_key = self._blocker_wake_key(blocker)
+            wake_key = self._blocker_wake_key(blocker, filepath)
             if wake_key and wake_key != blocker:
                 self._blocked_by.setdefault(wake_key, set()).add(cache_key)
         return entry
@@ -3041,6 +3192,15 @@ class HDDController:
                 return True, f"{blocker}: '{name}' still imported by {cyc_mod}"
             return False, f"{blocker}('{name}' no longer imported by {cyc_mod})"
 
+        if blocker and not blocker.startswith("<"):
+            if entry_filepath and (
+                self._name_defined_in_file_cached(entry_filepath, blocker)
+                or self._name_imported_in_file_cached(entry_filepath, blocker)
+            ):
+                return True, f"{blocker} still present in {os.path.basename(entry_filepath)}"
+            location = os.path.basename(entry_filepath) if entry_filepath else "entry file"
+            return False, f"{blocker}(removed from {location})"
+
         return False, f"{blocker}(unknown blocker type - retry)"
 
 
@@ -3063,7 +3223,7 @@ class HDDController:
             return None
         return f"<static-import>:{importer_mod}.{local_name}"
 
-    def _blocker_wake_key(self, blocker):
+    def _blocker_wake_key(self, blocker, entry_filepath=None):
         if blocker.startswith("<dep>:"):
             return blocker
         if blocker.startswith("<live>:"):
@@ -3072,6 +3232,9 @@ class HDDController:
             return self._static_import_wake_key(blocker)
         if blocker.startswith("<cycle>:"):
             return blocker
+        if blocker and not blocker.startswith("<") and entry_filepath:
+            module = self._resolve_current_module_name(entry_filepath)
+            return f"{module}.{blocker}" if module else blocker
         return None
 
     def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name):
@@ -3319,7 +3482,7 @@ class HDDController:
             blockers = entry.get("blockers", set())
             for b in blockers:
                 self._blocked_by.get(b, set()).discard(cache_key)
-                wake_key = self._blocker_wake_key(b)
+                wake_key = self._blocker_wake_key(b, entry.get("filepath"))
                 if wake_key and wake_key != b:
                     self._blocked_by.get(wake_key, set()).discard(cache_key)
             self.logger.debug(
@@ -3363,7 +3526,8 @@ class HDDController:
             matched_keys = matched_keys_by_cache.get(cache_key, set())
             matched_blockers = {
                 blocker for blocker in old_blockers
-                if blocker in matched_keys or self._blocker_wake_key(blocker) in matched_keys
+                if blocker in matched_keys
+                or self._blocker_wake_key(blocker, entry.get("filepath")) in matched_keys
             }
             matched_by_cache[cache_key] = matched_blockers
             remaining = old_blockers - matched_blockers
@@ -3396,7 +3560,7 @@ class HDDController:
                 else:
                     for blocker in old_blockers - remaining:
                         self._blocked_by.get(blocker, set()).discard(cache_key)
-                        wake_key = self._blocker_wake_key(blocker)
+                        wake_key = self._blocker_wake_key(blocker, entry.get("filepath"))
                         if wake_key and wake_key != blocker:
                             self._blocked_by.get(wake_key, set()).discard(cache_key)
                     entry["blockers"] = remaining
