@@ -264,6 +264,64 @@ def _cache_static_blocker(ctrl, entry_filepath, entry_name, blocker_module, bloc
     return cache_key
 
 
+def test_partial_wake_trims_blocker_origins():
+    ctrl = _make_controller()
+    root = ctrl._tmpdir
+    provider_dir = os.path.join(root, "provider")
+    consumer_dir = os.path.join(root, "consumer")
+    os.makedirs(provider_dir, exist_ok=True)
+    os.makedirs(consumer_dir, exist_ok=True)
+    provider_init = os.path.join(provider_dir, "__init__.py")
+    consumer_init = os.path.join(consumer_dir, "__init__.py")
+    _write(provider_init, "def side_a():\n    return 1\ndef side_b():\n    return 2\n")
+    _write(
+        consumer_init,
+        "from provider import side_a as use_a, side_b as use_b\n",
+    )
+
+    ctrl.library_paths = [provider_dir, consumer_dir]
+    ctrl._package_roots = {
+        "provider": provider_dir,
+        "consumer": consumer_dir,
+    }
+    ctrl._build_cross_imports([provider_init, consumer_init])
+
+    cache_key = (provider_init, "primary")
+    blockers = {
+        ctrl._dep_blocker_id("consumer", "use_a"),
+        ctrl._dep_blocker_id("consumer", "use_b"),
+    }
+    origins = {
+        ctrl._dep_blocker_id("consumer", "use_a"): {("provider", "side_a")},
+        ctrl._dep_blocker_id("consumer", "use_b"): {("provider", "side_b")},
+    }
+    ctrl._cache_failure_entry(
+        cache_key, blockers, provider_init, epoch=0, blocker_origins=origins
+    )
+
+    ctrl._wake_up_blocked("consumer", "use_a", current_filepath=consumer_init)
+
+    assert cache_key in ctrl._failure_entries
+    assert ctrl._failure_entries[cache_key]["blockers"] == {
+        ctrl._dep_blocker_id("consumer", "use_b")
+    }
+    assert ctrl._failure_entries[cache_key]["blocker_origins"] == {
+        ctrl._dep_blocker_id("consumer", "use_b"): {("provider", "side_b")}
+    }
+    assert cache_key not in ctrl._blocked_by.get(
+        ctrl._dep_blocker_id("consumer", "use_a"), set()
+    )
+    assert cache_key in ctrl._blocked_by.get(
+        ctrl._dep_blocker_id("consumer", "use_b"), set()
+    )
+
+    ctrl._wake_up_blocked("consumer", "use_b", current_filepath=consumer_init)
+
+    assert cache_key not in ctrl._failure_entries
+    assert provider_init in ctrl._dirty_files
+    assert ctrl._woke_names.get(provider_init) == {"primary"}
+
+
 def test_multi_removed_defined_names_wake_each_alias():
     ctrl = _make_controller()
     root = ctrl._tmpdir

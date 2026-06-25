@@ -321,13 +321,43 @@ def side():
             "RuntimeError: failed",
         )
         assert blame == {"primary", "side"}
-        blockers = ctrl._build_blockers_for_names(
+        blockers, origins = ctrl._build_blockers_for_names(
             blame,
             str(provider_init),
             "RuntimeError: failed",
             primary_name="primary",
+            return_origins=True,
         )
         assert blockers == {"<dep>:consumer.side"}
+        assert origins == {"<dep>:consumer.side": {("provider", "side")}}
+        assert ctrl._blockers_still_alive(
+            "primary", blockers, entry_filepath=str(provider_init)
+        )[0] is False
+        alive, reason = ctrl._blockers_still_alive(
+            "primary",
+            blockers,
+            entry_filepath=str(provider_init),
+            blocker_origins=origins,
+        )
+        assert alive is True
+        assert "provider.side" in reason
+
+        cache_key = (str(provider_init), "primary")
+        ctrl._cache_failure_entry(
+            cache_key, blockers, str(provider_init), epoch=0, blocker_origins=origins
+        )
+        assert ctrl._cached_failure_should_skip(
+            cache_key, ctrl._failure_entries[cache_key], str(provider_init), "primary", 1, 1
+        ) is True
+        assert cache_key in ctrl._failure_entries
+
+        woke = ctrl._wake_up_blocked(
+            "consumer", "side", current_filepath=str(consumer / "__init__.py")
+        )
+        assert woke == set()
+        assert cache_key not in ctrl._failure_entries
+        assert str(provider_init) in ctrl._dirty_files
+        assert ctrl._woke_names.get(str(provider_init)) == {"primary"}
 
         hinted, narrowed = ctrl._blame_names_for_failed_trial(
             "primary",

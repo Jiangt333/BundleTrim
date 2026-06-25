@@ -1818,18 +1818,25 @@ class HDDController:
                 ):
                     self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
                 direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
-                blockers = self._build_blockers_for_names(
+                blockers, blocker_origins = self._build_blockers_for_names(
                     blame_names,
                     filepath,
                     self._last_oracle_error or "",
                     primary_name=name,
                     direct_fallback_names=direct_fallback_names,
+                    return_origins=True,
                 )
                 if name == "*" and isinstance(stmt, ast.ImportFrom):
                     ck = _star_cache_key(filepath, stmt)
                 else:
                     ck = (filepath, name)
-                self._cache_failure_entry(ck, blockers, filepath, epoch=self._hdd_epoch)
+                self._cache_failure_entry(
+                    ck,
+                    blockers,
+                    filepath,
+                    epoch=self._hdd_epoch,
+                    blocker_origins=blocker_origins,
+                )
                 self.logger.info(
                     f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
                 )
@@ -2098,18 +2105,25 @@ class HDDController:
                         self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
 
                     direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
-                    blockers = self._build_blockers_for_names(
+                    blockers, blocker_origins = self._build_blockers_for_names(
                         blame_names,
                         filepath,
                         self._last_oracle_error or "",
                         primary_name=name,
                         direct_fallback_names=direct_fallback_names,
+                        return_origins=True,
                     )
                     if name == "*" and isinstance(stmt, ast.ImportFrom):
                         cache_key = _star_cache_key(filepath, stmt)
                     else:
                         cache_key = (filepath, name)
-                    self._cache_failure_entry(cache_key, blockers, filepath, epoch=self._hdd_epoch)
+                    self._cache_failure_entry(
+                        cache_key,
+                        blockers,
+                        filepath,
+                        epoch=self._hdd_epoch,
+                        blocker_origins=blocker_origins,
+                    )
                     self.logger.info(
                         f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
                     )
@@ -2581,6 +2595,7 @@ class HDDController:
         oracle_error,
         primary_name=None,
         direct_fallback_names=None,
+        return_origins=False,
     ):
         """Build blockers for one failed trial from all blamed removed names."""
         module = self._resolve_current_module_name(filepath)
@@ -2591,6 +2606,7 @@ class HDDController:
         direct_fallback_names = set(direct_fallback_names or set())
 
         blockers = set()
+        blocker_origins = {}
         sources = set()  # (source_tag, detail)
 
         if module:
@@ -2603,6 +2619,7 @@ class HDDController:
                         continue
                     bid = self._dep_blocker_id(dep_mod, dep_name)
                     blamed_blockers.add(bid)
+                    blocker_origins.setdefault(bid, set()).add((module, blamed))
                     if blamed == primary:
                         detail = f"{dep_mod}.{dep_name}"
                     else:
@@ -2643,6 +2660,12 @@ class HDDController:
             f"    [BLOCKER] '{primary}' in {self._rel_path(filepath)}{blame_suffix} "
             f"→ {len(blockers)} blockers: {summary}"
         )
+        if return_origins:
+            return blockers, {
+                blocker: set(origins)
+                for blocker, origins in blocker_origins.items()
+                if blocker in blockers and origins
+            }
         return blockers
 
     def _build_blockers(self, name, filepath, oracle_error):
@@ -2650,14 +2673,30 @@ class HDDController:
         return self._build_blockers_for_names({name}, filepath, oracle_error, primary_name=name)
 
 
-    def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0):
+    def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0, blocker_origins=None):
         """Cache a failed candidate using the old failure-entry shape."""
         self._invalidate_entry(cache_key)
+        entry_blockers = set(blockers or set())
         entry = {
-            "blockers": set(blockers or set()),
+            "blockers": entry_blockers,
             "epoch": epoch,
             "filepath": filepath,
         }
+        normalized_origins = {}
+        for blocker, origins in (blocker_origins or {}).items():
+            if blocker not in entry_blockers:
+                continue
+            clean = set()
+            for origin in origins or ():
+                if not isinstance(origin, (tuple, list)) or len(origin) != 2:
+                    continue
+                origin_module, origin_name = origin
+                if origin_module and origin_name:
+                    clean.add((origin_module, origin_name))
+            if clean:
+                normalized_origins[blocker] = clean
+        if normalized_origins:
+            entry["blocker_origins"] = normalized_origins
         self._failure_entries[cache_key] = entry
         for blocker in entry["blockers"]:
             self._blocked_by.setdefault(blocker, set()).add(cache_key)
@@ -2677,9 +2716,17 @@ class HDDController:
         Epoch fallback is controlled by self._epoch_threshold (env
         AUTO_TRIMMER_HDD_EPOCH_THRESHOLD). Set to 0 to disable.
         """
-        alive, reason = self._blockers_still_alive(
-            name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
-        )
+        if entry.get("blocker_origins"):
+            alive, reason = self._blockers_still_alive(
+                name,
+                entry.get("blockers", set()),
+                entry_filepath=entry.get("filepath"),
+                blocker_origins=entry.get("blocker_origins"),
+            )
+        else:
+            alive, reason = self._blockers_still_alive(
+                name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
+            )
         if alive:
             if self._epoch_threshold > 0:
                 stored_epoch = entry.get("epoch", self._hdd_epoch)
@@ -2711,7 +2758,7 @@ class HDDController:
         return False
 
 
-    def _self_resolvable_blockers(self, cache_key, blockers):
+    def _self_resolvable_blockers(self, cache_key, blockers, blocker_origins=None):
         """Return whether blockers are all same-file bundle blockers.
 
         This is used after wake-up: if the only remaining blockers are in the
@@ -2726,7 +2773,10 @@ class HDDController:
             return False, set(blockers or set()), "unsupported cache key"
 
         active_blockers, _ = self._filter_active_blockers(
-            name, blockers, entry_filepath=filepath
+            name,
+            blockers,
+            entry_filepath=filepath,
+            blocker_origins=blocker_origins,
         )
         if not active_blockers:
             return False, set(), "no active blockers"
@@ -3093,20 +3143,26 @@ class HDDController:
             return None, None
         return parts[0], parts[1]
 
-    def _current_dep_blocker_ids_for_entry(self, name, entry_filepath):
-        module = self._resolve_current_module_name(entry_filepath) if entry_filepath else None
-        if not module:
+    def _current_dep_blocker_ids_for_subject(self, module, name):
+        if not module or not name:
             return set()
         return {
             self._dep_blocker_id(mod, dep_name)
             for mod, dep_name in self._find_unified_blocker_nodes(module, name)
         }
 
+    def _current_dep_blocker_ids_for_entry(self, name, entry_filepath):
+        module = self._resolve_current_module_name(entry_filepath) if entry_filepath else None
+        return self._current_dep_blocker_ids_for_subject(module, name)
 
-
-    def _blockers_still_alive(self, name, blockers, entry_filepath=None):
+    def _blockers_still_alive(self, name, blockers, entry_filepath=None, blocker_origins=None):
         """Check whether cached blockers still justify skipping a candidate."""
-        active, dead = self._filter_active_blockers(name, blockers, entry_filepath=entry_filepath)
+        active, dead = self._filter_active_blockers(
+            name,
+            blockers,
+            entry_filepath=entry_filepath,
+            blocker_origins=blocker_origins,
+        )
         if active:
             blocker, reason = next(iter(active.items()))
             return True, reason
@@ -3114,14 +3170,20 @@ class HDDController:
             self.logger.info(f"    [CACHE-INVAL] '{name}': blockers gone -> {', '.join(dead)}")
         return False, f"all dead: {dead}"
 
-    def _filter_active_blockers(self, name, blockers, entry_filepath=None):
+    def _filter_active_blockers(self, name, blockers, entry_filepath=None, blocker_origins=None):
         """Return still-active blockers with reasons plus dead descriptions."""
         if not blockers:
             return {}, ["no blockers (reason unknown - retry)"]
 
+        blocker_origins = blocker_origins or {}
         current_dep_blockers = None
-        if entry_filepath and any(str(b).startswith("<dep>:") for b in blockers):
+        needs_primary_dep_check = any(
+            str(b).startswith("<dep>:") and not blocker_origins.get(b)
+            for b in blockers
+        )
+        if entry_filepath and needs_primary_dep_check:
             current_dep_blockers = self._current_dep_blocker_ids_for_entry(name, entry_filepath)
+        current_dep_blockers_by_origin = {}
 
         active = {}
         dead = []
@@ -3131,6 +3193,8 @@ class HDDController:
                 blocker,
                 entry_filepath=entry_filepath,
                 current_dep_blockers=current_dep_blockers,
+                blocker_origins=blocker_origins.get(blocker),
+                current_dep_blockers_by_origin=current_dep_blockers_by_origin,
             )
             if alive:
                 active[blocker] = reason
@@ -3138,11 +3202,37 @@ class HDDController:
                 dead.append(reason)
         return active, dead
 
-    def _blocker_still_alive(self, name, blocker, entry_filepath=None, current_dep_blockers=None):
+    def _blocker_still_alive(
+        self,
+        name,
+        blocker,
+        entry_filepath=None,
+        current_dep_blockers=None,
+        blocker_origins=None,
+        current_dep_blockers_by_origin=None,
+    ):
         if blocker.startswith("<dep>:"):
             mod, sname = self._parse_dep_blocker(blocker)
             if not mod or not sname:
                 return False, f"{blocker}(invalid dep blocker)"
+            if blocker_origins:
+                origin_cache = current_dep_blockers_by_origin if current_dep_blockers_by_origin is not None else {}
+                dead_origins = []
+                for origin_module, origin_name in sorted(blocker_origins):
+                    origin_key = (origin_module, origin_name)
+                    if origin_key not in origin_cache:
+                        origin_cache[origin_key] = self._current_dep_blocker_ids_for_subject(
+                            origin_module, origin_name
+                        )
+                    if blocker in origin_cache[origin_key]:
+                        return True, (
+                            f"{blocker} still reachable from blame "
+                            f"{origin_module}.{origin_name}"
+                        )
+                    dead_origins.append(f"{origin_module}.{origin_name}")
+                detail = ", ".join(dead_origins[:3])
+                suffix = f", ...+{len(dead_origins) - 3}" if len(dead_origins) > 3 else ""
+                return False, f"{blocker}(no longer reachable from blame origins: {detail}{suffix})"
             if current_dep_blockers is not None:
                 if blocker in current_dep_blockers:
                     return True, f"{blocker} still reachable from candidate and on disk"
@@ -3446,9 +3536,17 @@ class HDDController:
                 )
             else:
                 # Check if blockers are still alive
-                alive, reason = self._blockers_still_alive(
-                    cache_key[1], blockers, entry_filepath=entry.get("filepath")
-                )
+                if entry.get("blocker_origins"):
+                    alive, reason = self._blockers_still_alive(
+                        cache_key[1],
+                        blockers,
+                        entry_filepath=entry.get("filepath"),
+                        blocker_origins=entry.get("blocker_origins"),
+                    )
+                else:
+                    alive, reason = self._blockers_still_alive(
+                        cache_key[1], blockers, entry_filepath=entry.get("filepath")
+                    )
                 if alive:
                     skipped_alive += 1
                     continue
@@ -3532,14 +3630,19 @@ class HDDController:
             matched_by_cache[cache_key] = matched_blockers
             remaining = old_blockers - matched_blockers
             active_remaining, _ = self._filter_active_blockers(
-                cache_key[1], remaining, entry_filepath=entry.get("filepath")
+                cache_key[1],
+                remaining,
+                entry_filepath=entry.get("filepath"),
+                blocker_origins=entry.get("blocker_origins"),
             )
             remaining = set(active_remaining)
             remaining_by_cache[cache_key] = remaining
 
             if remaining:
                 self_resolved, retry_names, detail = self._self_resolvable_blockers(
-                    cache_key, remaining
+                    cache_key,
+                    remaining,
+                    blocker_origins=entry.get("blocker_origins"),
                 )
                 if self_resolved:
                     remaining_by_cache[cache_key] = set()
@@ -3564,6 +3667,17 @@ class HDDController:
                         if wake_key and wake_key != blocker:
                             self._blocked_by.get(wake_key, set()).discard(cache_key)
                     entry["blockers"] = remaining
+                    old_origins = entry.get("blocker_origins") or {}
+                    if old_origins:
+                        remaining_origins = {
+                            blocker: set(origins)
+                            for blocker, origins in old_origins.items()
+                            if blocker in remaining and origins
+                        }
+                        if remaining_origins:
+                            entry["blocker_origins"] = remaining_origins
+                        else:
+                            entry.pop("blocker_origins", None)
                     partially_woken.add(cache_key)
             else:
                 self._invalidate_entry(cache_key)
