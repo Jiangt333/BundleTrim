@@ -99,6 +99,43 @@ def _scope_label(scope_parts):
     return ".".join(scope_parts) if scope_parts else ""
 
 
+def _is_graph_symbol(value):
+    return isinstance(value, tuple) and len(value) == 3
+
+
+def _graph_symbol(module, scope, name):
+    return (module, scope or "", name)
+
+
+def _graph_module(value):
+    if _is_graph_symbol(value):
+        return value[0]
+    return value[0] if isinstance(value, tuple) and len(value) >= 2 else None
+
+
+def _graph_scope(value):
+    if _is_graph_symbol(value):
+        return value[1] or ""
+    return ""
+
+
+def _graph_name(value):
+    if _is_graph_symbol(value):
+        return value[2]
+    return value[1] if isinstance(value, tuple) and len(value) >= 2 else None
+
+
+def _graph_sort_key(value):
+    return (str(_graph_module(value)), str(_graph_scope(value)), str(_graph_name(value)))
+
+
+def _graph_display(value):
+    module = _graph_module(value)
+    scope = _graph_scope(value)
+    name = _graph_name(value)
+    return f"{module}:{scope}.{name}" if scope else f"{module}.{name}"
+
+
 def _failure_cache_key(filepath, stmt, symbol):
     name = _symbol_name(symbol)
     if name == "*" and isinstance(stmt, ast.ImportFrom):
@@ -609,13 +646,14 @@ def _append_stage_marker(filepath):
 
 
 def _valid_name_dep_node(node):
-    mod, name = node
-    return bool(mod and name and name != "*")
+    return bool(_graph_module(node) and _graph_name(node) and _graph_name(node) != "*")
 
 
 def _add_name_dep_edge(dependents, edge_types, nodes, dependency, dependent, edge_type):
     if not (_valid_name_dep_node(dependency) and _valid_name_dep_node(dependent)):
         return
+    dependency = _graph_symbol(_graph_module(dependency), _graph_scope(dependency), _graph_name(dependency))
+    dependent = _graph_symbol(_graph_module(dependent), _graph_scope(dependent), _graph_name(dependent))
     if dependency == dependent:
         return
     nodes.add(dependency)
@@ -624,16 +662,43 @@ def _add_name_dep_edge(dependents, edge_types, nodes, dependency, dependent, edg
     edge_types.setdefault((dependency, dependent), set()).add(edge_type)
 
 
+def _scopes_by_name_from_def_names(def_names):
+    scopes = {}
+    for symbols in def_names.values():
+        for scope, name in symbols:
+            if name and name != "*":
+                scopes.setdefault(name, set()).add(scope or "")
+    return scopes
+
+
+def _graph_nodes_for_name(module, scopes_by_name, name, *, module_attr_only=False):
+    if not module or not name or name == "*":
+        return set()
+    scopes = set(scopes_by_name.get(name, set()))
+    if module_attr_only:
+        if "" in scopes:
+            return {_graph_symbol(module, "", name)}
+        if not scopes:
+            return {_graph_symbol(module, "", name)}
+        return set()
+    if scopes:
+        return {_graph_symbol(module, scope, name) for scope in scopes}
+    return {_graph_symbol(module, "", name)}
+
+
+def _module_scoped_def_use(info):
+    try:
+        return _build_unified_def_use(info.tree)
+    except Exception:
+        return {}, {}, {}, {}, set()
+
+
 def build_name_dependents_from_symbol_graph(symbol_graph):
-    """Build local-ref reverse name dependencies from a LibrarySymbolGraph.
+    """Build a scope-aware reverse dependency graph from LibrarySymbolGraph.
 
-    The returned graph is keyed by local binding identity:
-      dependency (module, name) -> dependents {(module, name), ...}
-
-    This intentionally uses only local def-use references. Import/re-export
-    edges are added from the current-source cross-import index so the unified
-    blocker graph has exactly the same explicit-import coverage as the old
-    static-import blocker logic.
+    Internal graph nodes are structured as ``(module, scope, name)``.  The
+    scope is lookup context, not part of the name string; module-level bindings
+    use the empty scope.
     """
     dependents = {}
     edge_types = {}
@@ -641,102 +706,128 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
     if not symbol_graph:
         return dependents, edge_types, nodes
 
+    scoped_by_module = {}
+    defuse_by_module = {}
     for mod_name, info in sorted(symbol_graph.module_infos.items()):
-        for name in sorted(info.providers):
-            nodes.add((mod_name, name))
+        def_names, use_stmts, _stmt_location, _all_stmts, _class_body_sids = _module_scoped_def_use(info)
+        defuse_by_module[mod_name] = (def_names, use_stmts)
+        scopes_by_name = _scopes_by_name_from_def_names(def_names)
+        scoped_by_module[mod_name] = scopes_by_name
+        for name in sorted(set(info.providers) | set(info.symbols) | set(scopes_by_name)):
+            for node in _graph_nodes_for_name(mod_name, scopes_by_name, name):
+                nodes.add(node)
 
-        # Local references: if a symbol body references a local binding, the
-        # symbol depends on that binding. Do not resolve imports to origins here.
-        for sym_name, record in sorted(info.symbols.items()):
-            nodes.add((mod_name, sym_name))
-            for ref_name in sorted(record.refs):
-                if ref_name in info.providers or ref_name in info.symbols:
+    for mod_name, info in sorted(symbol_graph.module_infos.items()):
+        def_names, use_stmts = defuse_by_module.get(mod_name, ({}, {}))
+        defined_symbols = {symbol for symbols in def_names.values() for symbol in symbols}
+
+        # Scope-aware local references, including class-body/method references.
+        for dependency_symbol, user_sids in sorted(use_stmts.items(), key=lambda item: _symbol_sort_key(item[0])):
+            dependency_symbol = _coerce_scoped_name(dependency_symbol)
+            if dependency_symbol not in defined_symbols:
+                continue
+            dep_node = _graph_symbol(mod_name, _symbol_scope(dependency_symbol), _symbol_name(dependency_symbol))
+            for sid in sorted(user_sids):
+                for dependent_symbol in sorted(def_names.get(sid, set()), key=_symbol_sort_key):
+                    dependent_symbol = _coerce_scoped_name(dependent_symbol)
+                    dependent_node = _graph_symbol(
+                        mod_name, _symbol_scope(dependent_symbol), _symbol_name(dependent_symbol)
+                    )
                     _add_name_dep_edge(
                         dependents,
                         edge_types,
                         nodes,
-                        (mod_name, ref_name),
-                        (mod_name, sym_name),
+                        dep_node,
+                        dependent_node,
                         "local-ref",
                     )
+                    if _symbol_scope(dependency_symbol) and _symbol_scope(dependency_symbol) == _symbol_scope(dependent_symbol):
+                        _add_name_dep_edge(
+                            dependents, edge_types, nodes, dep_node, dependent_node, "class-member"
+                        )
+                    elif _symbol_scope(dependency_symbol):
+                        _add_name_dep_edge(
+                            dependents, edge_types, nodes, dep_node, dependent_node, "class-attr"
+                        )
 
-            # A proven module alias attribute is a cross-module dependency.
+        # Proven module-alias attribute references are cross-module dependencies.
+        for sym_name, record in sorted(info.symbols.items()):
+            dependent_nodes = _graph_nodes_for_name(mod_name, scoped_by_module.get(mod_name, {}), sym_name)
             for provider_mod, provider_name in sorted(getattr(record, "external_refs", set())):
-                _add_name_dep_edge(
-                    dependents,
-                    edge_types,
-                    nodes,
-                    (provider_mod, provider_name),
-                    (mod_name, sym_name),
-                    "module-attr",
+                provider_nodes = _graph_nodes_for_name(
+                    provider_mod,
+                    scoped_by_module.get(provider_mod, {}),
+                    provider_name,
+                    module_attr_only=True,
                 )
+                for provider_node in provider_nodes:
+                    for dependent_node in dependent_nodes:
+                        _add_name_dep_edge(
+                            dependents,
+                            edge_types,
+                            nodes,
+                            provider_node,
+                            dependent_node,
+                            "module-attr",
+                        )
 
-        for dependent_name, dependency_names in sorted(getattr(info, "class_member_refs", {}).items()):
-            for dependency_name in sorted(dependency_names):
-                _add_name_dep_edge(
-                    dependents,
-                    edge_types,
-                    nodes,
-                    (mod_name, dependency_name),
-                    (mod_name, dependent_name),
-                    "class-member",
-                )
-
-        for dependent_name, dependency_names in sorted(getattr(info, "class_attr_refs", {}).items()):
-            for dependency_name in sorted(dependency_names):
-                _add_name_dep_edge(
-                    dependents,
-                    edge_types,
-                    nodes,
-                    (mod_name, dependency_name),
-                    (mod_name, dependent_name),
-                    "class-attr",
-                )
-
+        # Future annotation dependency is module-level context by construction.
         for dependent_name, dependency_names in sorted(getattr(info, "annotation_refs", {}).items()):
             for dependency_name in sorted(dependency_names):
-                _add_name_dep_edge(
-                    dependents,
-                    edge_types,
-                    nodes,
-                    (mod_name, dependency_name),
-                    (mod_name, dependent_name),
-                    "annotation",
-                )
+                for dependent_node in _graph_nodes_for_name(mod_name, scoped_by_module.get(mod_name, {}), dependent_name):
+                    _add_name_dep_edge(
+                        dependents,
+                        edge_types,
+                        nodes,
+                        _graph_symbol(mod_name, "", dependency_name),
+                        dependent_node,
+                        "annotation",
+                    )
 
     return dependents, edge_types, nodes
 
 
 def build_unified_name_dependents(symbol_graph, cross_imports=None):
-    """Build the unified blocker graph.
+    """Build the unified scope-aware blocker graph.
 
-    Edges are local binding dependencies:
-      dependency (module, name) -> dependent (module, name)
+    Edges are binding dependencies:
+      dependency (module, scope, name) -> dependent (module, scope, name)
 
-    Sources:
-      * local-ref edges from SymbolGraph def-use records.
-      * explicit AST import edges from the current cross-import scan.
-
-    Star imports are deliberately excluded here; HDD's existing star deletion
-    and expansion machinery remains responsible for ``from X import *``.
+    The scope field is context used for resolution; it is never folded into the
+    symbol name.  Star imports remain handled by HDD's existing star machinery.
     """
     dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(symbol_graph)
+    scoped_by_module = {}
+    if symbol_graph:
+        for mod_name, info in sorted(symbol_graph.module_infos.items()):
+            def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _module_scoped_def_use(info)
+            scoped_by_module[mod_name] = _scopes_by_name_from_def_names(def_names)
+
     for target_mod, importer_map in sorted((cross_imports or {}).items()):
         for importer_mod, source_to_locals in sorted(importer_map.items()):
-            for source_name, local_names in sorted(source_to_locals.items()):
+            for source_name, local_symbols in sorted(source_to_locals.items()):
                 if source_name == "*":
                     continue
-                for local_name in sorted(local_names):
+                source_nodes = _graph_nodes_for_name(
+                    target_mod,
+                    scoped_by_module.get(target_mod, {}),
+                    source_name,
+                    module_attr_only=True,
+                )
+                for local_symbol in sorted(local_symbols, key=_symbol_sort_key):
+                    local_scope, local_name = _coerce_scoped_name(local_symbol)
                     if local_name == "*":
                         continue
-                    _add_name_dep_edge(
-                        dependents,
-                        edge_types,
-                        nodes,
-                        (target_mod, source_name),
-                        (importer_mod, local_name),
-                        "static-import",
-                    )
+                    local_node = _graph_symbol(importer_mod, local_scope, local_name)
+                    for source_node in source_nodes:
+                        _add_name_dep_edge(
+                            dependents,
+                            edge_types,
+                            nodes,
+                            source_node,
+                            local_node,
+                            "static-import",
+                        )
     return dependents, edge_types, nodes
 
 
@@ -2531,12 +2622,11 @@ class HDDController:
         """Build static cross-file import map.
 
         Shape:
-          {target_module: {importer_module: {source_name: {local_names}}}}
+          {target_module: {importer_module: {source_name: {(local_scope, local_name)}}}}
 
-        For ``from provider import Foo as Bar``:
-          target_module=provider, source_name=Foo, local_name=Bar.
-        The source name tells us which provider symbol is blocked; the local
-        name is the wake-up key when the importer-side alias is removed.
+        For ``from provider import Foo as Bar`` the source name tells us which
+        provider symbol is blocked; the local scoped symbol is the wake-up
+        context when the importer-side alias is removed.
         """
         self._cross_imports.clear()
         total_edges = 0
@@ -2547,11 +2637,13 @@ class HDDController:
             try:
                 with open(fpath) as f:
                     tree = ast.parse(f.read())
+                def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
             except Exception:
                 continue
             for stmt in ast.walk(tree):
                 if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
                     continue
+                stmt_symbols = def_names.get(id(stmt), set())
                 for alias in stmt.names:
                     if isinstance(stmt, ast.Import):
                         target_mod = alias.name.split(".")[0]
@@ -2561,9 +2653,15 @@ class HDDController:
                         target_mod = self._resolve_import_from_module(stmt, fpath)
                         source_name = alias.name
                         local_name = alias.asname or source_name
+                    local_symbols = {
+                        _coerce_scoped_name(symbol)
+                        for symbol in stmt_symbols
+                        if _symbol_name(symbol) == local_name
+                    } or {_scoped_name("", local_name)}
                     if target_mod and target_mod != importer_mod:
-                        self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, {}).setdefault(source_name, set()).add(local_name)
-                        total_edges += 1
+                        bucket = self._cross_imports.setdefault(target_mod, {}).setdefault(importer_mod, {}).setdefault(source_name, set())
+                        bucket.update(local_symbols)
+                        total_edges += len(local_symbols)
         self._invalidate_name_dependents_cache()
         self._blocker_graph_stats["cross_import_scanned_files"] = len(files_to_process)
         self._blocker_graph_stats["cross_import_edges"] = total_edges
@@ -2753,7 +2851,8 @@ class HDDController:
                             detail = f"{_symbol_display(blamed_symbol)}->{self._format_dep_symbol(dep_mod, dep_scope, dep_name)}"
                         sources.add(("dep", detail))
                 if not blamed_blockers and blamed_symbol in direct_fallback_symbols:
-                    blamed_blockers.add(blamed)
+                    bid = self._direct_blocker_id(module, blamed, scope=blamed_scope)
+                    blamed_blockers.add(bid)
                     sources.add(("hint", _symbol_display(blamed_symbol)))
                 blockers.update(blamed_blockers)
 
@@ -3146,7 +3245,13 @@ class HDDController:
         return info
 
     def _scoped_local_ref_edge_alive(
-        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+        self,
+        dependency_mod,
+        dependency_scope,
+        dependency_name,
+        dependent_mod,
+        dependent_scope,
+        dependent_name,
     ):
         if dependency_mod != dependent_mod:
             return False
@@ -3156,12 +3261,14 @@ class HDDController:
         info = self._scoped_symbols_in_file_cached(filepath)
         if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
             return False
+        if dependent_scope not in info.get("defs_by_name", {}).get(dependent_name, set()):
+            return False
         return dependency_name in info.get("refs_by_symbol", {}).get(
-            (dependency_scope, dependent_name), set()
+            (dependent_scope, dependent_name), set()
         )
 
     def _scoped_class_member_edge_alive(
-        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_scope, dependent_name
     ):
         if dependency_mod != dependent_mod or not dependency_scope:
             return False
@@ -3171,12 +3278,14 @@ class HDDController:
         info = self._scoped_symbols_in_file_cached(filepath)
         if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
             return False
+        if dependent_scope != dependency_scope:
+            return False
         return dependency_name in info.get("class_member_refs", {}).get(
-            (dependency_scope, dependent_name), set()
+            (dependent_scope, dependent_name), set()
         )
 
     def _scoped_class_attr_edge_alive(
-        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_scope, dependent_name
     ):
         if dependency_mod != dependent_mod or not dependency_scope:
             return False
@@ -3187,95 +3296,58 @@ class HDDController:
         if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
             return False
         return (dependency_scope, dependency_name) in info.get("class_attr_refs", {}).get(
-            ("", dependent_name), set()
-        ) or any(
-            (dependency_scope, dependency_name) in refs
-            for (scope, name), refs in info.get("class_attr_refs", {}).items()
-            if name == dependent_name
+            (dependent_scope, dependent_name), set()
         )
 
-    def _scoped_direct_edge_alive(self, dependency, dependent, origin_scope):
-        if origin_scope is None:
-            return self._unified_edge_still_alive(dependency, dependent)
-        edge_types = (self._name_dependent_edge_types or {}).get((dependency, dependent), set())
-        if not edge_types:
-            return self._unified_edge_still_alive(dependency, dependent)
-
-        dep_mod, dep_name = dependency
-        dependent_mod, dependent_name = dependent
-        if "static-import" in edge_types and origin_scope == "":
-            if self._unified_edge_still_alive(dependency, dependent):
-                return True
-        if "module-attr" in edge_types and origin_scope == "":
-            if self._unified_edge_still_alive(dependency, dependent):
-                return True
-        if "local-ref" in edge_types:
-            if self._scoped_local_ref_edge_alive(
-                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
-            ):
-                return True
-        if "class-member" in edge_types:
-            if self._scoped_class_member_edge_alive(
-                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
-            ):
-                return True
-        if "class-attr" in edge_types:
-            if self._scoped_class_attr_edge_alive(
-                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
-            ):
-                return True
-        if "annotation" in edge_types and origin_scope == "":
-            if self._unified_edge_still_alive(dependency, dependent):
-                return True
-        return False
-
     def _find_unified_blocker_nodes(self, module, name, origin_scope=None):
-        """Find blocker nodes in the unified dependency graph.
-
-        For each direct dependent branch, prefer the nearest live symbol.  If a
-        branch has no live symbol, use the nearest currently existing node as a
-        conservative import-time blocker.
-        """
+        """Find blocker nodes in the scope-aware unified dependency graph."""
         if not module or not name or name == "*":
             return set()
         dependents = self._get_or_build_name_dependents()
-        start = (module, name)
-        roots = set()
-        direct_deps = sorted(dependents.get(start, set()))
+        if origin_scope is not None:
+            start_nodes = {_graph_symbol(module, origin_scope, name)}
+        else:
+            fpath = self._module_to_filepath(module)
+            scopes = set()
+            if fpath:
+                scopes = self._scoped_symbols_in_file_cached(fpath).get("defs_by_name", {}).get(name, set())
+            start_nodes = {_graph_symbol(module, scope, name) for scope in scopes} or {_graph_symbol(module, "", name)}
 
-        for first in direct_deps:
-            if not self._scoped_direct_edge_alive(start, first, origin_scope):
-                continue
-            branch_roots = set()
-            first_existing = None
-            seen = set()
-            queue = [first]
-            while queue:
-                cur = queue.pop(0)
-                if cur in seen or cur == start:
+        roots = set()
+        for start in sorted(start_nodes, key=_graph_sort_key):
+            direct_deps = sorted(dependents.get(start, set()), key=_graph_sort_key)
+            for first in direct_deps:
+                if not self._unified_edge_still_alive(start, first):
                     continue
-                seen.add(cur)
-                cur_mod, cur_name = cur
-                if not self._node_currently_exists(cur_mod, cur_name):
-                    continue
-                preferred_scope = origin_scope if cur_mod == module else None
-                cur_scoped = self._scoped_dep_node(
-                    cur_mod, cur_name, preferred_scope=preferred_scope
-                )
-                if first_existing is None:
-                    first_existing = cur_scoped
-                if self._node_is_live(cur_mod, cur_name):
-                    branch_roots.add(cur_scoped)
-                    continue
-                for nxt in sorted(dependents.get(cur, set())):
-                    if nxt in seen:
+                branch_roots = set()
+                first_existing = None
+                seen = set()
+                queue = [first]
+                while queue:
+                    cur = queue.pop(0)
+                    if cur in seen or cur == start:
                         continue
-                    if self._unified_edge_still_alive(cur, nxt):
-                        queue.append(nxt)
-            if branch_roots:
-                roots.update(branch_roots)
-            elif first_existing:
-                roots.add(first_existing)
+                    seen.add(cur)
+                    cur_mod = _graph_module(cur)
+                    cur_scope = _graph_scope(cur)
+                    cur_name = _graph_name(cur)
+                    if not self._node_currently_exists(cur_mod, cur_name, scope=cur_scope):
+                        continue
+                    cur_scoped = _graph_symbol(cur_mod, cur_scope, cur_name)
+                    if first_existing is None:
+                        first_existing = cur_scoped
+                    if self._node_is_live(cur_mod, cur_name, scope=cur_scope):
+                        branch_roots.add(cur_scoped)
+                        continue
+                    for nxt in sorted(dependents.get(cur, set()), key=_graph_sort_key):
+                        if nxt in seen:
+                            continue
+                        if self._unified_edge_still_alive(cur, nxt):
+                            queue.append(nxt)
+                if branch_roots:
+                    roots.update(branch_roots)
+                elif first_existing:
+                    roots.add(first_existing)
         return roots
 
     def _get_or_build_name_dependents(self):
@@ -3325,44 +3397,62 @@ class HDDController:
         self._name_dependent_edge_types = None
         self._name_dependent_nodes = None
 
-    def _node_is_live(self, module, name):
+    def _node_is_live(self, module, name, scope=None):
         return bool(self._symbol_graph and name in self._symbol_graph.live_symbols.get(module, set()))
 
-    def _node_currently_exists(self, module, name):
+    def _node_currently_exists(self, module, name, scope=None):
         fpath = self._module_to_filepath(module)
         if not fpath:
             return False
+        if scope is not None:
+            scopes = self._scoped_symbols_in_file_cached(fpath).get("defs_by_name", {}).get(name, set())
+            if scope in scopes:
+                return True
+            if scope:
+                return False
         if self._name_defined_in_file_cached(fpath, name):
             return True
-        # Explicit import edges are collected with ast.walk(), so nested imports
-        # such as TYPE_CHECKING blocks must also count as existing bindings.
         return self._name_imported_in_file_cached(fpath, name)
 
     def _unified_edge_still_alive(self, dependency, dependent):
+        dependency = _graph_symbol(_graph_module(dependency), _graph_scope(dependency), _graph_name(dependency))
+        dependent = _graph_symbol(_graph_module(dependent), _graph_scope(dependent), _graph_name(dependent))
         edge_types = (self._name_dependent_edge_types or {}).get((dependency, dependent), set())
         if not edge_types:
             return True
-        dep_mod, dep_name = dependency
-        dependent_mod, dependent_name = dependent
+        dep_mod, dep_scope, dep_name = dependency
+        dependent_mod, dependent_scope, dependent_name = dependent
         if "static-import" in edge_types:
             alive, _ = self._static_import_edge_alive(
-                dependent_mod, dep_mod, dep_name, dependent_name
+                dependent_mod, dep_mod, dep_name, dependent_name, local_scope=dependent_scope
             )
             if alive:
                 return True
         if "local-ref" in edge_types:
-            if self._local_ref_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
-                return True
-        if "module-attr" in edge_types:
-            if self._module_attr_edge_alive(
-                dep_mod, dep_name, dependent_mod, dependent_name
+            if self._scoped_local_ref_edge_alive(
+                dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name
             ):
                 return True
+            if self._scoped_class_member_edge_alive(
+                dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name
+            ):
+                return True
+            if self._scoped_class_attr_edge_alive(
+                dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name
+            ):
+                return True
+        if "module-attr" in edge_types and dep_scope == "":
+            if self._module_attr_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+                return True
         if "class-member" in edge_types:
-            if self._class_member_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+            if self._scoped_class_member_edge_alive(
+                dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name
+            ):
                 return True
         if "class-attr" in edge_types:
-            if self._class_attr_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+            if self._scoped_class_attr_edge_alive(
+                dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name
+            ):
                 return True
         if "annotation" in edge_types:
             if self._annotation_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
@@ -3512,6 +3602,29 @@ class HDDController:
         if scope:
             return f"<dep>:{module}:{scope}.{name}"
         return f"<dep>:{module}.{name}"
+
+    def _direct_blocker_id(self, module, name, scope=None):
+        if module and scope:
+            return f"<direct>:{module}:{scope}.{name}"
+        if module:
+            return f"<direct>:{module}.{name}"
+        return f"<direct>:{name}"
+
+    def _parse_scoped_blocker_full(self, blocker, prefix):
+        payload = blocker[len(prefix):]
+        if ":" in payload:
+            module, rest = payload.split(":", 1)
+            parts = rest.rsplit(".", 1)
+            if len(parts) != 2:
+                return None, None, None
+            return module, parts[0], parts[1]
+        parts = payload.rsplit(".", 1)
+        if len(parts) == 2:
+            return parts[0], None, parts[1]
+        return None, None, payload or None
+
+    def _parse_direct_blocker_full(self, blocker):
+        return self._parse_scoped_blocker_full(blocker, "<direct>:")
 
     def _parse_dep_blocker_full(self, blocker):
         payload = blocker[len("<dep>:"):]
@@ -3666,6 +3779,22 @@ class HDDController:
                 return True, f"{blocker} still on disk"
             return False, f"{blocker}(removed from {mod})"
 
+        if blocker.startswith("<direct>:"):
+            mod, blocker_scope, sname = self._parse_direct_blocker_full(blocker)
+            if not sname:
+                return False, f"{blocker}(invalid direct blocker)"
+            fpath = self._module_to_filepath(mod) if mod else entry_filepath
+            if not fpath:
+                return False, f"{blocker}(no entry file)"
+            if blocker_scope is not None:
+                if self._node_currently_exists(mod, sname, scope=blocker_scope):
+                    return True, f"{blocker} still present"
+                return False, f"{blocker}(removed from {mod}.{blocker_scope})"
+            if (self._name_defined_in_file_cached(fpath, sname)
+                    or self._name_imported_in_file_cached(fpath, sname)):
+                return True, f"{blocker} still present"
+            return False, f"{blocker}(removed)"
+
         # Legacy support for older in-memory entries/tests; new blocker builds
         # produce <dep>: ids instead.
         if blocker.startswith("<live>:"):
@@ -3745,6 +3874,8 @@ class HDDController:
             return blocker
         if blocker.startswith("<static-import>:"):
             return self._static_import_wake_key(blocker)
+        if blocker.startswith("<direct>:"):
+            return blocker
         if blocker.startswith("<cycle>:"):
             return blocker
         if blocker and not blocker.startswith("<") and entry_filepath:
@@ -3752,48 +3883,65 @@ class HDDController:
             return f"{module}.{blocker}" if module else blocker
         return None
 
-    def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name):
+    def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name, local_scope=None):
         fpath = self._module_to_filepath(importer_mod)
         if not fpath or not os.path.exists(fpath):
             return False, f"file removed: {fpath}"
-        edge = (target_mod, source_name, local_name)
-        if edge in self._import_edges_in_file_cached(fpath):
+        edge = (target_mod, source_name, local_scope or "", local_name)
+        legacy_edge = (target_mod, source_name, local_name)
+        edges = self._import_edges_in_file_cached(fpath)
+        if edge in edges or legacy_edge in edges:
             return True, (
-                f"'{local_name}' still imported from {target_mod}.{source_name} "
+                f"'{_symbol_display((local_scope or '', local_name))}' still imported from {target_mod}.{source_name} "
                 f"by {os.path.basename(fpath)}"
             )
         return False, (
-            f"'{local_name}' no longer imported from {target_mod}.{source_name} "
+            f"'{_symbol_display((local_scope or '', local_name))}' no longer imported from {target_mod}.{source_name} "
             f"by {os.path.basename(fpath)}"
         )
 
     def _import_edges_in_file_cached(self, filepath):
-        """Return exact import edges as (target_module, source_name, local_name)."""
+        """Return exact import edges as (target_module, source_name, local_scope, local_name)."""
         if not filepath or not os.path.exists(filepath):
             return set()
         if filepath not in self._import_edge_cache:
             try:
                 with open(filepath) as f:
                     tree = ast.parse(f.read())
+                def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
             except Exception:
                 self._import_edge_cache[filepath] = set()
                 return set()
             edges = set()
             for stmt in ast.walk(tree):
                 if isinstance(stmt, ast.Import):
+                    stmt_symbols = def_names.get(id(stmt), set())
                     for alias in stmt.names:
                         target_mod = alias.name.split(".")[0]
                         source_name = target_mod
                         local_name = alias.asname or source_name
-                        edges.add((target_mod, source_name, local_name))
+                        local_symbols = {
+                            _coerce_scoped_name(symbol)
+                            for symbol in stmt_symbols
+                            if _symbol_name(symbol) == local_name
+                        } or {_scoped_name("", local_name)}
+                        for local_scope, local_name_ in local_symbols:
+                            edges.add((target_mod, source_name, local_scope, local_name_))
                 elif isinstance(stmt, ast.ImportFrom):
                     target_mod = self._resolve_import_from_module(stmt, filepath)
                     if not target_mod:
                         continue
+                    stmt_symbols = def_names.get(id(stmt), set())
                     for alias in stmt.names:
                         source_name = alias.name
                         local_name = alias.asname or source_name
-                        edges.add((target_mod, source_name, local_name))
+                        local_symbols = {
+                            _coerce_scoped_name(symbol)
+                            for symbol in stmt_symbols
+                            if _symbol_name(symbol) == local_name
+                        } or {_scoped_name("", local_name)}
+                        for local_scope, local_name_ in local_symbols:
+                            edges.add((target_mod, source_name, local_scope, local_name_))
             self._import_edge_cache[filepath] = edges
         return self._import_edge_cache[filepath]
 
@@ -4034,9 +4182,11 @@ class HDDController:
             if removed_scope:
                 keys.append(f"{module}:{removed_scope}.{removed_name}")
                 keys.append(self._dep_blocker_id(module, removed_name, scope=removed_scope))
+                keys.append(self._direct_blocker_id(module, removed_name, scope=removed_scope))
             keys.extend([
                 f"{module}.{removed_name}",
                 self._dep_blocker_id(module, removed_name),
+                self._direct_blocker_id(module, removed_name),
                 f"<live>:{module}.{removed_name}",
                 f"<static-import>:{module}.{removed_name}",
                 f"<cycle>:{module}",
@@ -4045,6 +4195,7 @@ class HDDController:
             keys.extend([
                 removed_name,
                 f"<dep>:{removed_name}",
+                self._direct_blocker_id(None, removed_name),
                 f"<live>:{removed_name}",
                 f"<static-import>:{removed_name}",
                 f"<cycle>:{module}",

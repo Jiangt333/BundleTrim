@@ -128,12 +128,12 @@ class Wrapper:
     }
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
-    assert ("consumer", "provider_version") in dependents[
-        ("provider", "__version__")
+    assert ("consumer", "", "provider_version") in dependents[
+        ("provider", "", "__version__")
     ]
-    assert ("consumer", "convert") in dependents[("provider", "asarray")]
+    assert ("consumer", "", "convert") in dependents[("provider", "", "asarray")]
     assert edge_types[
-        (("provider", "__version__"), ("consumer", "provider_version"))
+        (("provider", "", "__version__"), ("consumer", "", "provider_version"))
     ] == {"module-attr"}
 
 
@@ -184,16 +184,16 @@ class Series:
     }
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
-    assert ("pandas.core.series", "Series") in dependents[
-        ("pandas.core.common", "require_length_match")
+    assert ("pandas.core.series", "", "Series") in dependents[
+        ("pandas.core.common", "", "require_length_match")
     ]
-    assert ("pandas.core.series", "Series") in dependents[
-        ("pandas.compat.numpy.function", "validate_func")
+    assert ("pandas.core.series", "", "Series") in dependents[
+        ("pandas.compat.numpy.function", "", "validate_func")
     ]
     assert edge_types[
         (
-            ("pandas.core.common", "require_length_match"),
-            ("pandas.core.series", "Series"),
+            ("pandas.core.common", "", "require_length_match"),
+            ("pandas.core.series", "", "Series"),
         )
     ] == {"module-attr"}
 
@@ -424,15 +424,14 @@ def side():
             primary_name="primary",
             direct_fallback_names=hinted - {"primary"},
         )
-        assert blockers == {"side"}
+        assert blockers == {"<direct>:provider.side"}
         assert ctrl._blockers_still_alive(
             "primary", blockers, entry_filepath=str(provider_init)
         )[0]
 
-        cache_key = (str(provider_init), "primary")
+        cache_key = (str(provider_init), "", "primary")
         ctrl._cache_failure_entry(cache_key, blockers, str(provider_init), epoch=0)
-        assert cache_key in ctrl._blocked_by["side"]
-        assert cache_key in ctrl._blocked_by["provider.side"]
+        assert cache_key in ctrl._blocked_by["<direct>:provider.side"]
 
         _write(provider_init, "def primary():\n    return 1\n")
         ctrl._invalidate_source_caches(str(provider_init))
