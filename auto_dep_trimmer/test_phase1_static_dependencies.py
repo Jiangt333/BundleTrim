@@ -320,7 +320,7 @@ def side():
             {"primary", "side"},
             "RuntimeError: failed",
         )
-        assert blame == {"primary", "side"}
+        assert blame == {("", "primary"), ("", "side")}
         blockers, origins = ctrl._build_blockers_for_names(
             blame,
             str(provider_init),
@@ -329,7 +329,7 @@ def side():
             return_origins=True,
         )
         assert blockers == {"<dep>:consumer.side"}
-        assert origins == {"<dep>:consumer.side": {("provider", "side")}}
+        assert origins == {"<dep>:consumer.side": {("provider", "", "side")}}
         assert ctrl._blockers_still_alive(
             "primary", blockers, entry_filepath=str(provider_init)
         )[0] is False
@@ -357,7 +357,7 @@ def side():
         assert woke == set()
         assert cache_key not in ctrl._failure_entries
         assert str(provider_init) in ctrl._dirty_files
-        assert ctrl._woke_names.get(str(provider_init)) == {"primary"}
+        assert ctrl._woke_names.get(str(provider_init)) == {("", "primary")}
 
         hinted, narrowed = ctrl._blame_names_for_failed_trial(
             "primary",
@@ -368,7 +368,7 @@ def side():
             return_hint_narrowed=True,
         )
         assert narrowed is True
-        assert hinted == {"side"}
+        assert hinted == {("", "side")}
     finally:
         ctrl.cleanup()
 
@@ -415,7 +415,7 @@ def side():
             return_hint_narrowed=True,
         )
         assert narrowed is True
-        assert hinted == {"side"}
+        assert hinted == {("", "side")}
 
         blockers = ctrl._build_blockers_for_names(
             hinted,
@@ -437,7 +437,7 @@ def side():
         _write(provider_init, "def primary():\n    return 1\n")
         ctrl._invalidate_source_caches(str(provider_init))
         woke = ctrl._wake_up_blocked("provider", "side", current_filepath=str(provider_init))
-        assert woke == {"primary"}
+        assert woke == {("", "primary")}
         assert cache_key not in ctrl._failure_entries
     finally:
         ctrl.cleanup()
@@ -538,7 +538,7 @@ class OpsMixin:
             str(mod_py),
             "AttributeError: 'OpsMixin' object has no attribute '_arith_method'",
         )
-        assert blockers == {"<dep>:pkg.ops.__pow__"}
+        assert blockers == {"<dep>:pkg.ops:OpsMixin.__pow__"}
         assert ctrl.get_blocker_attribution_stats()["graph"]["class_member_edges"] == 1
         assert ctrl._class_member_edge_alive("pkg.ops", "_arith_method", "pkg.ops", "__pow__")
 
@@ -586,7 +586,7 @@ class Categorical:
             str(mod_py),
             "AttributeError: 'Categorical' object has no attribute '_codes'",
         )
-        assert blockers == {"<dep>:pkg.categorical.codes"}
+        assert blockers == {"<dep>:pkg.categorical:Categorical.codes"}
     finally:
         ctrl.cleanup()
 
@@ -761,3 +761,70 @@ def test_blocker_attribution_report_shape(tmp_path):
     ctrl._write_blocker_attribution_report()
     report_path = tmp_path / "blocker_attribution_stats.json"
     assert json.loads(report_path.read_text(encoding="utf-8")) == expected
+
+def test_scope_aware_origin_filters_same_module_same_name_class_members(tmp_path):
+    provider = tmp_path / "provider"
+    target = tmp_path / "lambda.py"
+    provider_init = provider / "__init__.py"
+    _write(
+        provider_init,
+        """
+class A:
+    def shift(self):
+        return 1
+
+    def use_a(self):
+        return self.shift()
+
+class B:
+    def shift(self):
+        return 2
+
+    def use_b(self):
+        return self.shift()
+""",
+    )
+    _write(target, "def handler(event, context):\n    return 'ok'\n")
+
+    graph = LibrarySymbolGraph(
+        [str(provider)],
+        covered_lines_map={},
+        target_usage={},
+    )
+    ctrl = HDDController(
+        str(target),
+        [str(provider)],
+        symbol_graph=graph,
+        strategy="aggressive",
+    )
+    try:
+        ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
+        a_blockers = ctrl._current_dep_blocker_ids_for_subject(
+            "provider", "shift", origin_scope="A"
+        )
+        b_blockers = ctrl._current_dep_blocker_ids_for_subject(
+            "provider", "shift", origin_scope="B"
+        )
+
+        assert a_blockers == {"<dep>:provider:A.use_a"}
+        assert b_blockers == {"<dep>:provider:B.use_b"}
+
+        alive, reason = ctrl._blockers_still_alive(
+            "primary",
+            {"<dep>:provider:A.use_a"},
+            entry_filepath=str(provider_init),
+            blocker_origins={"<dep>:provider:A.use_a": {("provider", "A", "shift")}},
+        )
+        assert alive is True
+        assert "provider.A.shift" in reason
+
+        alive, reason = ctrl._blockers_still_alive(
+            "primary",
+            {"<dep>:provider:B.use_b"},
+            entry_filepath=str(provider_init),
+            blocker_origins={"<dep>:provider:B.use_b": {("provider", "A", "shift")}},
+        )
+        assert alive is False
+        assert "provider.A.shift" in reason
+    finally:
+        ctrl.cleanup()

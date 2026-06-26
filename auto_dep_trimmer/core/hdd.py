@@ -57,6 +57,92 @@ def _names_defined_by_stmt(node):
     return out
 
 
+
+
+def _is_scoped_name(value):
+    return isinstance(value, tuple) and len(value) == 2
+
+
+def _scoped_name(scope, name):
+    return ((scope or ""), name)
+
+
+def _coerce_scoped_name(value):
+    if _is_scoped_name(value):
+        return (value[0] or "", value[1])
+    return ("", value)
+
+
+def _symbol_scope(value):
+    return _coerce_scoped_name(value)[0]
+
+
+def _symbol_name(value):
+    return _coerce_scoped_name(value)[1]
+
+
+def _symbol_display(value):
+    scope, name = _coerce_scoped_name(value)
+    return f"{scope}.{name}" if scope else str(name)
+
+
+def _symbol_sort_key(value):
+    scope, name = _coerce_scoped_name(value)
+    return (str(scope), str(name))
+
+
+def _symbol_names(values):
+    return {_symbol_name(value) for value in (values or set())}
+
+
+def _scope_label(scope_parts):
+    return ".".join(scope_parts) if scope_parts else ""
+
+
+def _failure_cache_key(filepath, stmt, symbol):
+    name = _symbol_name(symbol)
+    if name == "*" and isinstance(stmt, ast.ImportFrom):
+        return _star_cache_key(filepath, stmt)
+    return (filepath, _symbol_scope(symbol), name)
+
+
+def _cache_key_filepath(cache_key):
+    return cache_key[0] if cache_key else None
+
+
+def _cache_key_is_star(cache_key):
+    return isinstance(cache_key, tuple) and len(cache_key) >= 2 and cache_key[1] == "*"
+
+
+def _cache_key_scope(cache_key):
+    if not isinstance(cache_key, tuple):
+        return ""
+    if _cache_key_is_star(cache_key):
+        return ""
+    if len(cache_key) >= 3:
+        return cache_key[1] or ""
+    return ""
+
+
+def _cache_key_name(cache_key):
+    if not isinstance(cache_key, tuple):
+        return "?"
+    if _cache_key_is_star(cache_key):
+        return "*"
+    if len(cache_key) >= 3:
+        return cache_key[2]
+    if len(cache_key) >= 2:
+        return cache_key[1]
+    return "?"
+
+
+def _cache_key_symbol(cache_key):
+    return (_cache_key_scope(cache_key), _cache_key_name(cache_key))
+
+
+def _cache_key_display(cache_key):
+    return _symbol_display(_cache_key_symbol(cache_key))
+
 def _star_cache_key(filepath, stmt):
     """Build a unique, stable cache_key for an ``from X import *`` statement.
 
@@ -69,53 +155,76 @@ def _star_cache_key(filepath, stmt):
 
 def _build_unified_def_use(tree):
     """
-    Build a unified cross-scope def-use map spanning ALL nesting levels.
-
-    Tracks all statements at every level (tree.body + compound block internals),
-    excluding FunctionDef/AsyncFunctionDef bodies (not executed at import time).
+    Build a scope-aware cross-scope def-use map spanning import-executed statements.
 
     Returns:
-      def_names: dict[int, set[str]]   -- stmt id() -> names defined
-      use_stmts: dict[str, set[int]]   -- name -> set of stmt ids that reference it
-      stmt_location: dict[int, tuple]  -- stmt id() -> (parent_list, index)
-      all_stmts: dict[int, ast.AST]    -- stmt id() -> node
-      class_body_sids: set[int]        -- stmt ids inside ClassDef bodies
+      def_names: dict[int, set[(scope, name)]]
+      use_stmts: dict[(scope, name), set[int]]
+      stmt_location: dict[int, tuple]
+      all_stmts: dict[int, ast.AST]
+      class_body_sids: set[int]
     """
     parent_map = _build_parent_map(tree)
 
-    # Collect all tracked statements and their locations
     all_stmts = {}
     stmt_location = {}
     stmt_id_set = set()
     class_body_sids = set()
+    stmt_scopes = {}
+    class_scopes_by_name = {}
 
-    def _collect(stmt_list, inside_class=False):
+    def _collect(stmt_list, scope_parts=(), inside_class=False):
+        scope = _scope_label(scope_parts)
         for i, stmt in enumerate(stmt_list):
             sid = id(stmt)
             all_stmts[sid] = stmt
             stmt_location[sid] = (stmt_list, i)
             stmt_id_set.add(sid)
+            stmt_scopes[sid] = scope
             if inside_class:
                 class_body_sids.add(sid)
+            if isinstance(stmt, ast.ClassDef):
+                class_scope = _scope_label(scope_parts + (stmt.name,))
+                class_scopes_by_name.setdefault(stmt.name, set()).add(class_scope)
             for child_list in _get_import_executing_child_lists(stmt):
                 is_class_body = isinstance(stmt, ast.ClassDef) and child_list is stmt.body
-                _collect(child_list, inside_class=inside_class or is_class_body)
+                child_scope_parts = scope_parts + (stmt.name,) if is_class_body else scope_parts
+                _collect(
+                    child_list,
+                    scope_parts=child_scope_parts,
+                    inside_class=inside_class or is_class_body,
+                )
 
     _collect(tree.body)
 
-    # Build def_names
     def_names = {}
+    raw_def_names = {}
+    defined_symbols = set()
     for sid, stmt in all_stmts.items():
-        names = _names_defined_by_stmt(stmt)
-        if names:
-            def_names[sid] = names
+        scope = stmt_scopes.get(sid, "")
+        raw_names = _names_defined_by_stmt(stmt)
+        if not raw_names:
+            continue
+        raw_def_names[sid] = raw_names
+        scoped = {_scoped_name(scope, name) for name in raw_names}
+        def_names[sid] = scoped
+        defined_symbols.update(scoped)
 
-    # Build use_stmts
+    def resolve_ref(name, scope):
+        if not name:
+            return _scoped_name(scope, name)
+        parts = [part for part in (scope or "").split(".") if part]
+        for idx in range(len(parts), -1, -1):
+            candidate_scope = ".".join(parts[:idx])
+            candidate = _scoped_name(candidate_scope, name)
+            if candidate in defined_symbols:
+                return candidate
+        return _scoped_name(scope, name)
+
     use_stmts = {}
 
     class UseCollector(ast.NodeVisitor):
         def _enclosing_tracked(self, node):
-            """Find the nearest tracked statement containing this node."""
             current = node
             while current is not None:
                 if id(current) in stmt_id_set:
@@ -123,33 +232,41 @@ def _build_unified_def_use(tree):
                 current = parent_map.get(current)
             return None
 
+        def _note_use(self, symbol, enclosing):
+            if enclosing is not None:
+                use_stmts.setdefault(symbol, set()).add(id(enclosing))
+
         def visit_Name(self, node):
             if isinstance(node.ctx, (ast.Load, ast.Del)):
                 enclosing = self._enclosing_tracked(node)
                 if enclosing is not None:
-                    use_stmts.setdefault(node.id, set()).add(id(enclosing))
+                    scope = stmt_scopes.get(id(enclosing), "")
+                    self._note_use(resolve_ref(node.id, scope), enclosing)
             self.generic_visit(node)
 
         def visit_Attribute(self, node):
-            # Walk down the attribute chain to find the root Name and collect
-            # all intermediate attr names.  This ensures that class members
-            # accessed via chained attributes (e.g. DisplayModes.stdout.value)
-            # are tracked as dependencies, not just the root Name.
             chain = []
             cur = node
             while isinstance(cur, ast.Attribute):
                 chain.append(cur.attr)
                 cur = cur.value
-            if isinstance(cur, ast.Name):
-                enclosing = self._enclosing_tracked(node)
-                if enclosing is not None:
-                    use_stmts.setdefault(cur.id, set()).add(id(enclosing))
-                    for attr_name in chain:
-                        use_stmts.setdefault(attr_name, set()).add(id(enclosing))
+            enclosing = self._enclosing_tracked(node)
+            scope = stmt_scopes.get(id(enclosing), "") if enclosing is not None else ""
+            if isinstance(cur, ast.Name) and enclosing is not None:
+                self._note_use(resolve_ref(cur.id, scope), enclosing)
+                for attr_name in chain:
+                    noted = False
+                    for class_scope in class_scopes_by_name.get(cur.id, set()):
+                        candidate = _scoped_name(class_scope, attr_name)
+                        if candidate in defined_symbols:
+                            self._note_use(candidate, enclosing)
+                            noted = True
+                    candidate = resolve_ref(attr_name, scope)
+                    if candidate in defined_symbols or not noted:
+                        self._note_use(candidate, enclosing)
             self.generic_visit(node)
 
         def visit_Constant(self, node):
-            """Treat string constants inside __all__ as name references."""
             if isinstance(node.value, str):
                 parent = parent_map.get(node)
                 if isinstance(parent, (ast.List, ast.Tuple)):
@@ -168,13 +285,13 @@ def _build_unified_def_use(tree):
                         if is_all:
                             enclosing = self._enclosing_tracked(node)
                             if enclosing is not None:
-                                use_stmts.setdefault(node.value, set()).add(id(enclosing))
+                                scope = stmt_scopes.get(id(enclosing), "")
+                                self._note_use(resolve_ref(node.value, scope), enclosing)
             self.generic_visit(node)
 
     collector = UseCollector()
     collector.visit(tree)
     return def_names, use_stmts, stmt_location, all_stmts, class_body_sids
-
 
 def _collect_tracked_stmts_ordered(tree):
     """Collect all tracked statements in DFS tree-order (front-to-back)."""
@@ -210,22 +327,20 @@ def _compute_bundle(def_names, use_stmts, stmt_id):
 
 def _compute_name_bundle(name, def_names, use_stmts):
     """
-    Compute the transitive closure of stmts that depend on a specific name.
+    Compute transitive closure for a scoped symbol.
 
-    Starting from 'name', follow use_stmts to find all stmts that reference it,
-    then collect names defined by those stmts, and repeat.
-
-    Returns (bundle_stmts: set[int], bundle_names: set[str]) where:
-    - bundle_stmts: all stmt ids that transitively USE the name or its dependents
-    - bundle_names: all names transitively involved (including the starting name)
+    ``name`` may be either legacy bare name or ``(scope, name)``.  New HDD
+    callers pass scoped symbols so same-named definitions in different class
+    bodies do not share a bundle.
     """
+    start_symbol = _coerce_scoped_name(name)
     bundle_stmts = set()
-    bundle_names = {name}
+    bundle_names = {start_symbol}
     changed = True
     while changed:
         changed = False
-        for n in list(bundle_names):
-            for sid in use_stmts.get(n, set()):
+        for symbol in list(bundle_names):
+            for sid in use_stmts.get(symbol, set()):
                 if sid not in bundle_stmts:
                     bundle_stmts.add(sid)
                     new_names = def_names.get(sid, set()) - bundle_names
@@ -234,47 +349,26 @@ def _compute_name_bundle(name, def_names, use_stmts):
                         changed = True
     return bundle_stmts, bundle_names
 
-
 def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                                 def_names, stmt_location, all_stmts,
                                 target_sid=None, class_body_sids=None,
                                 allow_class_body_non_import=False):
-    """
-    Apply per-name bundle removal via direct stmt_location lookup (single pass).
+    """Apply a scoped per-symbol bundle removal."""
+    bundle_symbols = {_coerce_scoped_name(symbol) for symbol in (bundle_names or set())}
+    bundle_raw_names = _symbol_names(bundle_symbols)
 
-    For each affected stmt, determined by its role in the dependency:
-      - "user" stmts (bundle_stmts): reference removed names → must neutralize
-        to avoid NameError.  Single-name assignments become ``x = None`` (keeps
-        the name defined as a safety net); __all__ gets string-filtered instead
-        of wholesale removal; everything else becomes ``pass``.
-      - "definer" stmts (define names in bundle_names but not in bundle_stmts):
-        only the unnecessary name is stripped — e.g. one alias removed from an
-        import — so the rest of the statement is preserved.
-
-    target_sid: when removing '*', only the specific import statement identified
-    by this sid is treated as the definer; other import * statements in the same
-    file that also define '*' are NOT collected as definers.  This prevents
-    accidentally turning all ``from .x import *`` into pass at once.
-
-    The two sets are disjoint by construction, so a single loop suffices.
-
-    Returns True if the tree was actually modified, False if no-op.
-    """
-    # --- 划分角色：使用者 vs 定义者 ---
-    # user_sids: 引用了被移除名字的 stmt（在 bundle_stmts 中），
-    #   留着会 NameError，必须替换为安全占位符（pass / x = None）。
-    # definer_sids: 定义了被移除名字、但本身不在 bundle_stmts 中的 stmt，
-    #   只需去掉特定的 alias/名字，语句其余部分保留。
     user_sids = set(bundle_stmts)
     definer_sids = set()
-    for name in bundle_names:
-        for sid, names in def_names.items():
-            if name in names and sid not in user_sids:
-                # When removing '*', only target the specific import statement
-                # — do NOT collect every import * in the file as a definer.
-                if name == "*" and target_sid is not None and sid != target_sid:
-                    continue
-                definer_sids.add(sid)
+    for sid, names in def_names.items():
+        if sid in user_sids:
+            continue
+        for symbol in names:
+            if symbol not in bundle_symbols:
+                continue
+            if _symbol_name(symbol) == "*" and target_sid is not None and sid != target_sid:
+                continue
+            definer_sids.add(sid)
+            break
 
     all_target_sids = user_sids | definer_sids
     modified = False
@@ -292,14 +386,13 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
         if id(stmt) != sid:
             continue
 
+        stmt_def_symbols = def_names.get(sid, set())
+        stmt_remove_symbols = stmt_def_symbols & bundle_symbols
+        stmt_remove_names = _symbol_names(stmt_remove_symbols)
+
         if sid in user_sids:
-            # ── 使用者：整句替换为安全占位符 ──
-            # __all__ 特殊处理：只过滤被移除的字符串，保留其余条目
-            # 其他语句：_replace_stmt_with_safe_placeholder 处理
-            #   单变量赋值 a = b → a = None（保留变量名防止 NameError）
-            #   其他（def/class/import/expr）→ pass
-            if _is_all_stmt(stmt) and bundle_names:
-                filtered = _filter_all_strings(stmt, bundle_names)
+            if _is_all_stmt(stmt) and bundle_raw_names:
+                filtered = _filter_all_strings(stmt, bundle_raw_names)
                 if filtered is not None:
                     parent_list[idx] = filtered
                 else:
@@ -309,36 +402,29 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
             modified = True
 
         else:
-            # ── 定义者：只去掉多余的名字，保留语句其余部分 ──
-            # import os, sys → 去掉 os 后变成 import sys（原地修改）
-            # 如果去掉后没有 alias 剩余 → 整句变 pass
             if isinstance(stmt, ast.Import):
                 keep = [a for a in stmt.names
-                        if (a.asname or a.name.split(".")[0]) not in bundle_names]
+                        if (a.asname or a.name.split(".")[0]) not in stmt_remove_names]
                 if keep:
-                    stmt.names[:] = keep  # in-place, id() stable
+                    stmt.names[:] = keep
                 else:
                     parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
             elif isinstance(stmt, ast.ImportFrom):
                 keep = [a for a in stmt.names
-                        if (a.asname or a.name) not in bundle_names]
+                        if (a.asname or a.name) not in stmt_remove_names]
                 if keep:
-                    stmt.names[:] = keep  # in-place, id() stable
+                    stmt.names[:] = keep
                 else:
                     parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                 modified = True
             else:
-                # Assign / ClassDef / FunctionDef：仅当该 stmt 定义的所有名字
-                # 都在 bundle_names 中时才整句替换，否则跳过（无法部分移除）
-                stmt_def_names = def_names.get(sid, set())
-                if stmt_def_names <= bundle_names:
+                if stmt_def_symbols and stmt_def_symbols <= bundle_symbols:
                     parent_list[idx] = _replace_stmt_with_safe_placeholder(stmt)
                     modified = True
 
     ast.fix_missing_locations(tree)
     return modified
-
 
 def _is_placeholder_stmt(node):
     """True if node is already a safe placeholder (Pass or x = None)."""
@@ -699,6 +785,7 @@ class HDDController:
         self._class_member_ref_cache: dict[str, dict] = {} # filepath→{defined name: {member names}}
         self._class_attr_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {member names}}
         self._annotation_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {annotation deps}}
+        self._scoped_symbol_cache: dict[str, dict] = {}     # filepath→scope-aware import-time defs/refs
         self._blocker_attribution_seen = {
             "dep": set(),
             "cycle": set(),
@@ -1630,9 +1717,11 @@ class HDDController:
         re-scans for newly-unblocked bundle=0 import aliases after each success.
         Does NOT re-run the full while-made-progress loop over all candidates.
         """
+        woke_symbols = {_coerce_scoped_name(symbol) for symbol in woke_names}
         self.logger.info(
-            f"[DA-HDD-FAST] Retrying {len(woke_names)} woke names in "
-            f"{os.path.basename(filepath)}: {', '.join(sorted(woke_names))}"
+            f"[DA-HDD-FAST] Retrying {len(woke_symbols)} woke names in "
+            f"{os.path.basename(filepath)}: "
+            f"{', '.join(_symbol_display(s) for s in sorted(woke_symbols, key=_symbol_sort_key))}"
         )
         try:
             with open(filepath, "r") as f:
@@ -1649,11 +1738,12 @@ class HDDController:
             return
 
         made_progress = False
-        retry_queue = set(woke_names)
+        retry_queue = set(woke_symbols)
 
         while retry_queue:
-            name = min(retry_queue)
-            retry_queue.remove(name)
+            symbol = min(retry_queue, key=_symbol_sort_key)
+            retry_queue.remove(symbol)
+            name = _symbol_name(symbol)
 
             skip_reason = self._should_skip_candidate_name(filepath, name)
             if skip_reason:
@@ -1666,7 +1756,7 @@ class HDDController:
             # Find defining stmt for this name
             defining_sid = None
             for sid, names in def_names.items():
-                if name in names:
+                if symbol in names:
                     defining_sid = sid
                     break
             if defining_sid is None:
@@ -1691,14 +1781,14 @@ class HDDController:
             if name == "*" and isinstance(stmt, ast.ImportFrom):
                 exports = self._candidate_exports_for_star_import(stmt, filepath)
                 merged_stmts = set()
-                merged_names = {"*"}
+                merged_names = {_scoped_name("", "*")}
                 for exp_name in exports:
-                    b_s, b_n = _compute_name_bundle(exp_name, def_names, use_stmts)
+                    b_s, b_n = _compute_name_bundle(_scoped_name("", exp_name), def_names, use_stmts)
                     merged_stmts |= b_s
                     merged_names |= b_n
                 bundle_stmts, bundle_names = merged_stmts, merged_names
             else:
-                bundle_stmts, bundle_names = _compute_name_bundle(name, def_names, use_stmts)
+                bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
 
             if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
                 continue
@@ -1733,7 +1823,7 @@ class HDDController:
             # Apply and test
             before_defs_for_wake = self._defined_names_for_wake(tree)
             actually_modified = _apply_name_bundle_removal(
-                tree, name, bundle_stmts, bundle_names,
+                tree, symbol, bundle_stmts, bundle_names,
                 def_names, stmt_location, all_stmts,
                 target_sid=defining_sid, class_body_sids=class_body_sids,
                 allow_class_body_non_import=self._allow_class_body_method_dd(filepath)
@@ -1761,8 +1851,8 @@ class HDDController:
                 )
                 if local_woke:
                     retry_queue.update(
-                        n for n in local_woke
-                        if n not in {"__all__", "*"} and n != name
+                        s for s in local_woke
+                        if _symbol_name(s) not in {"__all__", "*"} and s != symbol
                     )
 
                 # Re-scan for newly-unblocked bundle=0 import aliases
@@ -1779,7 +1869,7 @@ class HDDController:
                     if not isinstance(stmt_, (ast.Import, ast.ImportFrom)):
                         continue
                     for n_ in names_:
-                        if n_ == "__all__" or n_ in retry_queue:
+                        if _symbol_name(n_) == "__all__" or n_ in retry_queue:
                             continue
                         b_s, _ = _compute_name_bundle(n_, def_names, use_stmts)
                         if len(b_s) == 0:
@@ -1790,7 +1880,7 @@ class HDDController:
                 # pre-deletion source state.
                 if wrote_trial:
                     blame_names, hint_narrowed = self._blame_names_for_failed_trial(
-                        name,
+                        symbol,
                         before_defs_for_wake,
                         tree,
                         bundle_names,
@@ -1798,7 +1888,7 @@ class HDDController:
                         return_hint_narrowed=True,
                     )
                 else:
-                    blame_names = {name} if name else set()
+                    blame_names = {symbol} if name else set()
                     hint_narrowed = False
                 # Rollback
                 for s, (pl, idx, orig) in saved.items():
@@ -1817,19 +1907,16 @@ class HDDController:
                     and self._is_recursion_risk_failure()
                 ):
                     self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
-                direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
+                direct_fallback_names = (set(blame_names) - {symbol}) if hint_narrowed else set()
                 blockers, blocker_origins = self._build_blockers_for_names(
                     blame_names,
                     filepath,
                     self._last_oracle_error or "",
-                    primary_name=name,
+                    primary_name=symbol,
                     direct_fallback_names=direct_fallback_names,
                     return_origins=True,
                 )
-                if name == "*" and isinstance(stmt, ast.ImportFrom):
-                    ck = _star_cache_key(filepath, stmt)
-                else:
-                    ck = (filepath, name)
+                ck = _failure_cache_key(filepath, stmt, symbol)
                 self._cache_failure_entry(
                     ck,
                     blockers,
@@ -1909,7 +1996,8 @@ class HDDController:
                 names_defined = def_names.get(sid, set())
                 if not names_defined:
                     continue
-                for name in sorted(names_defined):
+                for symbol in sorted(names_defined, key=_symbol_sort_key):
+                    name = _symbol_name(symbol)
                     if name == "__all__":
                         continue
                     if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
@@ -1930,27 +2018,27 @@ class HDDController:
                         # is referenced (it never is).
                         exports = self._candidate_exports_for_star_import(stmt, filepath)
                         merged_stmts = set()
-                        merged_names = {"*"}
+                        merged_names = {_scoped_name("", "*")}
                         for exp_name in exports:
-                            b_s, b_n = _compute_name_bundle(exp_name, def_names, use_stmts)
+                            b_s, b_n = _compute_name_bundle(_scoped_name("", exp_name), def_names, use_stmts)
                             merged_stmts |= b_s
                             merged_names |= b_n
-                        candidates.append((name, sid, merged_stmts, merged_names, stmt))
+                        candidates.append((symbol, name, sid, merged_stmts, merged_names, stmt))
                     else:
                         bundle_stmts, bundle_names = _compute_name_bundle(
-                            name, def_names, use_stmts
+                            symbol, def_names, use_stmts
                         )
-                        candidates.append((name, sid, bundle_stmts, bundle_names, stmt))
+                        candidates.append((symbol, name, sid, bundle_stmts, bundle_names, stmt))
 
             # Sort by bundle size ascending
-            candidates.sort(key=lambda x: len(x[2]))
+            candidates.sort(key=lambda x: len(x[3]))
 
             skipped_large = 0
             dirty_sids = set()                              # stmts fully replaced this round
-            removed_aliases: set[tuple[str, int]] = set()   # (name, import_sid) removed this round
-            for name, sid, bundle_stmts, bundle_names, stmt in candidates:
+            removed_aliases: set[tuple[tuple, int]] = set()  # (scoped symbol, import_sid) removed this round
+            for symbol, name, sid, bundle_stmts, bundle_names, stmt in candidates:
                 # Per-alias: skip if this exact alias already removed this round
-                if (name, sid) in removed_aliases:
+                if (symbol, sid) in removed_aliases:
                     continue
                 # Skip if defining stmt was fully replaced this round
                 if sid in dirty_sids:
@@ -1999,10 +2087,7 @@ class HDDController:
                 # so its removability depends on whether other names have been
                 # removed first.  Let it retry each round.
                 # Blocker-based cache: skip if blockers still alive
-                if name == "*" and isinstance(stmt, ast.ImportFrom):
-                    cache_key = _star_cache_key(filepath, stmt)
-                else:
-                    cache_key = (filepath, name)
+                cache_key = _failure_cache_key(filepath, stmt, symbol)
                 entry = self._failure_entries.get(cache_key)
                 if entry is not None:
                     if self._cached_failure_should_skip(cache_key, entry, filepath, name, getattr(stmt, "lineno", "?"), round_num):
@@ -2029,7 +2114,7 @@ class HDDController:
                 # Apply removal
                 before_defs_for_wake = self._defined_names_for_wake(tree)
                 actually_modified = _apply_name_bundle_removal(
-                    tree, name, bundle_stmts, bundle_names,
+                    tree, symbol, bundle_stmts, bundle_names,
                     def_names, stmt_location, all_stmts,
                     target_sid=sid, class_body_sids=class_body_sids,
                     allow_class_body_non_import=self._allow_class_body_method_dd(filepath)
@@ -2054,7 +2139,7 @@ class HDDController:
                     made_progress = True
                     if isinstance(stmt, (ast.Import, ast.ImportFrom)):
                         # import: per-alias, mark alias removed, only dirty bundle user stmts
-                        removed_aliases.add((name, sid))
+                        removed_aliases.add((symbol, sid))
                         dirty_sids |= bundle_stmts
                     else:
                         # non-import: full stmt replacement, mark all affected
@@ -2075,7 +2160,7 @@ class HDDController:
                     # precise without losing pre-deletion dependency edges.
                     if wrote_trial:
                         blame_names, hint_narrowed = self._blame_names_for_failed_trial(
-                            name,
+                            symbol,
                             before_defs_for_wake,
                             tree,
                             bundle_names,
@@ -2083,7 +2168,7 @@ class HDDController:
                             return_hint_narrowed=True,
                         )
                     else:
-                        blame_names = {name} if name else set()
+                        blame_names = {symbol} if name else set()
                         hint_narrowed = False
                     # Restore: import definers → names[:] if still import, else full node
                     for s, (pl, idx, orig) in saved.items():
@@ -2104,19 +2189,16 @@ class HDDController:
                     ):
                         self._disable_method_dd_for_file(filepath, "recursion-risk oracle failure")
 
-                    direct_fallback_names = (set(blame_names) - {name}) if hint_narrowed else set()
+                    direct_fallback_names = (set(blame_names) - {symbol}) if hint_narrowed else set()
                     blockers, blocker_origins = self._build_blockers_for_names(
                         blame_names,
                         filepath,
                         self._last_oracle_error or "",
-                        primary_name=name,
+                        primary_name=symbol,
                         direct_fallback_names=direct_fallback_names,
                         return_origins=True,
                     )
-                    if name == "*" and isinstance(stmt, ast.ImportFrom):
-                        cache_key = _star_cache_key(filepath, stmt)
-                    else:
-                        cache_key = (filepath, name)
+                    cache_key = _failure_cache_key(filepath, stmt, symbol)
                     self._cache_failure_entry(
                         cache_key,
                         blockers,
@@ -2287,7 +2369,9 @@ class HDDController:
         # Build readable def_names
         def_names_readable = {}
         for sid, names in def_names.items():
-            def_names_readable[str(sid)] = sorted(names)
+            def_names_readable[str(sid)] = [
+                _symbol_display(symbol) for symbol in sorted(names, key=_symbol_sort_key)
+            ]
 
         # Build readable use_stmts
         use_stmts_readable = {}
@@ -2298,7 +2382,7 @@ class HDDController:
                 if s:
                     line = getattr(s, 'lineno', '?')
                     descs.append(f"{self._stmt_desc(s)}@L{line}")
-            use_stmts_readable[name] = sorted(descs)
+            use_stmts_readable[_symbol_display(name)] = sorted(descs)
 
         dump_data = {
             "file": filepath,
@@ -2397,6 +2481,7 @@ class HDDController:
         self._class_member_ref_cache.pop(filepath, None)
         self._class_attr_ref_cache.pop(filepath, None)
         self._annotation_ref_cache.pop(filepath, None)
+        self._scoped_symbol_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
@@ -2544,48 +2629,47 @@ class HDDController:
         oracle_error,
         return_hint_narrowed=False,
     ):
-        """Names whose removal should explain a failed bundle trial.
-
-        DA-HDD applies a whole bundle, so the actual failing edit may be a
-        definition removed as a side effect of the primary candidate.  Use a
-        cheap in-memory def-name diff from the trial AST; no extra oracle run.
-        """
+        """Scoped symbols whose removal should explain a failed bundle trial."""
         ignored = {"__all__", "*"}
+        primary_symbol = _coerce_scoped_name(primary_name) if primary_name else None
+        primary_raw = _symbol_name(primary_symbol) if primary_symbol else None
+
         blame = set()
-        if primary_name and primary_name not in ignored:
-            blame.add(primary_name)
+        if primary_symbol and primary_raw not in ignored:
+            blame.add(primary_symbol)
 
         actual_removed = set()
         try:
-            before = set(before_defs or set())
-            after = self._defined_names_for_wake(trial_tree)
+            before = {_coerce_scoped_name(symbol) for symbol in (before_defs or set())}
+            after = {_coerce_scoped_name(symbol) for symbol in self._defined_names_for_wake(trial_tree)}
             actual_removed = before - after
         except Exception as exc:
             self.logger.debug("    [BLOCKER] failed to compute trial removed defs: %s", exc)
 
         if bundle_names is not None:
-            actual_removed &= set(bundle_names)
-        actual_removed -= ignored
+            bundle_symbols = {_coerce_scoped_name(symbol) for symbol in bundle_names}
+            actual_removed &= bundle_symbols
+        actual_removed = {s for s in actual_removed if _symbol_name(s) not in ignored}
         blame.update(actual_removed)
 
         hints = self._oracle_symbol_hints(oracle_error)
-        narrowed = blame & hints
+        narrowed = {symbol for symbol in blame if _symbol_name(symbol) in hints}
         if narrowed:
             self.logger.info(
                 "    [BLOCKER] oracle hint narrowed blame for '%s': %s",
-                primary_name,
-                ", ".join(sorted(narrowed)),
+                primary_raw,
+                ", ".join(_symbol_display(s) for s in sorted(narrowed, key=_symbol_sort_key)),
             )
             return (narrowed, True) if return_hint_narrowed else narrowed
 
-        side_effect = actual_removed - ({primary_name} if primary_name else set())
+        side_effect = actual_removed - ({primary_symbol} if primary_symbol else set())
         if side_effect:
             self.logger.info(
                 "    [BLOCKER] bundle side-effect blame for '%s': %s",
-                primary_name,
-                ", ".join(sorted(side_effect)),
+                primary_raw,
+                ", ".join(_symbol_display(s) for s in sorted(side_effect, key=_symbol_sort_key)),
             )
-        result = blame or ({primary_name} if primary_name else set())
+        result = blame or ({primary_symbol} if primary_symbol else set())
         return (result, False) if return_hint_narrowed else result
 
     def _build_blockers_for_names(
@@ -2597,41 +2681,82 @@ class HDDController:
         direct_fallback_names=None,
         return_origins=False,
     ):
-        """Build blockers for one failed trial from all blamed removed names."""
+        """Build blockers for one failed trial from all blamed scoped symbols."""
         module = self._resolve_current_module_name(filepath)
-        primary = primary_name or next(iter(sorted(names or [])), "?")
-        blame_names = sorted({n for n in (names or set()) if n and n != "__all__"})
-        if not blame_names and primary_name:
-            blame_names = [primary_name]
-        direct_fallback_names = set(direct_fallback_names or set())
+        def expand_symbol(value):
+            if _is_scoped_name(value):
+                return {_coerce_scoped_name(value)}
+            raw = _symbol_name(value)
+            if not raw:
+                return set()
+            if module:
+                return {
+                    (origin_scope or "", origin_name)
+                    for _origin_module, origin_scope, origin_name in self._origin_identities_for_name(
+                        filepath, module, raw
+                    )
+                }
+            return {_coerce_scoped_name(value)}
+
+        primary_candidates = expand_symbol(primary_name) if primary_name else set()
+        primary_symbol = next(iter(sorted(primary_candidates, key=_symbol_sort_key)), None)
+        primary = _symbol_name(primary_symbol) if primary_symbol else next(
+            iter(sorted((_symbol_name(n) for n in (names or set())))),
+            "?",
+        )
+        blame_symbols = set()
+        for n in names or set():
+            if not n or _symbol_name(n) == "__all__":
+                continue
+            blame_symbols.update(expand_symbol(n))
+        if not blame_symbols and primary_symbol:
+            blame_symbols = {primary_symbol}
+        direct_fallback_symbols = set()
+        for n in direct_fallback_names or set():
+            direct_fallback_symbols.update(expand_symbol(n))
 
         blockers = set()
         blocker_origins = {}
-        sources = set()  # (source_tag, detail)
+        sources = set()
 
         if module:
-            for blamed in blame_names:
+            for blamed_symbol in sorted(blame_symbols, key=_symbol_sort_key):
+                blamed_scope, blamed = blamed_symbol
                 if blamed == "*":
                     continue
                 blamed_blockers = set()
-                for dep_mod, dep_name in sorted(self._find_unified_blocker_nodes(module, blamed)):
-                    if dep_mod == module and dep_name == primary:
-                        continue
-                    bid = self._dep_blocker_id(dep_mod, dep_name)
-                    blamed_blockers.add(bid)
-                    blocker_origins.setdefault(bid, set()).add((module, blamed))
-                    if blamed == primary:
-                        detail = f"{dep_mod}.{dep_name}"
-                    else:
-                        detail = f"{blamed}->{dep_mod}.{dep_name}"
-                    sources.add(("dep", detail))
-                if not blamed_blockers and blamed in direct_fallback_names:
+                origins = {(module, blamed_scope, blamed)}
+                for origin_module, origin_scope, origin_name in sorted(origins):
+                    for dep_node in sorted(
+                        self._find_unified_blocker_nodes(
+                            origin_module,
+                            origin_name,
+                            origin_scope=origin_scope,
+                        ),
+                        key=lambda item: tuple(str(part) for part in item),
+                    ):
+                        if len(dep_node) == 3:
+                            dep_mod, dep_scope, dep_name = dep_node
+                        else:
+                            dep_mod, dep_name = dep_node
+                            dep_scope = None
+                        if dep_mod == module and dep_name == primary and (dep_scope in {None, _symbol_scope(primary_symbol)}):
+                            continue
+                        bid = self._dep_blocker_id(dep_mod, dep_name, scope=dep_scope)
+                        blamed_blockers.add(bid)
+                        blocker_origins.setdefault(bid, set()).add(
+                            (origin_module, origin_scope, origin_name)
+                        )
+                        if primary_symbol and blamed_symbol == primary_symbol:
+                            detail = self._format_dep_symbol(dep_mod, dep_scope, dep_name)
+                        else:
+                            detail = f"{_symbol_display(blamed_symbol)}->{self._format_dep_symbol(dep_mod, dep_scope, dep_name)}"
+                        sources.add(("dep", detail))
+                if not blamed_blockers and blamed_symbol in direct_fallback_symbols:
                     blamed_blockers.add(blamed)
-                    sources.add(("hint", blamed))
+                    sources.add(("hint", _symbol_display(blamed_symbol)))
                 blockers.update(blamed_blockers)
 
-        # Old-style circular import marker remains a fallback when the unified
-        # graph cannot explain an import-time failure.
         if not blockers and oracle_error and (
                 "ImportError" in oracle_error or "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error):
@@ -2642,7 +2767,7 @@ class HDDController:
         summary = ", ".join(
             f"[{tag}]{detail}" for tag, detail in sorted(sources)
         ) if sources else "(none)"
-        candidate_key = (os.path.abspath(filepath), primary)
+        candidate_key = (os.path.abspath(filepath), _symbol_scope(primary_symbol), primary)
         if any(str(item).startswith("<dep>:") for item in blockers):
             category = "dep"
         elif any(str(item).startswith("<cycle>:") for item in blockers):
@@ -2653,9 +2778,11 @@ class HDDController:
             category = "zero"
         self._blocker_attribution_seen.setdefault(category, set()).add(candidate_key)
         blame_suffix = ""
-        visible_blame = [n for n in blame_names if n != primary]
+        visible_blame = [s for s in blame_symbols if not primary_symbol or s != primary_symbol]
         if visible_blame:
-            blame_suffix = f" blame={{{', '.join(blame_names)}}}"
+            blame_suffix = " blame={" + ", ".join(
+                _symbol_display(s) for s in sorted(blame_symbols, key=_symbol_sort_key)
+            ) + "}"
         self.logger.info(
             f"    [BLOCKER] '{primary}' in {self._rel_path(filepath)}{blame_suffix} "
             f"→ {len(blockers)} blockers: {summary}"
@@ -2688,11 +2815,17 @@ class HDDController:
                 continue
             clean = set()
             for origin in origins or ():
-                if not isinstance(origin, (tuple, list)) or len(origin) != 2:
+                if not isinstance(origin, (tuple, list)):
                     continue
-                origin_module, origin_name = origin
+                if len(origin) == 2:
+                    origin_module, origin_name = origin
+                    origin_scope = None
+                elif len(origin) == 3:
+                    origin_module, origin_scope, origin_name = origin
+                else:
+                    continue
                 if origin_module and origin_name:
-                    clean.add((origin_module, origin_name))
+                    clean.add((origin_module, origin_scope, origin_name))
             if clean:
                 normalized_origins[blocker] = clean
         if normalized_origins:
@@ -2759,21 +2892,18 @@ class HDDController:
 
 
     def _self_resolvable_blockers(self, cache_key, blockers, blocker_origins=None):
-        """Return whether blockers are all same-file bundle blockers.
-
-        This is used after wake-up: if the only remaining blockers are in the
-        same file and in the same removable bundle, requeue the related names
-        together instead of waiting for an external wake-up.
-        """
+        """Return whether blockers are all same-file scoped bundle blockers."""
         if not blockers or not isinstance(cache_key, tuple) or len(cache_key) < 2:
             return False, set(), ""
 
-        filepath, name = cache_key[0], cache_key[1]
+        filepath = _cache_key_filepath(cache_key)
+        candidate_symbol = _cache_key_symbol(cache_key)
+        name = _symbol_name(candidate_symbol)
         if not filepath or not name or name == "*" or not os.path.exists(filepath):
             return False, set(blockers or set()), "unsupported cache key"
 
         active_blockers, _ = self._filter_active_blockers(
-            name,
+            _symbol_display(candidate_symbol),
             blockers,
             entry_filepath=filepath,
             blocker_origins=blocker_origins,
@@ -2792,41 +2922,41 @@ class HDDController:
 
         bundle_cache = {}
 
-        def bundle_for(symbol_name):
-            if symbol_name in bundle_cache:
-                return bundle_cache[symbol_name]
+        def bundle_for(symbol):
+            symbol = _coerce_scoped_name(symbol)
+            if symbol in bundle_cache:
+                return bundle_cache[symbol]
             defining_sid = None
             for sid, names in def_names.items():
-                if symbol_name in names:
+                if symbol in names:
                     defining_sid = sid
                     break
             if defining_sid is None:
-                bundle_cache[symbol_name] = None
+                bundle_cache[symbol] = None
                 return None
-            bundle_stmts, bundle_names = _compute_name_bundle(
-                symbol_name, def_names, use_stmts
-            )
+            bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
             if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
-                bundle_cache[symbol_name] = None
+                bundle_cache[symbol] = None
                 return None
-            bundle_cache[symbol_name] = (bundle_stmts, bundle_names)
-            return bundle_cache[symbol_name]
+            bundle_cache[symbol] = (bundle_stmts, bundle_names)
+            return bundle_cache[symbol]
 
-        candidate_bundle = bundle_for(name)
+        candidate_bundle = bundle_for(candidate_symbol)
         if candidate_bundle is None:
             return False, set(active_blockers), "candidate bundle unavailable"
         _candidate_stmts, candidate_names = candidate_bundle
 
-        retry_names = {name}
+        retry_names = {candidate_symbol}
         self_blocker_names = set()
         external = set()
         entry_abs = os.path.abspath(filepath)
 
         for blocker in active_blockers:
             blocker_name = None
+            blocker_scope = None
             mod = None
             if blocker.startswith("<dep>:"):
-                mod, blocker_name = self._parse_dep_blocker(blocker)
+                mod, blocker_scope, blocker_name = self._parse_dep_blocker_full(blocker)
             elif blocker.startswith("<live>:"):
                 sym_id = blocker[len("<live>:"):]
                 parts = sym_id.rsplit(".", 1)
@@ -2841,16 +2971,23 @@ class HDDController:
                 external.add(blocker)
                 continue
 
-            same_bundle = blocker_name in candidate_names
+            if blocker_scope is None:
+                blocker_scope = self._scope_for_existing_name(mod, blocker_name)
+            if blocker_scope is None:
+                external.add(blocker)
+                continue
+            blocker_symbol = _scoped_name(blocker_scope, blocker_name)
+
+            same_bundle = blocker_symbol in candidate_names
             if not same_bundle:
-                blocker_bundle = bundle_for(blocker_name)
+                blocker_bundle = bundle_for(blocker_symbol)
                 if blocker_bundle is not None:
                     _blocker_stmts, blocker_names = blocker_bundle
-                    same_bundle = name in blocker_names
+                    same_bundle = candidate_symbol in blocker_names
 
             if same_bundle:
-                retry_names.add(blocker_name)
-                self_blocker_names.add(blocker_name)
+                retry_names.add(blocker_symbol)
+                self_blocker_names.add(_symbol_display(blocker_symbol))
             else:
                 external.add(blocker)
 
@@ -2861,7 +2998,238 @@ class HDDController:
         return True, retry_names, ", ".join(sorted(self_blocker_names))
 
 
-    def _find_unified_blocker_nodes(self, module, name):
+    def _scope_label(self, scope_parts):
+        return ".".join(scope_parts) if scope_parts else ""
+
+    def _origin_identities_for_name(self, filepath, module, name):
+        info = self._scoped_symbols_in_file_cached(filepath)
+        scopes = info.get("defs_by_name", {}).get(name, set())
+        if scopes:
+            return {(module, scope, name) for scope in scopes}
+        return {(module, "", name)}
+
+    def _scoped_symbols_in_file_cached(self, filepath):
+        if filepath in self._scoped_symbol_cache:
+            return self._scoped_symbol_cache[filepath]
+
+        empty = {
+            "defs_by_name": {},
+            "refs_by_symbol": {},
+            "class_member_refs": {},
+            "class_attr_refs": {},
+        }
+        if not filepath or not os.path.exists(filepath):
+            self._scoped_symbol_cache[filepath] = empty
+            return empty
+
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._scoped_symbol_cache[filepath] = empty
+            return empty
+
+        defs_by_name = {}
+        refs_by_symbol = {}
+        class_member_refs = {}
+        class_attr_refs = {}
+        class_scopes_by_basename = {}
+
+        def add_def(scope, name):
+            defs_by_name.setdefault(name, set()).add(scope)
+
+        def collect_class_member_names(class_node):
+            names = set()
+            for stmt in getattr(class_node, "body", []):
+                names.update(_names_defined_by_stmt(stmt))
+            return names
+
+        def collect_receiver_member_refs(method_node, member_names):
+            if not getattr(method_node, "args", None) or not method_node.args.args:
+                return set()
+            decorators = set()
+            for decorator in getattr(method_node, "decorator_list", []):
+                cur = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if isinstance(cur, ast.Name):
+                    decorators.add(cur.id)
+                elif isinstance(cur, ast.Attribute):
+                    decorators.add(cur.attr)
+            if "staticmethod" in decorators:
+                return set()
+            receivers = {method_node.args.args[0].arg}
+            refs = set()
+
+            class Visitor(ast.NodeVisitor):
+                def visit_Attribute(self, child):
+                    if (
+                        isinstance(child.value, ast.Name)
+                        and child.value.id in receivers
+                        and child.attr in member_names
+                        and isinstance(child.ctx, ast.Load)
+                    ):
+                        refs.add(child.attr)
+                    self.generic_visit(child)
+
+                def visit_FunctionDef(self, child):
+                    return
+
+                def visit_AsyncFunctionDef(self, child):
+                    return
+
+                def visit_ClassDef(self, child):
+                    return
+
+                def visit_Lambda(self, child):
+                    return
+
+            visitor = Visitor()
+            for stmt in getattr(method_node, "body", []):
+                visitor.visit(stmt)
+            return refs
+
+        def collect_explicit_class_attr_refs(stmt, visible_class_scopes):
+            refs = set()
+            for node in ast.walk(stmt):
+                if not (
+                    isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and isinstance(node.ctx, ast.Load)
+                ):
+                    continue
+                for class_scope in visible_class_scopes.get(node.value.id, set()):
+                    refs.add((class_scope, node.attr))
+            return refs
+
+        def walk_stmt_list(stmt_list, scope_parts):
+            scope = self._scope_label(scope_parts)
+            for stmt in stmt_list:
+                defined = _names_defined_by_stmt(stmt)
+                for defined_name in defined:
+                    add_def(scope, defined_name)
+
+                if defined:
+                    used_names = _names_used_in_list([stmt])
+                    explicit_class_refs = collect_explicit_class_attr_refs(stmt, class_scopes_by_basename)
+                    for defined_name in defined:
+                        if used_names:
+                            refs_by_symbol.setdefault((scope, defined_name), set()).update(used_names)
+                        if explicit_class_refs:
+                            class_attr_refs.setdefault((scope, defined_name), set()).update(explicit_class_refs)
+
+                if isinstance(stmt, ast.ClassDef):
+                    class_scope_parts = scope_parts + [stmt.name]
+                    class_scope = self._scope_label(class_scope_parts)
+                    class_scopes_by_basename.setdefault(stmt.name, set()).add(class_scope)
+                    member_names = collect_class_member_names(stmt)
+                    if member_names:
+                        for child in stmt.body:
+                            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                continue
+                            refs = collect_receiver_member_refs(child, member_names)
+                            if refs:
+                                class_member_refs.setdefault((class_scope, child.name), set()).update(refs)
+
+                for child_list in _get_import_executing_child_lists(stmt):
+                    if isinstance(stmt, ast.ClassDef) and child_list is stmt.body:
+                        walk_stmt_list(child_list, scope_parts + [stmt.name])
+                    else:
+                        walk_stmt_list(child_list, scope_parts)
+
+        walk_stmt_list(getattr(tree, "body", []), [])
+        info = {
+            "defs_by_name": defs_by_name,
+            "refs_by_symbol": refs_by_symbol,
+            "class_member_refs": class_member_refs,
+            "class_attr_refs": class_attr_refs,
+        }
+        self._scoped_symbol_cache[filepath] = info
+        return info
+
+    def _scoped_local_ref_edge_alive(
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+    ):
+        if dependency_mod != dependent_mod:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        info = self._scoped_symbols_in_file_cached(filepath)
+        if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
+            return False
+        return dependency_name in info.get("refs_by_symbol", {}).get(
+            (dependency_scope, dependent_name), set()
+        )
+
+    def _scoped_class_member_edge_alive(
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+    ):
+        if dependency_mod != dependent_mod or not dependency_scope:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        info = self._scoped_symbols_in_file_cached(filepath)
+        if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
+            return False
+        return dependency_name in info.get("class_member_refs", {}).get(
+            (dependency_scope, dependent_name), set()
+        )
+
+    def _scoped_class_attr_edge_alive(
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_name
+    ):
+        if dependency_mod != dependent_mod or not dependency_scope:
+            return False
+        filepath = self._module_to_filepath(dependent_mod)
+        if not filepath or not os.path.exists(filepath):
+            return False
+        info = self._scoped_symbols_in_file_cached(filepath)
+        if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
+            return False
+        return (dependency_scope, dependency_name) in info.get("class_attr_refs", {}).get(
+            ("", dependent_name), set()
+        ) or any(
+            (dependency_scope, dependency_name) in refs
+            for (scope, name), refs in info.get("class_attr_refs", {}).items()
+            if name == dependent_name
+        )
+
+    def _scoped_direct_edge_alive(self, dependency, dependent, origin_scope):
+        if origin_scope is None:
+            return self._unified_edge_still_alive(dependency, dependent)
+        edge_types = (self._name_dependent_edge_types or {}).get((dependency, dependent), set())
+        if not edge_types:
+            return self._unified_edge_still_alive(dependency, dependent)
+
+        dep_mod, dep_name = dependency
+        dependent_mod, dependent_name = dependent
+        if "static-import" in edge_types and origin_scope == "":
+            if self._unified_edge_still_alive(dependency, dependent):
+                return True
+        if "module-attr" in edge_types and origin_scope == "":
+            if self._unified_edge_still_alive(dependency, dependent):
+                return True
+        if "local-ref" in edge_types:
+            if self._scoped_local_ref_edge_alive(
+                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
+            ):
+                return True
+        if "class-member" in edge_types:
+            if self._scoped_class_member_edge_alive(
+                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
+            ):
+                return True
+        if "class-attr" in edge_types:
+            if self._scoped_class_attr_edge_alive(
+                dep_mod, origin_scope, dep_name, dependent_mod, dependent_name
+            ):
+                return True
+        if "annotation" in edge_types and origin_scope == "":
+            if self._unified_edge_still_alive(dependency, dependent):
+                return True
+        return False
+
+    def _find_unified_blocker_nodes(self, module, name, origin_scope=None):
         """Find blocker nodes in the unified dependency graph.
 
         For each direct dependent branch, prefer the nearest live symbol.  If a
@@ -2876,7 +3244,7 @@ class HDDController:
         direct_deps = sorted(dependents.get(start, set()))
 
         for first in direct_deps:
-            if not self._unified_edge_still_alive(start, first):
+            if not self._scoped_direct_edge_alive(start, first, origin_scope):
                 continue
             branch_roots = set()
             first_existing = None
@@ -2890,10 +3258,14 @@ class HDDController:
                 cur_mod, cur_name = cur
                 if not self._node_currently_exists(cur_mod, cur_name):
                     continue
+                preferred_scope = origin_scope if cur_mod == module else None
+                cur_scoped = self._scoped_dep_node(
+                    cur_mod, cur_name, preferred_scope=preferred_scope
+                )
                 if first_existing is None:
-                    first_existing = cur
+                    first_existing = cur_scoped
                 if self._node_is_live(cur_mod, cur_name):
-                    branch_roots.add(cur)
+                    branch_roots.add(cur_scoped)
                     continue
                 for nxt in sorted(dependents.get(cur, set())):
                     if nxt in seen:
@@ -3133,23 +3505,62 @@ class HDDController:
         self._local_ref_cache[filepath] = refs_by_name
         return refs_by_name
 
-    def _dep_blocker_id(self, module, name):
+    def _format_dep_symbol(self, module, scope, name):
+        return f"{module}.{scope}.{name}" if scope else f"{module}.{name}"
+
+    def _dep_blocker_id(self, module, name, scope=None):
+        if scope:
+            return f"<dep>:{module}:{scope}.{name}"
         return f"<dep>:{module}.{name}"
 
-    def _parse_dep_blocker(self, blocker):
+    def _parse_dep_blocker_full(self, blocker):
         payload = blocker[len("<dep>:"):]
+        if ":" in payload:
+            module, rest = payload.split(":", 1)
+            parts = rest.rsplit(".", 1)
+            if len(parts) != 2:
+                return None, None, None
+            return module, parts[0], parts[1]
         parts = payload.rsplit(".", 1)
         if len(parts) != 2:
-            return None, None
-        return parts[0], parts[1]
+            return None, None, None
+        return parts[0], None, parts[1]
 
-    def _current_dep_blocker_ids_for_subject(self, module, name):
+    def _parse_dep_blocker(self, blocker):
+        mod, _scope, name = self._parse_dep_blocker_full(blocker)
+        return mod, name
+
+    def _scope_for_existing_name(self, module, name, preferred_scope=None):
+        fpath = self._module_to_filepath(module)
+        if not fpath:
+            return None
+        scopes = self._scoped_symbols_in_file_cached(fpath).get("defs_by_name", {}).get(name, set())
+        if preferred_scope is not None and preferred_scope in scopes:
+            return preferred_scope
+        if "" in scopes:
+            return ""
+        if len(scopes) == 1:
+            return next(iter(scopes))
+        return None
+
+    def _scoped_dep_node(self, module, name, preferred_scope=None):
+        scope = self._scope_for_existing_name(module, name, preferred_scope=preferred_scope)
+        if scope is None:
+            return (module, name)
+        return (module, scope, name)
+
+    def _current_dep_blocker_ids_for_subject(self, module, name, origin_scope=None):
         if not module or not name:
             return set()
-        return {
-            self._dep_blocker_id(mod, dep_name)
-            for mod, dep_name in self._find_unified_blocker_nodes(module, name)
-        }
+        ids = set()
+        for dep_node in self._find_unified_blocker_nodes(module, name, origin_scope=origin_scope):
+            if len(dep_node) == 3:
+                mod, scope, dep_name = dep_node
+            else:
+                mod, dep_name = dep_node
+                scope = None
+            ids.add(self._dep_blocker_id(mod, dep_name, scope=scope))
+        return ids
 
     def _current_dep_blocker_ids_for_entry(self, name, entry_filepath):
         module = self._resolve_current_module_name(entry_filepath) if entry_filepath else None
@@ -3212,24 +3623,34 @@ class HDDController:
         current_dep_blockers_by_origin=None,
     ):
         if blocker.startswith("<dep>:"):
-            mod, sname = self._parse_dep_blocker(blocker)
+            mod, blocker_scope, sname = self._parse_dep_blocker_full(blocker)
             if not mod or not sname:
                 return False, f"{blocker}(invalid dep blocker)"
             if blocker_origins:
                 origin_cache = current_dep_blockers_by_origin if current_dep_blockers_by_origin is not None else {}
                 dead_origins = []
-                for origin_module, origin_name in sorted(blocker_origins):
-                    origin_key = (origin_module, origin_name)
+                for origin in sorted(blocker_origins):
+                    if len(origin) == 2:
+                        origin_module, origin_name = origin
+                        origin_scope = None
+                    else:
+                        origin_module, origin_scope, origin_name = origin
+                    origin_key = (origin_module, origin_scope, origin_name)
                     if origin_key not in origin_cache:
                         origin_cache[origin_key] = self._current_dep_blocker_ids_for_subject(
-                            origin_module, origin_name
+                            origin_module, origin_name, origin_scope=origin_scope
                         )
+                    origin_label = (
+                        f"{origin_module}.{origin_scope}.{origin_name}"
+                        if origin_scope
+                        else f"{origin_module}.{origin_name}"
+                    )
                     if blocker in origin_cache[origin_key]:
                         return True, (
                             f"{blocker} still reachable from blame "
-                            f"{origin_module}.{origin_name}"
+                            f"{origin_label}"
                         )
-                    dead_origins.append(f"{origin_module}.{origin_name}")
+                    dead_origins.append(origin_label)
                 detail = ", ".join(dead_origins[:3])
                 suffix = f", ...+{len(dead_origins) - 3}" if len(dead_origins) > 3 else ""
                 return False, f"{blocker}(no longer reachable from blame origins: {detail}{suffix})"
@@ -3237,6 +3658,10 @@ class HDDController:
                 if blocker in current_dep_blockers:
                     return True, f"{blocker} still reachable from candidate and on disk"
                 return False, f"{blocker}(no longer reachable from candidate)"
+            if blocker_scope is not None:
+                if self._scope_for_existing_name(mod, sname, preferred_scope=blocker_scope) == blocker_scope:
+                    return True, f"{blocker} still on disk"
+                return False, f"{blocker}(removed from {mod}.{blocker_scope})"
             if self._node_currently_exists(mod, sname):
                 return True, f"{blocker} still on disk"
             return False, f"{blocker}(removed from {mod})"
@@ -3414,7 +3839,7 @@ class HDDController:
             try:
                 def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
                 for defined in def_names.values():
-                    names.update(defined)
+                    names.update(_symbol_name(symbol) for symbol in defined)
             except Exception:
                 for stmt in tree.body:
                     names.update(_names_defined_by_stmt(stmt))
@@ -3447,47 +3872,61 @@ class HDDController:
         except Exception as e:
             self.logger.debug("[WAKE-MULTI] failed to collect defined names: %s", e)
             return set()
-        names = set()
+        symbols = set()
         for defined in def_names.values():
-            names.update(n for n in defined if n not in {"__all__", "*"})
-        return names
+            symbols.update(
+                _coerce_scoped_name(symbol)
+                for symbol in defined
+                if _symbol_name(symbol) not in {"__all__", "*"}
+            )
+        return symbols
 
     def _wake_removed_defined_names(
         self, module, before_defs, tree, candidate_names=None, current_filepath=None, context=""
     ):
         after_defs = self._defined_names_for_wake(tree)
-        removed = set(before_defs) - after_defs
+        before_symbols = {_coerce_scoped_name(symbol) for symbol in (before_defs or set())}
+        after_symbols = {_coerce_scoped_name(symbol) for symbol in (after_defs or set())}
+        removed = before_symbols - after_symbols
         side_effect_removed = set()
         if candidate_names is not None:
-            candidate_names = {n for n in candidate_names if n not in {"__all__", "*"}}
-            side_effect_removed = removed - candidate_names
+            candidate_symbols = {
+                _coerce_scoped_name(symbol)
+                for symbol in candidate_names
+                if _symbol_name(symbol) not in {"__all__", "*"}
+            }
+            side_effect_removed = removed - candidate_symbols
         if not removed:
             return set()
 
-        names = sorted(removed)
+        symbols = sorted(removed, key=_symbol_sort_key)
         local_woke = set()
         label = f"{context} " if context else ""
         self.logger.info(
             "    [WAKE-MULTI] %smodule=%s removed_defs=%s",
-            label, module, ", ".join(names[:20]),
+            label, module, ", ".join(_symbol_display(s) for s in symbols[:20]),
         )
         if side_effect_removed:
-            side_names = sorted(side_effect_removed)
+            side_symbols = sorted(side_effect_removed, key=_symbol_sort_key)
             self.logger.info(
                 "    [WAKE-MULTI] %smodule=%s side_effect_removed_defs=%s",
-                label, module, ", ".join(side_names[:20]),
+                label, module, ", ".join(_symbol_display(s) for s in side_symbols[:20]),
             )
-        for removed_name in names:
+        for removed_symbol in symbols:
+            removed_scope, removed_name = removed_symbol
             try:
                 local_woke.update(
                     self._wake_up_blocked(
-                        module, removed_name, current_filepath=current_filepath
+                        module,
+                        removed_name,
+                        removed_scope=removed_scope,
+                        current_filepath=current_filepath,
                     )
                 )
             except Exception as e:
                 self.logger.warning(
                     "    [WAKE-MULTI] _wake_up_blocked(%s, %s) failed: %s",
-                    module, removed_name, e,
+                    module, _symbol_display(removed_symbol), e,
                 )
         return local_woke
 
@@ -3532,27 +3971,27 @@ class HDDController:
                 # removable after other changes.  Requeue for retry.
                 self.logger.info(
                     "    [CACHE-SWEEP] '%s' in %s blocker=0 -> requeue for retry",
-                    cache_key[1], self._rel_path(cache_key[0]),
+                    _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)),
                 )
             else:
                 # Check if blockers are still alive
                 if entry.get("blocker_origins"):
                     alive, reason = self._blockers_still_alive(
-                        cache_key[1],
+                        _cache_key_display(cache_key),
                         blockers,
                         entry_filepath=entry.get("filepath"),
                         blocker_origins=entry.get("blocker_origins"),
                     )
                 else:
                     alive, reason = self._blockers_still_alive(
-                        cache_key[1], blockers, entry_filepath=entry.get("filepath")
+                        _cache_key_display(cache_key), blockers, entry_filepath=entry.get("filepath")
                     )
                 if alive:
                     skipped_alive += 1
                     continue
                 self.logger.info(
                     "    [CACHE-SWEEP] '%s' in %s blockers gone -> requeue for retry",
-                    cache_key[1], self._rel_path(cache_key[0]),
+                    _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)),
                 )
 
             old_entry = self._invalidate_entry(cache_key)
@@ -3560,7 +3999,7 @@ class HDDController:
                 fp = old_entry.get("filepath")
                 if fp:
                     self._dirty_files.add(fp)
-                    self._woke_names.setdefault(fp, set()).add(cache_key[1])
+                    self._woke_names.setdefault(fp, set()).add(_cache_key_symbol(cache_key))
                     woke += 1
         if woke:
             self.logger.info(
@@ -3588,16 +4027,28 @@ class HDDController:
             )
         return entry
 
-    def _wake_up_blocked(self, module, removed_name, current_filepath=None):
-        """After successful removal, wake up entries blocked by this old-style symbol."""
-        keys = [
-            f"{module}.{removed_name}" if module else removed_name,
-            f"<dep>:{module}.{removed_name}" if module else f"<dep>:{removed_name}",
-            # Legacy keys are kept only so old in-memory entries/tests can drain.
-            f"<live>:{module}.{removed_name}" if module else f"<live>:{removed_name}",
-            f"<static-import>:{module}.{removed_name}",
-            f"<cycle>:{module}",
-        ]
+    def _wake_up_blocked(self, module, removed_name, removed_scope=None, current_filepath=None):
+        """After successful removal, wake up entries blocked by this scoped symbol."""
+        keys = []
+        if module:
+            if removed_scope:
+                keys.append(f"{module}:{removed_scope}.{removed_name}")
+                keys.append(self._dep_blocker_id(module, removed_name, scope=removed_scope))
+            keys.extend([
+                f"{module}.{removed_name}",
+                self._dep_blocker_id(module, removed_name),
+                f"<live>:{module}.{removed_name}",
+                f"<static-import>:{module}.{removed_name}",
+                f"<cycle>:{module}",
+            ])
+        else:
+            keys.extend([
+                removed_name,
+                f"<dep>:{removed_name}",
+                f"<live>:{removed_name}",
+                f"<static-import>:{removed_name}",
+                f"<cycle>:{module}",
+            ])
         all_blocked = set()
         hits = []
         matched_keys_by_cache = {}
@@ -3630,7 +4081,7 @@ class HDDController:
             matched_by_cache[cache_key] = matched_blockers
             remaining = old_blockers - matched_blockers
             active_remaining, _ = self._filter_active_blockers(
-                cache_key[1],
+                _cache_key_display(cache_key),
                 remaining,
                 entry_filepath=entry.get("filepath"),
                 blocker_origins=entry.get("blocker_origins"),
@@ -3649,7 +4100,7 @@ class HDDController:
                     retry_names_by_cache[cache_key] = retry_names
                     self.logger.info(
                         "    [SELF-BLOCKER] '%s' in %s self-resolvable blockers: %s -> requeue",
-                        cache_key[1], self._rel_path(cache_key[0]), detail,
+                        _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)), detail,
                     )
                     self._invalidate_entry(cache_key)
                     fully_woken.add(cache_key)
@@ -3684,7 +4135,7 @@ class HDDController:
                 fully_woken.add(cache_key)
                 if current_filepath:
                     fp = entry.get("filepath")
-                    names_to_retry = retry_names_by_cache.get(cache_key, {cache_key[1]})
+                    names_to_retry = retry_names_by_cache.get(cache_key, {_cache_key_symbol(cache_key)})
                     if fp and fp == current_filepath:
                         local_woke_names.update(names_to_retry)
                     elif fp:
@@ -3694,10 +4145,10 @@ class HDDController:
         if all_blocked:
             parts = []
             if fully_woken:
-                full_names = sorted(set(ck[1] for ck in fully_woken))
+                full_names = sorted({_cache_key_display(ck) for ck in fully_woken})
                 parts.append(f"fully-woken {len(fully_woken)}: {', '.join(full_names[:5])}")
             if partially_woken:
-                partial_names = sorted(set(ck[1] for ck in partially_woken))
+                partial_names = sorted({_cache_key_display(ck) for ck in partially_woken})
                 parts.append(
                     f"partial-woken {len(partially_woken)}: {', '.join(partial_names[:5])}"
                 )
@@ -3719,7 +4170,8 @@ class HDDController:
 
     def _format_cache_key_for_log(self, cache_key):
         try:
-            filepath, name = cache_key[0], cache_key[1]
+            filepath = _cache_key_filepath(cache_key)
+            name = _cache_key_display(cache_key)
         except Exception:
             return repr(cache_key)
         display = filepath
@@ -3737,8 +4189,6 @@ class HDDController:
                     display = os.path.basename(filepath)
         except Exception:
             display = str(filepath)
-        if len(cache_key) > 2:
-            return f"{display}:{name}:{cache_key[2:]}"
         return f"{display}:{name}"
 
     def _format_blockers_for_log(self, blockers, limit=4):

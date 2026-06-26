@@ -134,7 +134,7 @@ def test_partial_wake_up():
 
     assert cache_key not in ctrl._failure_entries
     assert init_py in ctrl._dirty_files
-    assert ctrl._woke_names.get(init_py) == {"ArrowDtype"}
+    assert ctrl._woke_names.get(init_py) == {("", "ArrowDtype")}
     for blocker in blockers:
         assert cache_key not in ctrl._blocked_by.get(blocker, set())
         wake_key = ctrl._blocker_wake_key(blocker)
@@ -249,7 +249,7 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
     ctrl._wake_up_blocked("consumer", "Bar", current_filepath=consumer_init)
     assert cache_key not in ctrl._failure_entries
     assert provider_init in ctrl._dirty_files
-    assert ctrl._woke_names.get(provider_init) == {"Foo"}
+    assert ctrl._woke_names.get(provider_init) == {("", "Foo")}
 
 
 def _cache_static_blocker(ctrl, entry_filepath, entry_name, blocker_module, blocker_name):
@@ -306,7 +306,7 @@ def test_partial_wake_trims_blocker_origins():
         ctrl._dep_blocker_id("consumer", "use_b")
     }
     assert ctrl._failure_entries[cache_key]["blocker_origins"] == {
-        ctrl._dep_blocker_id("consumer", "use_b"): {("provider", "side_b")}
+        ctrl._dep_blocker_id("consumer", "use_b"): {("provider", None, "side_b")}
     }
     assert cache_key not in ctrl._blocked_by.get(
         ctrl._dep_blocker_id("consumer", "use_a"), set()
@@ -319,7 +319,7 @@ def test_partial_wake_trims_blocker_origins():
 
     assert cache_key not in ctrl._failure_entries
     assert provider_init in ctrl._dirty_files
-    assert ctrl._woke_names.get(provider_init) == {"primary"}
+    assert ctrl._woke_names.get(provider_init) == {("", "primary")}
 
 
 def test_multi_removed_defined_names_wake_each_alias():
@@ -346,7 +346,7 @@ def test_multi_removed_defined_names_wake_each_alias():
     assert bar_key not in ctrl._failure_entries
     assert baz_key not in ctrl._failure_entries
     assert provider_init in ctrl._dirty_files
-    assert ctrl._woke_names.get(provider_init) == {"Foo", "Qux"}
+    assert ctrl._woke_names.get(provider_init) == {("", "Foo"), ("", "Qux")}
 
 
 def test_removed_defined_names_does_not_wake_when_name_still_defined():
@@ -399,7 +399,7 @@ def test_removed_defined_names_wakes_side_effect_removed_names():
     assert a_key not in ctrl._failure_entries
     assert b_key not in ctrl._failure_entries
     assert provider_init in ctrl._dirty_files
-    assert ctrl._woke_names.get(provider_init) == {"ProviderA", "ProviderB"}
+    assert ctrl._woke_names.get(provider_init) == {("", "ProviderA"), ("", "ProviderB")}
 
 
 def test_type_checking_side_effect_import_name_wakes_static_blocker():
@@ -432,7 +432,7 @@ def test_type_checking_side_effect_import_name_wakes_static_blocker():
 
     assert cache_key not in ctrl._failure_entries
     assert pandas_init in ctrl._dirty_files
-    assert ctrl._woke_names.get(pandas_init) == {"TimedeltaIndex"}
+    assert ctrl._woke_names.get(pandas_init) == {("", "TimedeltaIndex")}
     assert cache_key not in ctrl._blocked_by.get(
         "<dep>:pandas.tseries.frequencies.TimedeltaIndex", set()
     )
@@ -669,7 +669,7 @@ def test_self_resolvable_same_file_bundle_blocker():
     )
 
     assert resolved is True
-    assert retry_names == {"to_datetime", "_assemble_from_unit_mappings"}
+    assert retry_names == {("", "to_datetime"), ("", "_assemble_from_unit_mappings")}
     assert detail == "_assemble_from_unit_mappings"
 
 
@@ -729,8 +729,8 @@ def test_self_resolvable_wake_promotes_partial_to_full_wake():
     assert cache_key not in ctrl._failure_entries
     assert datetimes_py in ctrl._dirty_files
     assert ctrl._woke_names[datetimes_py] == {
-        "to_datetime",
-        "_assemble_from_unit_mappings",
+        ("", "to_datetime"),
+        ("", "_assemble_from_unit_mappings"),
     }
     assert cache_key not in ctrl._blocked_by.get(live_blocker, set())
     assert cache_key not in ctrl._blocked_by.get(static_blocker, set())
@@ -749,7 +749,7 @@ def test_same_file_wake_returns_local_retry_names_without_dirtying_file():
         current_filepath=datetimes_py,
     )
 
-    assert local_woke == {"to_datetime"}
+    assert local_woke == {("", "to_datetime")}
     assert cache_key not in ctrl._failure_entries
     assert datetimes_py not in ctrl._dirty_files
     assert datetimes_py not in ctrl._woke_names
@@ -778,8 +778,8 @@ def keep():
 
     def fake_wake(module, before_defs, tree, candidate_names=None, current_filepath=None, context=""):
         removed = set(before_defs) - ctrl._defined_names_for_wake(tree)
-        if removed == {"root"}:
-            return {"mid"}
+        if removed == {("", "root")}:
+            return {("", "mid")}
         return original_wake(
             module, before_defs, tree, candidate_names, current_filepath, context
         ) or set()
