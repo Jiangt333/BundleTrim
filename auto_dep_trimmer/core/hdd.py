@@ -884,6 +884,7 @@ class HDDController:
         self._name_dependent_nodes: set | None = None
         self._dirty_files: set[str] = set()            # files to re-visit after wake-up
         self._woke_names: dict[str, set[str]] = {}     # filepath → {names} to retry (fast path)
+        self._zero_final_swept_keys: set[tuple] = set()
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
         self._local_ref_cache: dict[str, dict] = {}     # filepath→{defined name: referenced names}
@@ -908,6 +909,13 @@ class HDDController:
             "class_attr_edges": 0,
             "annotation_edges": 0,
             "reexport_edges": 0,
+        }
+        self._zero_retry_stats = {
+            "zero_downstream_true": 0,
+            "zero_downstream_false": 0,
+            "zero_downstream_retry_attempts": 0,
+            "zero_isolated_skipped": 0,
+            "zero_final_sweep_attempts": 0,
         }
         self._progress_version = 0                            # global oracle-verified progress version
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
@@ -1087,12 +1095,14 @@ class HDDController:
                 "total_unique": len(unique_candidates),
             },
             "graph": dict(self._blocker_graph_stats),
+            "zero_retry": dict(getattr(self, "_zero_retry_stats", {})),
         }
 
     def _write_blocker_attribution_report(self) -> None:
         report = self.get_blocker_attribution_stats()
         attribution = report["candidate_attribution"]
         graph = report["graph"]
+        zero_retry = report.get("zero_retry", {})
         self.logger.info(
             "[BLOCKER-SUMMARY] unique=%d dep=%d direct=%d oracle_guided=%d cycle=%d zero=%d "
             "module_attr_edges=%d class_member_edges=%d class_attr_edges=%d "
@@ -1110,6 +1120,15 @@ class HDDController:
             graph.get("reexport_edges", 0),
             graph["cross_import_scanned_files"],
             graph["cross_import_edges"],
+        )
+        self.logger.info(
+            "[ZERO-RETRY-SUMMARY] downstream_true=%d downstream_false=%d "
+            "downstream_retries=%d isolated_skipped=%d final_sweep_attempts=%d",
+            zero_retry.get("zero_downstream_true", 0),
+            zero_retry.get("zero_downstream_false", 0),
+            zero_retry.get("zero_downstream_retry_attempts", 0),
+            zero_retry.get("zero_isolated_skipped", 0),
+            zero_retry.get("zero_final_sweep_attempts", 0),
         )
         if not self._target_dir:
             return
@@ -2978,6 +2997,16 @@ class HDDController:
         if normalized_origins:
             entry["blocker_origins"] = normalized_origins
         self._failure_entries[cache_key] = entry
+        if not entry_blockers:
+            has_downstream = self._zero_blocker_has_downstream(cache_key, entry)
+            entry["zero_has_downstream"] = has_downstream
+            stats = getattr(self, "_zero_retry_stats", None)
+            if stats is not None:
+                stats["zero_downstream_true" if has_downstream else "zero_downstream_false"] += 1
+            self.logger.info(
+                "    [ZERO-DOWNSTREAM] '%s' in %s has_downstream=%s",
+                _cache_key_display(cache_key), self._rel_path(filepath), has_downstream,
+            )
         for blocker in entry["blockers"]:
             self._blocked_by.setdefault(blocker, set()).add(cache_key)
             wake_key = self._blocker_wake_key(blocker, filepath)
@@ -2985,12 +3014,65 @@ class HDDController:
                 self._blocked_by.setdefault(wake_key, set()).add(cache_key)
         return entry
 
+    def _zero_blocker_has_downstream(self, cache_key, entry):
+        """Return whether an unattributed failure has a live downstream dependent."""
+        filepath = entry.get("filepath") or _cache_key_filepath(cache_key)
+        module = self._resolve_current_module_name(filepath) if filepath else None
+        symbol = _cache_key_symbol(cache_key)
+        name = _symbol_name(symbol)
+        scope = _symbol_scope(symbol)
+        if not module or not name or name == "*":
+            return False
+        try:
+            dependents = self._find_unified_blocker_nodes(module, name, origin_scope=scope)
+        except Exception as exc:
+            self.logger.debug(
+                "    [ZERO-DOWNSTREAM] '%s' in %s query failed: %s",
+                _cache_key_display(cache_key), self._rel_path(filepath), exc,
+                exc_info=True,
+            )
+            return False
+        for dep_node in dependents:
+            dep_mod = _graph_module(dep_node)
+            dep_scope = _graph_scope(dep_node)
+            dep_name = _graph_name(dep_node)
+            if dep_mod == module and (dep_scope or "") == (scope or "") and dep_name == name:
+                continue
+            if self._node_currently_exists(dep_mod, dep_name, scope=dep_scope):
+                return True
+        return False
+
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
         """Skip cached failures whose blockers are still alive.
 
-        Cached failures retry only when blockers disappear, when blocker=0 is
-        encountered again, or during the final sweep.
+        Cached failures retry only when blockers disappear. Unattributed
+        blocker=0 failures retry during normal rounds only when they still have
+        a live downstream dependent; isolated zero blockers wait for final sweep.
         """
+        blockers = entry.get("blockers", set())
+        if not blockers:
+            has_downstream = self._zero_blocker_has_downstream(cache_key, entry)
+            entry["zero_has_downstream"] = has_downstream
+            stats = getattr(self, "_zero_retry_stats", None)
+            if stats is not None:
+                stats["zero_downstream_true" if has_downstream else "zero_downstream_false"] += 1
+            if has_downstream:
+                if stats is not None:
+                    stats["zero_downstream_retry_attempts"] += 1
+                self.logger.info(
+                    "    [CACHE-INVAL] '%s': zero blocker has downstream -> retry",
+                    name,
+                )
+                self._invalidate_entry(cache_key)
+                return False
+            if stats is not None:
+                stats["zero_isolated_skipped"] += 1
+            self.logger.info(
+                "    [CACHE] Skipping isolated zero blocker '%s' in %s:%s until sweep",
+                name, self._rel_path(filepath), lineno,
+            )
+            return True
+
         if entry.get("blocker_origins"):
             alive, reason = self._blockers_still_alive(
                 name,
@@ -3000,7 +3082,7 @@ class HDDController:
             )
         else:
             alive, reason = self._blockers_still_alive(
-                name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
+                name, blockers, entry_filepath=entry.get("filepath")
             )
         if alive:
             self.logger.info(
@@ -4196,8 +4278,21 @@ class HDDController:
             blockers = entry.get("blockers", set())
 
             if not blockers:
-                # blocker=0: no specific blocker found, but may become
-                # removable after other changes.  Requeue for retry.
+                # blocker=0: isolated entries are skipped during normal rounds,
+                # but still get one conservative final-sweep retry.
+                swept_keys = getattr(self, "_zero_final_swept_keys", set())
+                if cache_key in swept_keys:
+                    skipped_alive += 1
+                    self.logger.info(
+                        "    [CACHE-SWEEP] '%s' in %s blocker=0 already swept -> skip",
+                        _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)),
+                    )
+                    continue
+                swept_keys.add(cache_key)
+                self._zero_final_swept_keys = swept_keys
+                stats = getattr(self, "_zero_retry_stats", None)
+                if stats is not None:
+                    stats["zero_final_sweep_attempts"] += 1
                 self.logger.info(
                     "    [CACHE-SWEEP] '%s' in %s blocker=0 -> requeue for retry",
                     _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)),

@@ -741,6 +741,13 @@ def test_blocker_attribution_report_shape(tmp_path):
     }
     ctrl._target_dir = str(tmp_path)
     ctrl.logger = logging.getLogger("phase1-test")
+    ctrl._zero_retry_stats = {
+        "zero_downstream_true": 2,
+        "zero_downstream_false": 3,
+        "zero_downstream_retry_attempts": 4,
+        "zero_isolated_skipped": 5,
+        "zero_final_sweep_attempts": 6,
+    }
 
     expected = {
         "candidate_attribution": {
@@ -759,6 +766,13 @@ def test_blocker_attribution_report_shape(tmp_path):
             "class_attr_edges": 2,
             "annotation_edges": 1,
             "reexport_edges": 11,
+        },
+        "zero_retry": {
+            "zero_downstream_true": 2,
+            "zero_downstream_false": 3,
+            "zero_downstream_retry_attempts": 4,
+            "zero_isolated_skipped": 5,
+            "zero_final_sweep_attempts": 6,
         },
     }
     assert ctrl.get_blocker_attribution_stats() == expected

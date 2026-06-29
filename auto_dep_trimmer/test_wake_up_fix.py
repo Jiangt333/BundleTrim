@@ -693,6 +693,120 @@ def test_self_resolvable_sweep_does_not_requeue_dep_self_blocker():
     assert datetimes_py not in ctrl._woke_names
 
 
+def test_zero_blocker_downstream_query_filters_self_and_requires_live_node():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\nB = A\n")
+    cache_key = (mod_path, "", "A")
+    entry = {"blockers": set(), "filepath": mod_path}
+    checked = []
+
+    def fake_find(module, name, origin_scope=None):
+        assert module == "pkg.mod"
+        assert name == "A"
+        assert origin_scope == ""
+        return [
+            ("pkg.mod", "", "A"),
+            ("pkg.mod", "", "B"),
+            ("pkg.other", "", "C"),
+        ]
+
+    def fake_exists(module, name, scope=None):
+        checked.append((module, scope or "", name))
+        return module == "pkg.other" and name == "C"
+
+    ctrl._find_unified_blocker_nodes = fake_find
+    ctrl._node_currently_exists = fake_exists
+
+    assert ctrl._zero_blocker_has_downstream(cache_key, entry) is True
+    assert ("pkg.mod", "", "A") not in checked
+    assert ("pkg.mod", "", "B") in checked
+    assert ("pkg.other", "", "C") in checked
+
+
+def test_zero_blocker_with_downstream_retries_in_normal_round():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\n")
+    cache_key = (mod_path, "", "A")
+    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: True
+
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+
+    assert ctrl._failure_entries[cache_key]["zero_has_downstream"] is True
+    should_skip = ctrl._cached_failure_should_skip(
+        cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, 1
+    )
+    assert should_skip is False
+    assert cache_key not in ctrl._failure_entries
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 1
+
+
+def test_isolated_zero_blocker_skips_until_sweep():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\n")
+    cache_key = (mod_path, "", "A")
+    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: False
+
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+
+    assert ctrl._failure_entries[cache_key]["zero_has_downstream"] is False
+    should_skip = ctrl._cached_failure_should_skip(
+        cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, 1
+    )
+    assert should_skip is True
+    assert cache_key in ctrl._failure_entries
+    assert ctrl._zero_retry_stats["zero_isolated_skipped"] == 1
+
+
+def test_zero_blocker_lazy_refresh_allows_later_downstream_retry():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\n")
+    cache_key = (mod_path, "", "A")
+    answers = iter([False, True])
+    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: next(answers)
+
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+    assert ctrl._failure_entries[cache_key]["zero_has_downstream"] is False
+
+    should_skip = ctrl._cached_failure_should_skip(
+        cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, 1
+    )
+
+    assert should_skip is False
+    assert cache_key not in ctrl._failure_entries
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 1
+
+
+def test_zero_blocker_final_sweep_requeues_same_key_once():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\n")
+    cache_key = (mod_path, "", "A")
+    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: False
+
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+    ctrl._progress_version = 1
+
+    assert ctrl._sweep_unblocked_failures() is True
+    assert cache_key not in ctrl._failure_entries
+    assert ctrl._woke_names[mod_path] == {("", "A")}
+    assert ctrl._zero_retry_stats["zero_final_sweep_attempts"] == 1
+
+    ctrl._dirty_files.clear()
+    ctrl._woke_names.clear()
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+    ctrl._progress_version = 2
+
+    assert ctrl._sweep_unblocked_failures() is False
+    assert cache_key in ctrl._failure_entries
+    assert mod_path not in ctrl._dirty_files
+    assert mod_path not in ctrl._woke_names
+    assert ctrl._zero_retry_stats["zero_final_sweep_attempts"] == 1
+
+
 if __name__ == "__main__":
     import shutil
 
