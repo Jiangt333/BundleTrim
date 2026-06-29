@@ -878,6 +878,7 @@ class HDDController:
         self._class_attr_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {member names}}
         self._annotation_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {annotation deps}}
         self._scoped_symbol_cache: dict[str, dict] = {}     # filepath→scope-aware import-time defs/refs
+        self._module_name_cache: dict[str, str | None] = {} # filepath→resolved module name
         self._blocker_attribution_seen = {
             "dep": set(),
             "direct": set(),
@@ -1599,6 +1600,7 @@ class HDDController:
             filepath = worklist.pop(0)
             if not os.path.exists(filepath):
                 continue
+            self._resolve_current_module_name(filepath)
             # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
             try:
                 woke_names = self._woke_names.pop(filepath, None)
@@ -3749,7 +3751,7 @@ class HDDController:
             return f"<direct>:{module}:{scope}.{name}"
         if module:
             return f"<direct>:{module}.{name}"
-        return f"<direct>:{name}"
+        return None
 
     def _parse_scoped_blocker_full(self, blocker, prefix):
         payload = blocker[len(prefix):]
@@ -4488,7 +4490,6 @@ class HDDController:
             keys.extend([
                 removed_name,
                 f"<dep>:{removed_name}",
-                self._direct_blocker_id(None, removed_name),
                 f"<live>:{removed_name}",
                 f"<static-import>:{removed_name}",
                 f"<cycle>:{module}",
@@ -4674,16 +4675,22 @@ class HDDController:
         return os.path.basename(filepath)
 
     def _resolve_current_module_name(self, filepath):
+        if not filepath:
+            return None
+        filepath = os.path.abspath(filepath)
+        if filepath in self._module_name_cache:
+            return self._module_name_cache[filepath]
+        module = None
         for pkg_name, pkg_root in self._package_roots.items():
             if filepath.startswith(pkg_root):
                 rel = os.path.relpath(filepath, pkg_root)
                 if rel.endswith(".py"):
                     rel = rel[:-3]
                 parts = [p for p in rel.split(os.sep) if p and p != "__init__"]
-                if not parts:
-                    return pkg_name
-                return ".".join([pkg_name] + parts)
-        return None
+                module = pkg_name if not parts else ".".join([pkg_name] + parts)
+                break
+        self._module_name_cache[filepath] = module
+        return module
 
     def _resolve_import_from_module(self, node, filepath):
         if not isinstance(node, ast.ImportFrom):
