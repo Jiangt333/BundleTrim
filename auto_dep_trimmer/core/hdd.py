@@ -18,6 +18,20 @@ from core.symbol_graph import (
     collect_future_annotation_refs,
     collect_module_aliases,
 )
+from core.blocker_ids import (
+    blocker_kind,
+    is_blocker_kind,
+    is_oracle_blocker,
+    make_cycle_blocker,
+    make_dep_blocker,
+    make_direct_blocker,
+    make_import_wake_key,
+    make_oracle_attr_blocker,
+    make_oracle_import_blocker,
+    make_oracle_module_blocker,
+    make_oracle_name_blocker,
+    parse_blocker_id,
+)
 from core.oracle_attribution import parse_oracle_failure
 
 
@@ -862,7 +876,7 @@ class HDDController:
             "failed_trace_file_line": "",
         }
         # Blocker-based failure cache
-        self._failure_entries: dict[tuple, dict] = {}  # cache_key -> {blockers, epoch, filepath}
+        self._failure_entries: dict[tuple, dict] = {}  # cache_key -> {blockers, filepath}
         self._blocked_by: dict[str, set[tuple]] = {}   # blocker_id -> {cache_key}
         self._cross_imports: dict[str, dict] = {}      # {target_mod: {importer: {source_name: {local_names}}}}
         self._name_dependents_cache: dict | None = None  # dependency -> dependents, built lazily
@@ -895,15 +909,9 @@ class HDDController:
             "annotation_edges": 0,
             "reexport_edges": 0,
         }
-        self._hdd_epoch = 0                            # global oracle-verified progress counter
+        self._progress_version = 0                            # global oracle-verified progress version
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
-        self._sweep_last_epoch = 0                     # _hdd_epoch value at last sweep
-        # Epoch fallback config: when enabled, cached failures with live blockers
-        # are force-retried after this many epochs of global progress.
-        # Set to 0 (or env AUTO_TRIMMER_HDD_EPOCH_THRESHOLD=0) to disable.
-        self._epoch_threshold = int(
-            (os.environ.get("AUTO_TRIMMER_HDD_EPOCH_THRESHOLD") or "0").strip() or "0"
-        )
+        self._sweep_last_progress_version = 0                     # progress version value at last sweep
         # Oracle run statistics for this HDDController instance (one inner trim pass).
         self._oracle_stats = {
             "attempts": 0,
@@ -1670,7 +1678,7 @@ class HDDController:
                           f"{os.path.basename(os.path.dirname(filepath_star))}/{os.path.basename(filepath_star)}"
                       )
                       self._record_star_expansion(True)
-                      self._bump_hdd_epoch(f"star expansion {os.path.basename(filepath_star)}")
+                      self._bump_progress_version(f"star expansion {os.path.basename(filepath_star)}")
                       # Invalidate ALL * cache entries for this file
                       for ck in list(self._failure_entries.keys()):
                           if ck[0] == filepath_star and ck[1] == "*":
@@ -2018,7 +2026,6 @@ class HDDController:
                     ck,
                     blockers,
                     filepath,
-                    epoch=self._hdd_epoch,
                     blocker_origins=blocker_origins,
                 )
                 self.logger.info(
@@ -2032,7 +2039,7 @@ class HDDController:
                 self._record_stmt_attempt(stmt, removed=False, name=name)
 
         if made_progress:
-            self._bump_hdd_epoch(f"woke retry {os.path.basename(filepath)}")
+            self._bump_progress_version(f"woke retry {os.path.basename(filepath)}")
             self.logger.info(
                 f"[DA-HDD-FAST] Completed fast retry for {os.path.basename(filepath)} "
                 f"— made progress"
@@ -2300,7 +2307,6 @@ class HDDController:
                         cache_key,
                         blockers,
                         filepath,
-                        epoch=self._hdd_epoch,
                         blocker_origins=blocker_origins,
                     )
                     self.logger.info(
@@ -2317,7 +2323,7 @@ class HDDController:
                     self._record_stmt_attempt(stmt, removed=False, name=name)
 
             if made_progress:
-                self._bump_hdd_epoch(f"{os.path.basename(filepath)} round {round_num}")
+                self._bump_progress_version(f"{os.path.basename(filepath)} round {round_num}")
             if skipped_large:
                 self.logger.info(f"    [DA-HDD] Skipped {skipped_large} names with bundle > {self.MAX_BUNDLE_SIZE}")
 
@@ -2524,7 +2530,7 @@ class HDDController:
             if self._test():
                 _append_stage_marker(filepath)
                 self._invalidate_source_caches(filepath)
-                self._bump_hdd_epoch(f"fast-prune {os.path.basename(filepath)}")
+                self._bump_progress_version(f"fast-prune {os.path.basename(filepath)}")
                 self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
                 self._stmt_type_stats["#99"]["attempts"] += 1
                 self._stmt_type_stats["#99"]["removed"] += 1
@@ -2583,9 +2589,9 @@ class HDDController:
             self._defined_cache.pop(filepath, None)
         self._remove_pyc_for_source(filepath)
 
-    def _bump_hdd_epoch(self, reason):
-        self._hdd_epoch += 1
-        self.logger.debug("[HDD-EPOCH] #%d after %s", self._hdd_epoch, reason)
+    def _bump_progress_version(self, reason):
+        self._progress_version += 1
+        self.logger.debug("[HDD-PROGRESS] #%d after %s", self._progress_version, reason)
 
     def _remove_pyc_for_source(self, filepath):
         """Remove bytecode for a changed source file so oracle reads the source."""
@@ -2790,16 +2796,16 @@ class HDDController:
         return func
 
     def _oracle_import_blocker_id(self, consumer_mod, provider_mod, source_name, local_name, local_scope=""):
-        return f"<oracle-import>:{consumer_mod}|{provider_mod}|{source_name}|{local_name}|{local_scope or ''}"
+        return make_oracle_import_blocker(consumer_mod, provider_mod, source_name, local_name, local_scope)
 
     def _oracle_module_blocker_id(self, consumer_mod, provider_mod, source_name, local_scope=""):
-        return f"<oracle-module>:{consumer_mod}|{provider_mod}|{source_name}|{local_scope or ''}"
+        return make_oracle_module_blocker(consumer_mod, provider_mod, source_name, local_scope)
 
     def _oracle_attr_blocker_id(self, consumer_mod, provider_mod, attr_name, consumer_symbol):
-        return f"<oracle-attr>:{consumer_mod}|{provider_mod or ''}|{attr_name}|{consumer_symbol}"
+        return make_oracle_attr_blocker(consumer_mod, provider_mod, attr_name, consumer_symbol)
 
     def _oracle_name_blocker_id(self, consumer_mod, missing_name, consumer_symbol):
-        return f"<oracle-name>:{consumer_mod}|{missing_name}|{consumer_symbol}"
+        return make_oracle_name_blocker(consumer_mod, missing_name, consumer_symbol)
 
     def _find_oracle_import_local(self, consumer_mod, provider_mod, source_name):
         fpath = self._module_to_filepath(consumer_mod)
@@ -2998,7 +3004,7 @@ class HDDController:
         if not blockers and oracle_error and (
                 "circular" in oracle_error.lower()
                 or "partially initialized" in oracle_error.lower()):
-            bid = f"<cycle>:{module or 'unknown'}"
+            bid = make_cycle_blocker(module)
             blockers.add(bid)
             sources.add(("cycle", module or "unknown"))
 
@@ -3006,13 +3012,13 @@ class HDDController:
             f"[{tag}]{detail}" for tag, detail in sorted(sources)
         ) if sources else "(none)"
         candidate_key = (os.path.abspath(filepath), _symbol_scope(primary_symbol), primary)
-        if any(str(item).startswith("<dep>:") for item in blockers):
+        if any(is_blocker_kind(item, "dep") for item in blockers):
             category = "dep"
-        elif any(str(item).startswith("<direct>:") for item in blockers):
+        elif any(is_blocker_kind(item, "direct") for item in blockers):
             category = "direct"
-        elif any(str(item).startswith("<oracle-") for item in blockers):
+        elif any(is_oracle_blocker(item) for item in blockers):
             category = "oracle_guided"
-        elif any(str(item).startswith("<cycle>:") for item in blockers):
+        elif any(is_blocker_kind(item, "cycle") for item in blockers):
             category = "cycle"
         elif blockers:
             category = "direct"
@@ -3042,13 +3048,12 @@ class HDDController:
         return self._build_blockers_for_names({name}, filepath, oracle_error, primary_name=name)
 
 
-    def _cache_failure_entry(self, cache_key, blockers, filepath, epoch=0, blocker_origins=None):
-        """Cache a failed candidate using the old failure-entry shape."""
+    def _cache_failure_entry(self, cache_key, blockers, filepath, blocker_origins=None):
+        """Cache a failed candidate with its current blocker set."""
         self._invalidate_entry(cache_key)
         entry_blockers = set(blockers or set())
         entry = {
             "blockers": entry_blockers,
-            "epoch": epoch,
             "filepath": filepath,
         }
         normalized_origins = {}
@@ -3083,13 +3088,8 @@ class HDDController:
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
         """Skip cached failures whose blockers are still alive.
 
-        Retries happen via three mechanisms:
-        1. WAKE-MULTI: precise wake when a blocker symbol is removed
-        2. Epoch fallback: force retry after N epochs of progress (if enabled)
-        3. Sweep: final pass rechecks entries with blockers gone or blocker=0
-
-        Epoch fallback is controlled by self._epoch_threshold (env
-        AUTO_TRIMMER_HDD_EPOCH_THRESHOLD). Set to 0 to disable.
+        Cached failures retry only when blockers disappear, when blocker=0 is
+        encountered again, or during the final sweep.
         """
         if entry.get("blocker_origins"):
             alive, reason = self._blockers_still_alive(
@@ -3103,32 +3103,13 @@ class HDDController:
                 name, entry.get("blockers", set()), entry_filepath=entry.get("filepath")
             )
         if alive:
-            if self._epoch_threshold > 0:
-                stored_epoch = entry.get("epoch", self._hdd_epoch)
-                epochs_stale = max(0, self._hdd_epoch - stored_epoch)
-                if epochs_stale >= self._epoch_threshold:
-                    self.logger.info(
-                        f"    [CACHE-RETRY] '{name}' stale {epochs_stale} epochs "
-                        f"({stored_epoch}→{self._hdd_epoch}, threshold={self._epoch_threshold}) "
-                        f"→ force retry"
-                    )
-                    self._invalidate_entry(cache_key)
-                    return False
-                self.logger.info(
-                    f"    [CACHE] Skipping '{name}' in "
-                    f"{self._rel_path(filepath)}:{lineno} "
-                    f"(reason: {reason}, epoch={self._hdd_epoch}/{stored_epoch}, "
-                    f"stale={epochs_stale}/{self._epoch_threshold})"
-                )
-            else:
-                self.logger.info(
-                    f"    [CACHE] Skipping '{name}' in "
-                    f"{self._rel_path(filepath)}:{lineno} "
-                    f"(reason: {reason})"
-                )
+            self.logger.info(
+                f"    [CACHE] Skipping '{name}' in "
+                f"{self._rel_path(filepath)}:{lineno} "
+                f"(reason: {reason})"
+            )
             return True
 
-        # Blockers gone — retry immediately via fast-path (_woke_names).
         self._invalidate_entry(cache_key)
         return False
 
@@ -3197,13 +3178,10 @@ class HDDController:
             blocker_name = None
             blocker_scope = None
             mod = None
-            if blocker.startswith("<dep>:"):
+            if is_blocker_kind(blocker, "dep"):
                 mod, blocker_scope, blocker_name = self._parse_dep_blocker_full(blocker)
-            elif blocker.startswith("<live>:"):
-                sym_id = blocker[len("<live>:"):]
-                parts = sym_id.rsplit(".", 1)
-                if len(parts) == 2:
-                    mod, blocker_name = parts
+            elif is_blocker_kind(blocker, "direct"):
+                mod, blocker_scope, blocker_name = self._parse_direct_blocker_full(blocker)
             if not mod or not blocker_name:
                 external.add(blocker)
                 continue
@@ -3742,81 +3720,63 @@ class HDDController:
         return f"{module}.{scope}.{name}" if scope else f"{module}.{name}"
 
     def _dep_blocker_id(self, module, name, scope=None):
-        if scope:
-            return f"<dep>:{module}:{scope}.{name}"
-        return f"<dep>:{module}.{name}"
+        return make_dep_blocker(module, name, scope=scope) if module and name else None
 
     def _direct_blocker_id(self, module, name, scope=None):
-        if module and scope:
-            return f"<direct>:{module}:{scope}.{name}"
-        if module:
-            return f"<direct>:{module}.{name}"
-        return None
-
-    def _parse_scoped_blocker_full(self, blocker, prefix):
-        payload = blocker[len(prefix):]
-        if ":" in payload:
-            module, rest = payload.split(":", 1)
-            parts = rest.rsplit(".", 1)
-            if len(parts) != 2:
-                return None, None, None
-            return module, parts[0], parts[1]
-        parts = payload.rsplit(".", 1)
-        if len(parts) == 2:
-            return parts[0], None, parts[1]
-        return None, None, payload or None
+        return make_direct_blocker(module, name, scope=scope) if module and name else None
 
     def _parse_direct_blocker_full(self, blocker):
-        return self._parse_scoped_blocker_full(blocker, "<direct>:")
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "direct":
+            return None, None, None
+        return parsed.get("module"), parsed.get("scope"), parsed.get("name")
 
     def _parse_dep_blocker_full(self, blocker):
-        payload = blocker[len("<dep>:"):]
-        if ":" in payload:
-            module, rest = payload.split(":", 1)
-            parts = rest.rsplit(".", 1)
-            if len(parts) != 2:
-                return None, None, None
-            return module, parts[0], parts[1]
-        parts = payload.rsplit(".", 1)
-        if len(parts) != 2:
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "dep":
             return None, None, None
-        return parts[0], None, parts[1]
+        return parsed.get("module"), parsed.get("scope"), parsed.get("name")
 
     def _parse_dep_blocker(self, blocker):
         mod, _scope, name = self._parse_dep_blocker_full(blocker)
         return mod, name
 
     def _parse_oracle_import_blocker(self, blocker):
-        payload = blocker[len("<oracle-import>:"):]
-        parts = payload.split("|")
-        if len(parts) != 5:
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "oracle_import":
             return None, None, None, None, ""
-        consumer_mod, provider_mod, source_name, local_name, local_scope = parts
-        return consumer_mod or None, provider_mod or None, source_name or None, local_name or None, local_scope or ""
+        return (
+            parsed.get("consumer_module"), parsed.get("provider_module"),
+            parsed.get("source_name"), parsed.get("local_name"),
+            parsed.get("local_scope") or "",
+        )
 
     def _parse_oracle_module_blocker(self, blocker):
-        payload = blocker[len("<oracle-module>:"):]
-        parts = payload.split("|")
-        if len(parts) != 4:
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "oracle_module":
             return None, None, None, ""
-        consumer_mod, provider_mod, source_name, local_scope = parts
-        return consumer_mod or None, provider_mod or None, source_name or None, local_scope or ""
+        return (
+            parsed.get("consumer_module"), parsed.get("provider_module"),
+            parsed.get("source_name"), parsed.get("local_scope") or "",
+        )
 
     def _parse_oracle_attr_blocker(self, blocker):
-        payload = blocker[len("<oracle-attr>:"):]
-        parts = payload.split("|")
-        if len(parts) != 4:
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "oracle_attr":
             return None, None, None, None
-        consumer_mod, provider_mod, attr_name, consumer_symbol = parts
-        return consumer_mod or None, provider_mod or None, attr_name or None, consumer_symbol or None
+        return (
+            parsed.get("consumer_module"), parsed.get("provider_module"),
+            parsed.get("attr_name"), parsed.get("consumer_symbol"),
+        )
 
     def _parse_oracle_name_blocker(self, blocker):
-        payload = blocker[len("<oracle-name>:"):]
-        parts = payload.split("|")
-        if len(parts) != 3:
+        parsed = parse_blocker_id(blocker)
+        if parsed.get("kind") != "oracle_name":
             return None, None, None
-        consumer_mod, missing_name, consumer_symbol = parts
-        return consumer_mod or None, missing_name or None, consumer_symbol or None
+        return (
+            parsed.get("consumer_module"), parsed.get("missing_name"),
+            parsed.get("consumer_symbol"),
+        )
 
     def _scope_for_existing_name(self, module, name, preferred_scope=None):
         fpath = self._module_to_filepath(module)
@@ -3877,7 +3837,7 @@ class HDDController:
         blocker_origins = blocker_origins or {}
         current_dep_blockers = None
         needs_primary_dep_check = any(
-            str(b).startswith("<dep>:") and not blocker_origins.get(b)
+            is_blocker_kind(b, "dep") and not blocker_origins.get(b)
             for b in blockers
         )
         if entry_filepath and needs_primary_dep_check:
@@ -3949,7 +3909,8 @@ class HDDController:
         return False
 
     def _oracle_blocker_still_alive(self, blocker):
-        if blocker.startswith("<oracle-import>:"):
+        kind = blocker_kind(blocker)
+        if kind == "oracle_import":
             consumer_mod, provider_mod, source_name, local_name, local_scope = (
                 self._parse_oracle_import_blocker(blocker)
             )
@@ -3962,7 +3923,7 @@ class HDDController:
                 return True, f"{blocker}: {reason}"
             return False, f"{blocker}({reason})"
 
-        if blocker.startswith("<oracle-module>:"):
+        if kind == "oracle_module":
             consumer_mod, provider_mod, local_name, local_scope = self._parse_oracle_module_blocker(blocker)
             if not (consumer_mod and provider_mod and local_name):
                 return False, f"{blocker}(invalid oracle module blocker)"
@@ -3974,7 +3935,7 @@ class HDDController:
                 return True, f"{blocker}: {reason}"
             return False, f"{blocker}({reason})"
 
-        if blocker.startswith("<oracle-attr>:"):
+        if kind == "oracle_attr":
             consumer_mod, provider_mod, attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
             if not (consumer_mod and attr_name and consumer_symbol):
                 return False, f"{blocker}(invalid oracle attr blocker)"
@@ -3986,7 +3947,7 @@ class HDDController:
                 return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references attribute {attr_name}"
             return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references attribute {attr_name})"
 
-        if blocker.startswith("<oracle-name>:"):
+        if kind == "oracle_name":
             consumer_mod, missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
             if not (consumer_mod and missing_name and consumer_symbol):
                 return False, f"{blocker}(invalid oracle name blocker)"
@@ -4005,7 +3966,8 @@ class HDDController:
         blocker_origins=None,
         current_dep_blockers_by_origin=None,
     ):
-        if blocker.startswith("<dep>:"):
+        kind = blocker_kind(blocker)
+        if kind == "dep":
             mod, blocker_scope, sname = self._parse_dep_blocker_full(blocker)
             if not mod or not sname:
                 return False, f"{blocker}(invalid dep blocker)"
@@ -4049,7 +4011,7 @@ class HDDController:
                 return True, f"{blocker} still on disk"
             return False, f"{blocker}(removed from {mod})"
 
-        if blocker.startswith("<direct>:"):
+        if kind == "direct":
             mod, blocker_scope, sname = self._parse_direct_blocker_full(blocker)
             if not sname:
                 return False, f"{blocker}(invalid direct blocker)"
@@ -4065,117 +4027,41 @@ class HDDController:
                 return True, f"{blocker} still present"
             return False, f"{blocker}(removed)"
 
-        if blocker.startswith("<oracle-"):
+        if is_oracle_blocker(blocker):
             return self._oracle_blocker_still_alive(blocker)
 
-        # Legacy support for older in-memory entries/tests; new blocker builds
-        # produce <dep>: ids instead.
-        if blocker.startswith("<live>:"):
-            sym_id = blocker[len("<live>:"):]
-            parts = sym_id.rsplit(".", 1)
-            if len(parts) == 2 and self._symbol_graph:
-                mod, sname = parts
-                if sname not in self._symbol_graph.live_symbols.get(mod, set()):
-                    return False, f"{blocker}(gone from live)"
-                fpath = self._module_to_filepath(mod)
-                if fpath and self._name_defined_in_file_cached(fpath, sname):
-                    return True, f"{blocker} still in live_symbols and on disk"
-                return False, f"{blocker}(removed from {os.path.basename(fpath) if fpath else mod})"
-            return False, f"{blocker}(no symbol_graph)"
-
-        if blocker.startswith("<static-import>:"):
-            importer_mod, target_mod, source_name, local_name = self._parse_static_import_blocker(
-                blocker, fallback_name=name
-            )
-            if target_mod and source_name:
-                alive, reason = self._static_import_edge_alive(
-                    importer_mod, target_mod, source_name, local_name
-                )
-                if alive:
-                    return True, f"{blocker}: {reason}"
-                return False, f"{blocker}({reason})"
-
-            fpath = self._module_to_filepath(importer_mod)
-            if not fpath or not os.path.exists(fpath):
-                return False, f"{blocker}(file removed: {fpath})"
-            if self._name_imported_in_file_cached(fpath, local_name):
-                return True, f"{blocker}: '{local_name}' still imported by {os.path.basename(fpath)}"
-            return False, f"{blocker}('{local_name}' gone from {os.path.basename(fpath)})"
-
-        if blocker.startswith("<cycle>:"):
-            cyc_mod = blocker[len("<cycle>:"):]
+        if kind == "cycle":
+            cyc_mod = parse_blocker_id(blocker).get("module")
             fpath = entry_filepath or self._module_to_filepath(cyc_mod)
             if fpath and self._name_imported_in_file_cached(fpath, name):
                 return True, f"{blocker}: '{name}' still imported by {cyc_mod}"
             return False, f"{blocker}('{name}' no longer imported by {cyc_mod})"
 
-        if blocker and not blocker.startswith("<"):
-            if entry_filepath and (
-                self._name_defined_in_file_cached(entry_filepath, blocker)
-                or self._name_imported_in_file_cached(entry_filepath, blocker)
-            ):
-                return True, f"{blocker} still present in {os.path.basename(entry_filepath)}"
-            location = os.path.basename(entry_filepath) if entry_filepath else "entry file"
-            return False, f"{blocker}(removed from {location})"
-
         return False, f"{blocker}(unknown blocker type - retry)"
 
 
-    def _parse_static_import_blocker(self, blocker, fallback_name=None):
-        payload = blocker[len("<static-import>:"):]
-        if "|" in payload:
-            parts = payload.split("|", 3)
-            if len(parts) == 4:
-                return tuple(parts)
-        parts = payload.rsplit(".", 1)
-        importer_mod = parts[0]
-        local_name = parts[1] if len(parts) == 2 else fallback_name
-        return importer_mod, None, None, local_name or fallback_name
-
-    def _static_import_wake_key(self, blocker):
-        if not blocker.startswith("<static-import>:"):
-            return None
-        importer_mod, _target_mod, _source_name, local_name = self._parse_static_import_blocker(blocker)
-        if not importer_mod or not local_name:
-            return None
-        return f"<static-import>:{importer_mod}.{local_name}"
-
     def _blocker_wake_key(self, blocker, entry_filepath=None):
-        if blocker.startswith("<dep>:"):
+        kind = blocker_kind(blocker)
+        if kind in {"dep", "direct", "cycle"}:
             return blocker
-        if blocker.startswith("<live>:"):
-            return blocker
-        if blocker.startswith("<static-import>:"):
-            return self._static_import_wake_key(blocker)
-        if blocker.startswith("<direct>:"):
-            return blocker
-        if blocker.startswith("<oracle-import>:"):
+        if kind == "oracle_import":
             consumer_mod, _provider_mod, _source_name, local_name, _local_scope = (
                 self._parse_oracle_import_blocker(blocker)
             )
-            if consumer_mod and local_name:
-                return f"<static-import>:{consumer_mod}.{local_name}"
-            return None
-        if blocker.startswith("<oracle-module>:"):
+            return make_import_wake_key(consumer_mod, local_name)
+        if kind == "oracle_module":
             consumer_mod, _provider_mod, source_name, _local_scope = self._parse_oracle_module_blocker(blocker)
-            if consumer_mod and source_name:
-                return f"<static-import>:{consumer_mod}.{source_name}"
-            return None
-        if blocker.startswith("<oracle-attr>:"):
+            return make_import_wake_key(consumer_mod, source_name)
+        if kind == "oracle_attr":
             consumer_mod, _provider_mod, _attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
             if consumer_mod and consumer_symbol:
                 return f"{consumer_mod}.{consumer_symbol}"
             return None
-        if blocker.startswith("<oracle-name>:"):
+        if kind == "oracle_name":
             consumer_mod, _missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
             if consumer_mod and consumer_symbol:
                 return f"{consumer_mod}.{consumer_symbol}"
             return None
-        if blocker.startswith("<cycle>:"):
-            return blocker
-        if blocker and not blocker.startswith("<") and entry_filepath:
-            module = self._resolve_current_module_name(entry_filepath)
-            return f"{module}.{blocker}" if module else blocker
         return None
 
     def _static_import_edge_alive(self, importer_mod, target_mod, source_name, local_name, local_scope=None):
@@ -4381,9 +4267,9 @@ class HDDController:
         scheduling, one full sweep without progress is a fixed point.
         """
         # 1. Track global stagnation
-        if self._hdd_epoch > self._sweep_last_epoch:
+        if self._progress_version > self._sweep_last_progress_version:
             self._sweep_stagnation = 0
-            self._sweep_last_epoch = self._hdd_epoch
+            self._sweep_last_progress_version = self._progress_version
         else:
             self._sweep_stagnation += 1
 
@@ -4391,9 +4277,9 @@ class HDDController:
             if self._failure_entries:
                 self.logger.info(
                     "  [CACHE-SWEEP] %d stagnant sweep → stop "
-                    "(epoch=%d, last_progress_epoch=%d, %d cached failures remain)",
-                    self._sweep_stagnation, self._hdd_epoch,
-                    self._sweep_last_epoch, len(self._failure_entries),
+                    "(progress_version=%d, last_progress_version=%d, %d cached failures remain)",
+                    self._sweep_stagnation, self._progress_version,
+                    self._sweep_last_progress_version, len(self._failure_entries),
                 )
             return False
 
@@ -4482,18 +4368,10 @@ class HDDController:
                 f"{module}.{removed_name}",
                 self._dep_blocker_id(module, removed_name),
                 self._direct_blocker_id(module, removed_name),
-                f"<live>:{module}.{removed_name}",
-                f"<static-import>:{module}.{removed_name}",
-                f"<cycle>:{module}",
+                make_import_wake_key(module, removed_name),
+                make_cycle_blocker(module),
             ])
-        else:
-            keys.extend([
-                removed_name,
-                f"<dep>:{removed_name}",
-                f"<live>:{removed_name}",
-                f"<static-import>:{removed_name}",
-                f"<cycle>:{module}",
-            ])
+        keys = [key for key in keys if key]
         all_blocked = set()
         hits = []
         matched_keys_by_cache = {}
@@ -4606,10 +4484,10 @@ class HDDController:
             self._log_wake_details(
                 fully_woken, partially_woken, matched_by_cache, remaining_by_cache
             )
-        elif any(k for k in keys if k.startswith("<dep>") or k.startswith("<cycle>")):
+        elif any(is_blocker_kind(k, "dep", "cycle") for k in keys):
             self.logger.debug(
                 f"    [WAKE] '{module}.{removed_name}' → no blocked entries found "
-                f"(tried {[k for k in keys if k.startswith('<')][:3]})"
+                f"(tried {[k for k in keys if isinstance(k, str) and k.startswith('<')][:3]})"
             )
         return local_woke_names
 

@@ -346,7 +346,7 @@ def side():
 
         cache_key = (str(provider_init), "primary")
         ctrl._cache_failure_entry(
-            cache_key, blockers, str(provider_init), epoch=0, blocker_origins=origins
+            cache_key, blockers, str(provider_init), blocker_origins=origins
         )
         assert ctrl._cached_failure_should_skip(
             cache_key, ctrl._failure_entries[cache_key], str(provider_init), "primary", 1, 1
@@ -432,7 +432,7 @@ def side():
         )[0]
 
         cache_key = (str(provider_init), "", "primary")
-        ctrl._cache_failure_entry(cache_key, blockers, str(provider_init), epoch=0)
+        ctrl._cache_failure_entry(cache_key, blockers, str(provider_init))
         assert cache_key in ctrl._blocked_by["<direct>:provider.side"]
 
         _write(provider_init, "def primary():\n    return 1\n")

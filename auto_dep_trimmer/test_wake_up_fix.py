@@ -96,7 +96,7 @@ def test_partial_wake_up():
     blockers = ctrl._build_blockers(
         "ArrowDtype", init_py, "ImportError: cannot import name 'ArrowDtype'"
     )
-    ctrl._cache_failure_entry(cache_key, blockers, init_py, epoch=4)
+    ctrl._cache_failure_entry(cache_key, blockers, init_py)
     assert len(blockers) == 4
 
     _write(importers["pandas._testing"], "pass\n")
@@ -140,61 +140,6 @@ def test_partial_wake_up():
         wake_key = ctrl._blocker_wake_key(blocker)
         assert cache_key not in ctrl._blocked_by.get(wake_key, set())
 
-def test_cycle_wake_up():
-    """
-    When the same cache_key is woken by a <cycle> blocker, only the cycle
-    blocker should be removed.  <live> blockers should remain untouched.
-    """
-    ctrl = _make_controller()
-    ctrl.logger.setLevel(logging.DEBUG)
-
-    pkg_core = os.path.join(ctrl._tmpdir, "pkg", "core.py")
-    with open(pkg_core, "w") as f:
-        f.write("class SomeClass:\n    pass\n")
-    ctrl._symbol_graph = type(
-        "FakeSymbolGraph", (), {"live_symbols": {"pkg.core": {"SomeClass"}}}
-    )()
-
-    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "__init__.py"), "some_import")
-    blockers = {
-        "<live>:pkg.core.SomeClass",
-        "<cycle>:pkg",
-    }
-    ctrl._failure_entries[cache_key] = {
-        "blockers": blockers,
-        "epoch": 0,
-        "filepath": cache_key[0],
-    }
-    ctrl._blocked_by["<live>:pkg.core.SomeClass"] = {cache_key}
-    ctrl._blocked_by["<cycle>:pkg"] = {cache_key}
-
-    print("=== Cycle wake-up test ===")
-    print(f"Initial blockers: {ctrl._failure_entries[cache_key]['blockers']}")
-
-    # Wake-up: the cycle is resolved (some_import in __init__ no longer
-    # causes circular import)
-    ctrl._wake_up_blocked("pkg", "some_import")
-
-    still_there = cache_key in ctrl._failure_entries
-    print(f"Entry still in _failure_entries: {still_there}")
-    if still_there:
-        rem = ctrl._failure_entries[cache_key]["blockers"]
-        print(f"Remaining blockers: {rem}")
-
-    assert still_there, "Should still have the <live> blocker"
-    assert ctrl._failure_entries[cache_key]["blockers"] == {"<live>:pkg.core.SomeClass"}
-    assert cache_key not in ctrl._dirty_files  # not fully resolved
-
-    # Now resolve the <live> blocker
-    ctrl._wake_up_blocked("pkg.core", "SomeClass",
-                          current_filepath="/tmp/other_file.py")
-    assert cache_key not in ctrl._failure_entries  # fully invalidated
-    assert cache_key[0] in ctrl._dirty_files
-
-    print("✓ Cycle + live partial wake-up works correctly\n")
-    print("=== ALL CHECKS PASSED ===")
-
-
 def test_static_import_alias_uses_local_name_for_blocker_and_wake():
     ctrl = _make_controller()
     root = ctrl._tmpdir
@@ -218,7 +163,7 @@ def test_static_import_alias_uses_local_name_for_blocker_and_wake():
 
     blockers = ctrl._build_blockers("Foo", provider_init, "ImportError: cannot import name 'Foo'")
     cache_key = (provider_init, "Foo")
-    ctrl._cache_failure_entry(cache_key, blockers, provider_init, epoch=0)
+    ctrl._cache_failure_entry(cache_key, blockers, provider_init)
 
     expected = ctrl._dep_blocker_id("consumer", "Bar")
     assert blockers == {expected}
@@ -257,7 +202,6 @@ def _cache_static_blocker(ctrl, entry_filepath, entry_name, blocker_module, bloc
     blocker = ctrl._dep_blocker_id(blocker_module, blocker_name)
     ctrl._failure_entries[cache_key] = {
         "blockers": {blocker},
-        "epoch": 0,
         "filepath": entry_filepath,
     }
     ctrl._blocked_by.setdefault(blocker, set()).add(cache_key)
@@ -296,7 +240,7 @@ def test_partial_wake_trims_blocker_origins():
         ctrl._dep_blocker_id("consumer", "use_b"): {("provider", "side_b")},
     }
     ctrl._cache_failure_entry(
-        cache_key, blockers, provider_init, epoch=0, blocker_origins=origins
+        cache_key, blockers, provider_init, blocker_origins=origins
     )
 
     ctrl._wake_up_blocked("consumer", "use_a", current_filepath=consumer_init)
@@ -415,7 +359,7 @@ def test_type_checking_side_effect_import_name_wakes_static_blocker():
 
     cache_key = (pandas_init, "TimedeltaIndex")
     blocker = ctrl._dep_blocker_id("pandas.tseries.frequencies", "TimedeltaIndex")
-    ctrl._cache_failure_entry(cache_key, {blocker}, pandas_init, epoch=0)
+    ctrl._cache_failure_entry(cache_key, {blocker}, pandas_init)
 
     before_tree = ast.parse(
         "from typing import TYPE_CHECKING\n"
@@ -557,76 +501,15 @@ def test_unified_dep_does_not_jump_to_same_origin_sibling_imports():
     assert blockers == {"<dep>:rootpkg.X"}
     assert "<dep>:b.use" not in blockers
 
-def test_cached_failure_uses_global_epoch_threshold():
-    ctrl = _make_controller()
-    ctrl._epoch_threshold = 8
-    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
-    ctrl._hdd_epoch = 10
-    ctrl._failure_entries[cache_key] = {
-        "blockers": {"<dep>:pkg.root"},
-        "epoch": 3,
-        "filepath": cache_key[0],
-    }
-    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
-    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
-
-    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 99)
-
-    assert should_skip is True
-    assert cache_key in ctrl._failure_entries
-
-
-def test_cached_failure_force_retries_after_global_epoch_threshold():
-    ctrl = _make_controller()
-    ctrl._epoch_threshold = 8
-    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
-    ctrl._hdd_epoch = 11
-    ctrl._failure_entries[cache_key] = {
-        "blockers": {"<dep>:pkg.root"},
-        "epoch": 3,
-        "filepath": cache_key[0],
-    }
-    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
-    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
-
-    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
-
-    assert should_skip is False
-    assert cache_key not in ctrl._failure_entries
-    assert cache_key not in ctrl._blocked_by.get("<dep>:pkg.root", set())
-
-
 def test_cached_failure_retries_immediately_when_blocker_dead():
     ctrl = _make_controller()
     cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
-    ctrl._hdd_epoch = 3
     ctrl._failure_entries[cache_key] = {
         "blockers": {"<dep>:pkg.root"},
-        "epoch": 3,
         "filepath": cache_key[0],
     }
     ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
     ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (False, "dead")
-
-    should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
-
-    assert should_skip is False
-    assert cache_key not in ctrl._failure_entries
-
-
-def test_cached_failure_conservative_uses_same_global_epoch_rule():
-    ctrl = _make_controller()
-    ctrl._epoch_threshold = 8
-    ctrl._strategy = "conservative"
-    cache_key = (os.path.join(ctrl._tmpdir, "pkg", "mod.py"), "foo")
-    ctrl._hdd_epoch = 11
-    ctrl._failure_entries[cache_key] = {
-        "blockers": {"<dep>:pkg.root"},
-        "epoch": 3,
-        "filepath": cache_key[0],
-    }
-    ctrl._blocked_by["<dep>:pkg.root"] = {cache_key}
-    ctrl._blockers_still_alive = lambda name, blockers, entry_filepath=None: (True, "alive")
 
     should_skip = ctrl._cached_failure_should_skip(cache_key, ctrl._failure_entries[cache_key], cache_key[0], "foo", 1, 1)
 
@@ -662,7 +545,7 @@ to_datetime = _assemble_from_unit_mappings
 def test_self_resolvable_same_file_bundle_blocker():
     ctrl = _make_controller()
     datetimes_py = _setup_self_blocker_datetimes(ctrl)
-    blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+    blocker = ctrl._direct_blocker_id("pkg.tools.datetimes", "_assemble_from_unit_mappings")
 
     resolved, retry_names, detail = ctrl._self_resolvable_blockers(
         (datetimes_py, "to_datetime"), {blocker}
@@ -686,7 +569,7 @@ def to_datetime(value):
 """.lstrip(),
     )
     ctrl._symbol_graph = _FakeSymbolGraph({"pkg.tools.datetimes": {"_unrelated"}})
-    blocker = "<live>:pkg.tools.datetimes._unrelated"
+    blocker = ctrl._direct_blocker_id("pkg.tools.datetimes", "_unrelated")
 
     resolved, external, _detail = ctrl._self_resolvable_blockers(
         (datetimes_py, "to_datetime"), {blocker}
@@ -704,7 +587,7 @@ def test_self_resolvable_rejects_cross_file_blocker():
     ctrl._symbol_graph = _FakeSymbolGraph(
         {"pkg.other": {"_assemble_from_unit_mappings"}}
     )
-    blocker = "<live>:pkg.other._assemble_from_unit_mappings"
+    blocker = ctrl._direct_blocker_id("pkg.other", "_assemble_from_unit_mappings")
 
     resolved, external, _detail = ctrl._self_resolvable_blockers(
         (datetimes_py, "to_datetime"), {blocker}
@@ -720,9 +603,9 @@ def test_self_resolvable_wake_promotes_partial_to_full_wake():
     api_py = os.path.join(ctrl._tmpdir, "pkg", "api.py")
     _write(api_py, "from pkg.tools.datetimes import to_datetime\n")
     cache_key = (datetimes_py, "to_datetime")
-    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
+    self_blocker = ctrl._direct_blocker_id("pkg.tools.datetimes", "_assemble_from_unit_mappings")
     static_blocker = ctrl._dep_blocker_id("pkg.api", "to_datetime")
-    ctrl._cache_failure_entry(cache_key, {live_blocker, static_blocker}, datetimes_py)
+    ctrl._cache_failure_entry(cache_key, {self_blocker, static_blocker}, datetimes_py)
 
     ctrl._wake_up_blocked("pkg.api", "to_datetime", current_filepath=api_py)
 
@@ -732,7 +615,7 @@ def test_self_resolvable_wake_promotes_partial_to_full_wake():
         ("", "to_datetime"),
         ("", "_assemble_from_unit_mappings"),
     }
-    assert cache_key not in ctrl._blocked_by.get(live_blocker, set())
+    assert cache_key not in ctrl._blocked_by.get(self_blocker, set())
     assert cache_key not in ctrl._blocked_by.get(static_blocker, set())
 
 
@@ -740,8 +623,8 @@ def test_same_file_wake_returns_local_retry_names_without_dirtying_file():
     ctrl = _make_controller()
     datetimes_py = _setup_self_blocker_datetimes(ctrl)
     cache_key = (datetimes_py, "to_datetime")
-    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
-    ctrl._cache_failure_entry(cache_key, {live_blocker}, datetimes_py)
+    self_blocker = ctrl._direct_blocker_id("pkg.tools.datetimes", "_assemble_from_unit_mappings")
+    ctrl._cache_failure_entry(cache_key, {self_blocker}, datetimes_py)
 
     local_woke = ctrl._wake_up_blocked(
         "pkg.tools.datetimes",
@@ -795,12 +678,12 @@ def keep():
     assert "def keep" in result
 
 
-def test_self_resolvable_sweep_does_not_requeue_live_self_blocker():
+def test_self_resolvable_sweep_does_not_requeue_dep_self_blocker():
     ctrl = _make_controller()
     datetimes_py = _setup_self_blocker_datetimes(ctrl)
     cache_key = (datetimes_py, "to_datetime")
-    live_blocker = "<live>:pkg.tools.datetimes._assemble_from_unit_mappings"
-    ctrl._cache_failure_entry(cache_key, {live_blocker}, datetimes_py)
+    self_blocker = ctrl._direct_blocker_id("pkg.tools.datetimes", "_assemble_from_unit_mappings")
+    ctrl._cache_failure_entry(cache_key, {self_blocker}, datetimes_py)
 
     woke = ctrl._sweep_unblocked_failures()
 
@@ -822,7 +705,6 @@ if __name__ == "__main__":
 
     try:
         test_partial_wake_up()
-        test_cycle_wake_up()
         test_static_import_alias_uses_local_name_for_blocker_and_wake()
         test_multi_removed_defined_names_wake_each_alias()
         test_removed_defined_names_does_not_wake_when_name_still_defined()
@@ -832,17 +714,14 @@ if __name__ == "__main__":
         test_unified_dep_prefers_nearest_live_downstream_symbol()
         test_unified_dep_uses_nearest_existing_node_when_branch_has_no_live()
         test_unified_dep_does_not_jump_to_same_origin_sibling_imports()
-        test_cached_failure_uses_global_epoch_threshold()
-        test_cached_failure_force_retries_after_global_epoch_threshold()
         test_cached_failure_retries_immediately_when_blocker_dead()
-        test_cached_failure_conservative_uses_same_global_epoch_rule()
         test_self_resolvable_same_file_bundle_blocker()
         test_self_resolvable_rejects_same_file_non_bundle_blocker()
         test_self_resolvable_rejects_cross_file_blocker()
         test_self_resolvable_wake_promotes_partial_to_full_wake()
         test_same_file_wake_returns_local_retry_names_without_dirtying_file()
         test_fast_retry_consumes_same_file_wake_queue()
-        test_self_resolvable_sweep_does_not_requeue_live_self_blocker()
+        test_self_resolvable_sweep_does_not_requeue_dep_self_blocker()
     finally:
         for d in _TMPDIRS:
             shutil.rmtree(d, ignore_errors=True)
@@ -874,12 +753,12 @@ def test_deterministic_sweep_order_and_single_stagnant_stop():
 
     # Insert in reverse order; sweep must still enqueue by stable cache key.
     ctrl._failure_entries[(z_path, "z")] = {
-        "blockers": set(), "epoch": 0, "filepath": z_path,
+        "blockers": set(), "filepath": z_path,
     }
     ctrl._failure_entries[(a_path, "a")] = {
-        "blockers": set(), "epoch": 0, "filepath": a_path,
+        "blockers": set(), "filepath": a_path,
     }
-    ctrl._hdd_epoch = 1
+    ctrl._progress_version = 1
 
     assert ctrl._sweep_unblocked_failures() is True
     assert list(ctrl._woke_names) == [a_path, z_path]
@@ -888,7 +767,7 @@ def test_deterministic_sweep_order_and_single_stagnant_stop():
     # rerun would see identical state, so it must stop without requeueing.
     stalled_key = (a_path, "stalled")
     ctrl._failure_entries[stalled_key] = {
-        "blockers": set(), "epoch": ctrl._hdd_epoch, "filepath": a_path,
+        "blockers": set(), "filepath": a_path,
     }
     assert ctrl._sweep_unblocked_failures() is False
     assert stalled_key in ctrl._failure_entries

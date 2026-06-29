@@ -156,7 +156,7 @@ ImportError: cannot import name 'Foo' from 'provider' ({provider_init})'''
         assert "still imported" in reason
 
         cache_key = (str(provider_init), "", "Foo")
-        ctrl._cache_failure_entry(cache_key, blockers, str(provider_init), epoch=0)
+        ctrl._cache_failure_entry(cache_key, blockers, str(provider_init))
         _write(consumer_init, "pass\n")
         ctrl._invalidate_source_caches(str(consumer_init))
         ctrl._wake_up_blocked("consumer", "Bar", current_filepath=str(consumer_init))
@@ -214,7 +214,7 @@ AttributeError: module 'numpy' has no attribute 'argsort' '''
         assert alive is True
 
         cache_key = (str(numpy_init), "", "argsort")
-        ctrl._cache_failure_entry(cache_key, blockers, str(numpy_init), epoch=0)
+        ctrl._cache_failure_entry(cache_key, blockers, str(numpy_init))
         _write(consumer_init, "import numpy as np\n")
         ctrl._invalidate_source_caches(str(consumer_init))
         ctrl._wake_up_blocked("consumer", "sort_values", current_filepath=str(consumer_init))
