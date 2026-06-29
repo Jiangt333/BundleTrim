@@ -166,6 +166,33 @@ ImportError: cannot import name 'Foo' from 'provider' ({provider_init})'''
         ctrl.cleanup()
 
 
+def test_oracle_circular_import_uses_cycle_fallback(tmp_path):
+    ctrl, _target = _make_controller(
+        tmp_path,
+        {
+            "pkg": {
+                "__init__.py": "",
+                "a.py": "class X:\n    pass\n",
+                "b.py": "from pkg.a import X\n",
+            }
+        },
+    )
+    try:
+        a_py = tmp_path / "pkg" / "a.py"
+        b_py = tmp_path / "pkg" / "b.py"
+        err = f'''Traceback (most recent call last):
+  File "{b_py}", line 1, in <module>
+    from pkg.a import X
+ImportError: cannot import name 'X' from partially initialized module 'pkg.a' (most likely due to a circular import)'''
+        blockers = ctrl._build_blockers_for_names({"X"}, str(a_py), err, primary_name="X")
+        assert blockers == {"<cycle>:pkg.a"}
+        stats = ctrl.get_blocker_attribution_stats()["candidate_attribution"]
+        assert stats["cycle"] == 1
+        assert stats["oracle_guided"] == 0
+    finally:
+        ctrl.cleanup()
+
+
 def test_oracle_attr_blocker_alive_and_wake_by_scope(tmp_path):
     ctrl, _target = _make_controller(
         tmp_path,

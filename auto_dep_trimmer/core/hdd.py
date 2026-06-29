@@ -18,6 +18,7 @@ from core.symbol_graph import (
     collect_future_annotation_refs,
     collect_module_aliases,
 )
+from core.oracle_attribution import parse_oracle_failure
 
 
 # ---------------------------------------------------------------------------
@@ -879,6 +880,8 @@ class HDDController:
         self._scoped_symbol_cache: dict[str, dict] = {}     # filepath→scope-aware import-time defs/refs
         self._blocker_attribution_seen = {
             "dep": set(),
+            "direct": set(),
+            "oracle_guided": set(),
             "cycle": set(),
             "zero": set(),
         }
@@ -1082,13 +1085,14 @@ class HDDController:
         attribution = report["candidate_attribution"]
         graph = report["graph"]
         self.logger.info(
-            "[BLOCKER-SUMMARY] unique=%d dep=%d cycle=%d direct=%d zero=%d "
+            "[BLOCKER-SUMMARY] unique=%d dep=%d direct=%d oracle_guided=%d cycle=%d zero=%d "
             "module_attr_edges=%d class_member_edges=%d class_attr_edges=%d "
             "annotation_edges=%d reexport_edges=%d scanned_files=%d cross_import_edges=%d",
             attribution["total_unique"],
             attribution["dep"],
-            attribution["cycle"],
             attribution.get("direct", 0),
+            attribution.get("oracle_guided", 0),
+            attribution["cycle"],
             attribution["zero"],
             graph["module_attr_edges"],
             graph.get("class_member_edges", 0),
@@ -2770,6 +2774,132 @@ class HDDController:
         result = blame or ({primary_symbol} if primary_symbol else set())
         return (result, False) if return_hint_narrowed else result
 
+    def _source_mentions_name(self, source_line, name):
+        if not source_line or not name:
+            return False
+        return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", source_line))
+
+    def _oracle_consumer_symbol(self, frame):
+        if not frame or not frame.module:
+            return ""
+        func = (frame.func or "").strip()
+        if not func or func == "<module>":
+            return ""
+        return func
+
+    def _oracle_import_blocker_id(self, consumer_mod, provider_mod, source_name, local_name, local_scope=""):
+        return f"<oracle-import>:{consumer_mod}|{provider_mod}|{source_name}|{local_name}|{local_scope or ''}"
+
+    def _oracle_module_blocker_id(self, consumer_mod, provider_mod, source_name, local_scope=""):
+        return f"<oracle-module>:{consumer_mod}|{provider_mod}|{source_name}|{local_scope or ''}"
+
+    def _oracle_attr_blocker_id(self, consumer_mod, provider_mod, attr_name, consumer_symbol):
+        return f"<oracle-attr>:{consumer_mod}|{provider_mod or ''}|{attr_name}|{consumer_symbol}"
+
+    def _oracle_name_blocker_id(self, consumer_mod, missing_name, consumer_symbol):
+        return f"<oracle-name>:{consumer_mod}|{missing_name}|{consumer_symbol}"
+
+    def _find_oracle_import_local(self, consumer_mod, provider_mod, source_name):
+        fpath = self._module_to_filepath(consumer_mod)
+        if not fpath:
+            return source_name, ""
+        matches = []
+        for edge in self._import_edges_in_file_cached(fpath):
+            if len(edge) == 4:
+                target_mod, imported_name, local_scope, local_name = edge
+            else:
+                target_mod, imported_name, local_name = edge
+                local_scope = ""
+            if target_mod == provider_mod and imported_name == source_name:
+                matches.append((local_name, local_scope or ""))
+        if matches:
+            return sorted(matches)[0]
+        return source_name, ""
+
+    def _oracle_seeded_dep_blockers(self, hint, blocker_origins, sources):
+        provider = hint.provider_module
+        missing = hint.missing_name
+        if not provider or not missing or not self._module_to_filepath(provider):
+            return set()
+        blockers = set()
+        for dep_node in sorted(
+            self._find_unified_blocker_nodes(provider, missing),
+            key=lambda item: tuple(str(part) for part in item),
+        ):
+            if len(dep_node) == 3:
+                dep_mod, dep_scope, dep_name = dep_node
+            else:
+                dep_mod, dep_name = dep_node
+                dep_scope = None
+            if dep_mod == provider and dep_name == missing and dep_scope in {None, ""}:
+                continue
+            bid = self._dep_blocker_id(dep_mod, dep_name, scope=dep_scope)
+            blockers.add(bid)
+            blocker_origins.setdefault(bid, set()).add((provider, "", missing))
+            sources.add(("dep", f"oracle:{provider}.{missing}->{self._format_dep_symbol(dep_mod, dep_scope, dep_name)}"))
+        return blockers
+
+    def _build_oracle_guided_blockers(self, filepath, oracle_error, blocker_origins, sources):
+        if not oracle_error:
+            return set()
+        try:
+            hint = parse_oracle_failure(
+                oracle_error,
+                self.library_paths,
+                self.target_script,
+                self._resolve_current_module_name,
+            )
+        except Exception as exc:
+            self.logger.debug("    [BLOCKER] oracle failure parse failed: %s", exc)
+            return set()
+
+        dep_blockers = self._oracle_seeded_dep_blockers(hint, blocker_origins, sources)
+        if dep_blockers:
+            return dep_blockers
+
+        missing = hint.missing_name
+        provider = hint.provider_module
+        consumer = hint.consumer_frame
+        consumer_mod = consumer.module if consumer else None
+        if not missing or not consumer_mod:
+            return set()
+
+        blockers = set()
+        if hint.kind == "import_error":
+            if not provider or not self._module_to_filepath(provider):
+                return set()
+            local_name, local_scope = self._find_oracle_import_local(consumer_mod, provider, missing)
+            bid = self._oracle_import_blocker_id(consumer_mod, provider, missing, local_name, local_scope)
+            blockers.add(bid)
+            sources.add(("oracle", f"import {consumer_mod}:{local_name}->{provider}.{missing}"))
+        elif hint.kind == "attribute_error":
+            consumer_symbol = self._oracle_consumer_symbol(consumer)
+            if not consumer_symbol:
+                return set()
+            if provider and not self._module_to_filepath(provider):
+                return set()
+            if not provider and not self._source_mentions_name(consumer.source_line, missing):
+                return set()
+            bid = self._oracle_attr_blocker_id(consumer_mod, provider, missing, consumer_symbol)
+            blockers.add(bid)
+            target = f"{provider}.{missing}" if provider else missing
+            sources.add(("oracle", f"attr {consumer_mod}.{consumer_symbol}->{target}"))
+        elif hint.kind == "name_error":
+            consumer_symbol = self._oracle_consumer_symbol(consumer)
+            if not consumer_symbol or not self._source_mentions_name(consumer.source_line, missing):
+                return set()
+            bid = self._oracle_name_blocker_id(consumer_mod, missing, consumer_symbol)
+            blockers.add(bid)
+            sources.add(("oracle", f"name {consumer_mod}.{consumer_symbol}->{missing}"))
+        elif hint.kind == "module_not_found":
+            if not provider or not self._module_to_filepath(provider):
+                return set()
+            local_name, local_scope = self._find_oracle_import_local(consumer_mod, provider, missing or provider)
+            bid = self._oracle_module_blocker_id(consumer_mod, provider, local_name, local_scope)
+            blockers.add(bid)
+            sources.add(("oracle", f"module {consumer_mod}:{local_name}->{provider}"))
+        return blockers
+
     def _build_blockers_for_names(
         self,
         names,
@@ -2856,9 +2986,16 @@ class HDDController:
                     sources.add(("hint", _symbol_display(blamed_symbol)))
                 blockers.update(blamed_blockers)
 
+        if not blockers:
+            blockers.update(
+                self._build_oracle_guided_blockers(
+                    filepath, oracle_error, blocker_origins, sources
+                )
+            )
+
         if not blockers and oracle_error and (
-                "ImportError" in oracle_error or "circular" in oracle_error.lower()
-                or "partially initialized" in oracle_error):
+                "circular" in oracle_error.lower()
+                or "partially initialized" in oracle_error.lower()):
             bid = f"<cycle>:{module or 'unknown'}"
             blockers.add(bid)
             sources.add(("cycle", module or "unknown"))
@@ -2869,6 +3006,10 @@ class HDDController:
         candidate_key = (os.path.abspath(filepath), _symbol_scope(primary_symbol), primary)
         if any(str(item).startswith("<dep>:") for item in blockers):
             category = "dep"
+        elif any(str(item).startswith("<direct>:") for item in blockers):
+            category = "direct"
+        elif any(str(item).startswith("<oracle-") for item in blockers):
+            category = "oracle_guided"
         elif any(str(item).startswith("<cycle>:") for item in blockers):
             category = "cycle"
         elif blockers:
@@ -3643,6 +3784,38 @@ class HDDController:
         mod, _scope, name = self._parse_dep_blocker_full(blocker)
         return mod, name
 
+    def _parse_oracle_import_blocker(self, blocker):
+        payload = blocker[len("<oracle-import>:"):]
+        parts = payload.split("|")
+        if len(parts) != 5:
+            return None, None, None, None, ""
+        consumer_mod, provider_mod, source_name, local_name, local_scope = parts
+        return consumer_mod or None, provider_mod or None, source_name or None, local_name or None, local_scope or ""
+
+    def _parse_oracle_module_blocker(self, blocker):
+        payload = blocker[len("<oracle-module>:"):]
+        parts = payload.split("|")
+        if len(parts) != 4:
+            return None, None, None, ""
+        consumer_mod, provider_mod, source_name, local_scope = parts
+        return consumer_mod or None, provider_mod or None, source_name or None, local_scope or ""
+
+    def _parse_oracle_attr_blocker(self, blocker):
+        payload = blocker[len("<oracle-attr>:"):]
+        parts = payload.split("|")
+        if len(parts) != 4:
+            return None, None, None, None
+        consumer_mod, provider_mod, attr_name, consumer_symbol = parts
+        return consumer_mod or None, provider_mod or None, attr_name or None, consumer_symbol or None
+
+    def _parse_oracle_name_blocker(self, blocker):
+        payload = blocker[len("<oracle-name>:"):]
+        parts = payload.split("|")
+        if len(parts) != 3:
+            return None, None, None
+        consumer_mod, missing_name, consumer_symbol = parts
+        return consumer_mod or None, missing_name or None, consumer_symbol or None
+
     def _scope_for_existing_name(self, module, name, preferred_scope=None):
         fpath = self._module_to_filepath(module)
         if not fpath:
@@ -3726,6 +3899,101 @@ class HDDController:
                 dead.append(reason)
         return active, dead
 
+    def _oracle_symbol_ref_alive(self, consumer_mod, consumer_symbol, referenced_name):
+        if not consumer_mod or not consumer_symbol or not referenced_name:
+            return False
+        fpath = self._module_to_filepath(consumer_mod)
+        if not fpath or not os.path.exists(fpath):
+            return False
+        info = self._scoped_symbols_in_file_cached(fpath)
+        scopes = info.get("defs_by_name", {}).get(consumer_symbol, set())
+        for scope in scopes:
+            refs = info.get("refs_by_symbol", {}).get((scope, consumer_symbol), set())
+            if referenced_name in refs:
+                return True
+        return False
+
+    def _oracle_attr_ref_alive(self, consumer_mod, consumer_symbol, attr_name):
+        if not consumer_mod or not consumer_symbol or not attr_name:
+            return False
+        fpath = self._module_to_filepath(consumer_mod)
+        if not fpath or not os.path.exists(fpath):
+            return False
+        try:
+            with open(fpath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            return False
+
+        class AttrVisitor(ast.NodeVisitor):
+            def __init__(self):
+                self.found = False
+
+            def visit_Attribute(self, node):
+                if isinstance(node.ctx, ast.Load) and node.attr == attr_name:
+                    self.found = True
+                    return
+                self.generic_visit(node)
+
+        for stmt in ast.walk(tree):
+            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if stmt.name != consumer_symbol:
+                continue
+            visitor = AttrVisitor()
+            visitor.visit(stmt)
+            if visitor.found:
+                return True
+        return False
+
+    def _oracle_blocker_still_alive(self, blocker):
+        if blocker.startswith("<oracle-import>:"):
+            consumer_mod, provider_mod, source_name, local_name, local_scope = (
+                self._parse_oracle_import_blocker(blocker)
+            )
+            if not (consumer_mod and provider_mod and source_name and local_name):
+                return False, f"{blocker}(invalid oracle import blocker)"
+            alive, reason = self._static_import_edge_alive(
+                consumer_mod, provider_mod, source_name, local_name, local_scope=local_scope
+            )
+            if alive:
+                return True, f"{blocker}: {reason}"
+            return False, f"{blocker}({reason})"
+
+        if blocker.startswith("<oracle-module>:"):
+            consumer_mod, provider_mod, local_name, local_scope = self._parse_oracle_module_blocker(blocker)
+            if not (consumer_mod and provider_mod and local_name):
+                return False, f"{blocker}(invalid oracle module blocker)"
+            imported_name = provider_mod.split(".", 1)[0]
+            alive, reason = self._static_import_edge_alive(
+                consumer_mod, provider_mod, imported_name, local_name, local_scope=local_scope
+            )
+            if alive:
+                return True, f"{blocker}: {reason}"
+            return False, f"{blocker}({reason})"
+
+        if blocker.startswith("<oracle-attr>:"):
+            consumer_mod, provider_mod, attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
+            if not (consumer_mod and attr_name and consumer_symbol):
+                return False, f"{blocker}(invalid oracle attr blocker)"
+            if provider_mod:
+                if self._module_attr_edge_alive(provider_mod, attr_name, consumer_mod, consumer_symbol):
+                    return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references {provider_mod}.{attr_name}"
+                return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references {provider_mod}.{attr_name})"
+            if self._oracle_attr_ref_alive(consumer_mod, consumer_symbol, attr_name):
+                return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references attribute {attr_name}"
+            return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references attribute {attr_name})"
+
+        if blocker.startswith("<oracle-name>:"):
+            consumer_mod, missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
+            if not (consumer_mod and missing_name and consumer_symbol):
+                return False, f"{blocker}(invalid oracle name blocker)"
+            if self._oracle_symbol_ref_alive(consumer_mod, consumer_symbol, missing_name):
+                return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references {missing_name}"
+            return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references {missing_name})"
+
+        return False, f"{blocker}(unknown oracle blocker type)"
+
     def _blocker_still_alive(
         self,
         name,
@@ -3794,6 +4062,9 @@ class HDDController:
                     or self._name_imported_in_file_cached(fpath, sname)):
                 return True, f"{blocker} still present"
             return False, f"{blocker}(removed)"
+
+        if blocker.startswith("<oracle-"):
+            return self._oracle_blocker_still_alive(blocker)
 
         # Legacy support for older in-memory entries/tests; new blocker builds
         # produce <dep>: ids instead.
@@ -3876,6 +4147,28 @@ class HDDController:
             return self._static_import_wake_key(blocker)
         if blocker.startswith("<direct>:"):
             return blocker
+        if blocker.startswith("<oracle-import>:"):
+            consumer_mod, _provider_mod, _source_name, local_name, _local_scope = (
+                self._parse_oracle_import_blocker(blocker)
+            )
+            if consumer_mod and local_name:
+                return f"<static-import>:{consumer_mod}.{local_name}"
+            return None
+        if blocker.startswith("<oracle-module>:"):
+            consumer_mod, _provider_mod, source_name, _local_scope = self._parse_oracle_module_blocker(blocker)
+            if consumer_mod and source_name:
+                return f"<static-import>:{consumer_mod}.{source_name}"
+            return None
+        if blocker.startswith("<oracle-attr>:"):
+            consumer_mod, _provider_mod, _attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
+            if consumer_mod and consumer_symbol:
+                return f"{consumer_mod}.{consumer_symbol}"
+            return None
+        if blocker.startswith("<oracle-name>:"):
+            consumer_mod, _missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
+            if consumer_mod and consumer_symbol:
+                return f"{consumer_mod}.{consumer_symbol}"
+            return None
         if blocker.startswith("<cycle>:"):
             return blocker
         if blocker and not blocker.startswith("<") and entry_filepath:

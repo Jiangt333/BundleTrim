@@ -262,6 +262,8 @@ def test_hdd_attributes_failed_provider_removal_to_dependent_symbol(tmp_path):
         assert blockers == {"<dep>:consumer.provider_version"}
         assert ctrl.get_blocker_attribution_stats()["candidate_attribution"] == {
             "dep": 1,
+            "direct": 0,
+            "oracle_guided": 0,
             "cycle": 0,
             "zero": 0,
             "total_unique": 1,
@@ -723,6 +725,8 @@ def test_blocker_attribution_report_shape(tmp_path):
     ctrl = HDDController.__new__(HDDController)
     ctrl._blocker_attribution_seen = {
         "dep": {("/tmp/a.py", "x")},
+        "direct": {("/tmp/d.py", "w")},
+        "oracle_guided": {("/tmp/o.py", "q")},
         "cycle": {("/tmp/b.py", "y")},
         "zero": {("/tmp/c.py", "z")},
     }
@@ -740,10 +744,12 @@ def test_blocker_attribution_report_shape(tmp_path):
 
     expected = {
         "candidate_attribution": {
-            "dep": 1,
             "cycle": 1,
+            "dep": 1,
+            "direct": 1,
+            "oracle_guided": 1,
             "zero": 1,
-            "total_unique": 3,
+            "total_unique": 5,
         },
         "graph": {
             "cross_import_scanned_files": 7,
