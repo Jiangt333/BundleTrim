@@ -201,35 +201,6 @@ def main():
         target_usage = analyze_target_usage(target_script, library_paths)
         _show_usage(target_usage)
 
-        # ---------- 3. SymbolGraph (pre-slim，用于 PackageSlimmer) ----------
-        _sep(f"阶段 3: SymbolGraph (pre-slim，用于 PackageSlimmer)")
-        from core.symbol_graph import LibrarySymbolGraph
-        pre_slim_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
-        log("库内符号图 (pre-slim):")
-        _show_library_symbol_graph_detail(pre_slim_graph, library_paths, max_modules_to_detail=15, max_symbols_per_module=25)
-
-        # ---------- 4. PackageSlimmer ----------
-        _sep(f"阶段 4: PackageSlimmer (包入口瘦身)")
-        from core.package_slimmer import PackageEntrySlimmer
-        for lp in library_paths:
-            if not os.path.isdir(lp):
-                continue
-            init_path = os.path.join(lp, "__init__.py")
-            if os.path.exists(init_path):
-                with open(init_path, "r") as f:
-                    before = f.read()
-                line_count_before = len(before.splitlines())
-                log(f"  {os.path.basename(lp)}/__init__.py 瘦身前行数: {line_count_before}")
-        PackageEntrySlimmer(library_paths, target_usage, pre_slim_graph).slim()
-        log("PackageEntrySlimmer.slim() 已执行。瘦身后 __init__.py 内容示例:")
-        for lp in library_paths:
-            if not os.path.isdir(lp):
-                continue
-            init_path = os.path.join(lp, "__init__.py")
-            if os.path.exists(init_path):
-                with open(init_path, "r") as f:
-                    after = f.read()
-                log(f"\n--- {os.path.basename(lp)}/__init__.py (瘦身后) ---\n{after[:1500]}{'...[truncated]' if len(after)>1500 else ''}\n---")
 
         # 补全 covered_lines_map 中未出现的库文件为空集合
         for lp in library_paths:
@@ -244,22 +215,23 @@ def main():
                 if lp not in covered_lines_map:
                     covered_lines_map[lp] = set()
 
-        # ---------- 5. SymbolGraph (post-slim, 用于 Rewriter) ----------
-        _sep(f"阶段 5: SymbolGraph (post-slim，用于 ASTRewriter)")
+        # ---------- 3. SymbolGraph ----------
+        _sep(f"阶段 3: SymbolGraph (用于 ASTRewriter/HDD)")
+        from core.symbol_graph import LibrarySymbolGraph
         symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         log("Live 符号摘要:")
         _show_symbol_graph(symbol_graph)
 
-        # ---------- 6. ASTRewriter ----------
-        _sep(f"阶段 6: ASTRewriter (基于覆盖与 live 的 AST 重写)")
+        # ---------- 4. ASTRewriter ----------
+        _sep(f"阶段 4: ASTRewriter (基于覆盖与 live 的 AST 重写)")
         from core.rewriter import ASTRewriter
         rewriter = ASTRewriter(library_paths, covered_lines_map, symbol_graph)
         rewriter.rewrite()
         # 统计被改写的文件：对比 origbak 与当前（这里仅说明改动了）
         log("ASTRewriter.rewrite() 已执行（对所有 covered_lines_map 中的库内 .py 做了重写）。")
 
-        # ---------- 7. HDD ----------
-        _sep(f"阶段 7: HDDController.prune()")
+        # ---------- 5. HDD ----------
+        _sep(f"阶段 5: HDDController.prune()")
         protected_files = {
             info.filepath
             for info in symbol_graph.module_infos.values()

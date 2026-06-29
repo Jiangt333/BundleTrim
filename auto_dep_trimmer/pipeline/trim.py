@@ -116,7 +116,7 @@ def _compute_coverage_hint(
 
 
 def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
-    """Run the auto-trim entry script as oracle (shared by PackageEntrySlimmer and PreSlimRewriter)."""
+    """Run the auto-trim entry script as oracle for validation passes."""
     timeout_s = int(
         (os.environ.get("AUTO_TRIMMER_AST_REWRITER_ORACLE_TIMEOUT_SECONDS") or "180").strip()
         or "180"
@@ -164,7 +164,7 @@ def run_trim_passes(
     max_trim_passes: int = 1,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
-    Run Tracer → Usage → SymbolGraph → PackageSlimmer → PreSlimRewriter → HDD →
+    Run Tracer → Usage → SymbolGraph → PreSlimRewriter → HDD →
     function-local dead code elimination (DCE) for up to max_trim_passes inner iterations
     (stops early on fixed point or HDD failure).
 
@@ -178,7 +178,6 @@ def run_trim_passes(
     from core.tracer import Tracer
     from core.usage import analyze_target_usage
     from core.symbol_graph import LibrarySymbolGraph
-    from core.package_slimmer import PackageEntrySlimmer
     from core.rewriter import PreSlimRewriter
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
@@ -234,35 +233,6 @@ def run_trim_passes(
         last_target_usage = target_usage
         logger.info(f"Detected target package usage: {target_usage}")
         logger.info("[Usage] 阶段结束")
-        stage_timings.stop(stage_timer)
-
-        logger.info("==== SymbolGraph(pre) ====")
-        logger.info("[SymbolGraph(pre)] 阶段开始")
-        stage_timer = stage_timings.start(f"pass{pass_idx}.SymbolGraph(pre)")
-        pre_slim_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
-        logger.info("[SymbolGraph(pre)] 阶段结束")
-        stage_timings.stop(stage_timer)
-
-        logger.info("==== PackageEntrySlimmer ====")
-        logger.info("[PackageEntrySlimmer] 阶段开始")
-        stage_timer = stage_timings.start(f"pass{pass_idx}.PackageEntrySlimmer")
-        if False and any(covered_lines_map.values()):  # DISABLED: let HDD handle __init__.py slimming
-
-            def _package_slimmer_oracle() -> tuple[bool, dict]:
-                return run_entry_script_oracle(entry_script)
-
-            PackageEntrySlimmer(
-                library_paths,
-                target_usage,
-                pre_slim_graph,
-                validate_callback=_package_slimmer_oracle,
-                logger=logger,
-                covered_lines_map=covered_lines_map,
-            ).slim()
-            logger.info("Package entry slimming completed.")
-        else:
-            logger.info("PackageEntrySlimmer DISABLED — will rely on HDD only.")
-        logger.info("[PackageEntrySlimmer] 阶段结束")
         stage_timings.stop(stage_timer)
 
         logger.info("==== 补全 covered_lines_map ====")
