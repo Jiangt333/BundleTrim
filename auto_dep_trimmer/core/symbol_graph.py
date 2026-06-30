@@ -38,6 +38,7 @@ class ModuleInfo:
     class_member_refs: dict[str, set[str]] = field(default_factory=dict)
     class_attr_refs: dict[str, set[str]] = field(default_factory=dict)
     annotation_refs: dict[str, set[str]] = field(default_factory=dict)
+    cross_imports: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
 
 
 def _collect_load_names(node):
@@ -58,7 +59,7 @@ def collect_module_aliases(tree, resolve_imported_module=None):
     misclassified.
     """
     aliases = {}
-    for node in getattr(tree, "body", []):
+    for node in _iter_module_binding_stmts(getattr(tree, "body", [])):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
@@ -216,6 +217,23 @@ def _iter_import_executed_stmts(stmt_list):
         yield stmt
         for child_list in _import_executing_child_lists(stmt):
             yield from _iter_import_executed_stmts(child_list)
+
+
+def _iter_module_binding_stmts(stmt_list):
+    """Yield statements that bind names in the import-time module namespace.
+
+    We enter if/for/while/try/with bodies because those statement lists can run
+    during module import. Function bodies are deliberately excluded by
+    _import_executing_child_lists. Class bodies also execute during import, but
+    their assignments bind class attributes rather than module globals; class
+    body scope remains handled by HDD's scope-aware def-use graph.
+    """
+    for stmt in stmt_list:
+        yield stmt
+        for child_list in _import_executing_child_lists(stmt):
+            if isinstance(stmt, ast.ClassDef):
+                continue
+            yield from _iter_module_binding_stmts(child_list)
 
 
 def _names_defined_by_target(target):
@@ -393,7 +411,7 @@ def collect_future_annotation_refs(tree):
     if not _has_future_annotations(tree):
         return {}
     refs_by_name = {}
-    for stmt in getattr(tree, "body", []):
+    for stmt in _iter_module_binding_stmts(getattr(tree, "body", [])):
         if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
             continue
         if not _node_has_annotation(stmt):
@@ -432,6 +450,7 @@ class LibrarySymbolGraph:
         self.library_roots = {}
         self.live_symbols = {}
         self.static_gatekeeper = {}
+        self.cross_imports = {}
 
         for library_path in self.library_paths:
             library_name = self._library_name_from_path(library_path)
@@ -515,6 +534,65 @@ class LibrarySymbolGraph:
             info = self._parse_module(module_name, filepath)
             if info:
                 self.module_infos[module_name] = info
+        self.cross_imports = self._build_cross_imports()
+
+    def _build_cross_imports(self):
+        """Return static cross-file import edges discovered from parsed modules.
+
+        Shape: {target_module: {importer_module: {source_name: {(scope, local_name)}}}}.
+        These are first-class graph inputs for HDD's name-dependency graph.
+        """
+        cross_imports = {}
+        for importer_mod, info in sorted(self.module_infos.items()):
+            for local_name, provider in sorted(info.providers.items()):
+                if not provider or provider.kind not in {"import_symbol", "import_module"}:
+                    continue
+                target_mod = provider.module_name
+                if provider.kind == "import_module":
+                    target_mod = (target_mod or "").split(".", 1)[0]
+                    source_name = target_mod
+                else:
+                    source_name = provider.symbol_name
+                if not target_mod or not source_name or target_mod == importer_mod:
+                    continue
+                bucket = (
+                    cross_imports
+                    .setdefault(target_mod, {})
+                    .setdefault(importer_mod, {})
+                    .setdefault(source_name, set())
+                )
+                bucket.add(("", local_name))
+            for star_module in info.star_imports:
+                if not star_module or star_module == importer_mod:
+                    continue
+                exported = self.export_names(star_module)
+                if not exported:
+                    bucket = (
+                        cross_imports
+                        .setdefault(star_module, {})
+                        .setdefault(importer_mod, {})
+                        .setdefault("*", set())
+                    )
+                    bucket.add(("", "*"))
+                    continue
+                local_names = set(info.providers)
+                for dependent_name, record in sorted(info.symbols.items()):
+                    for ref_name in sorted(record.refs):
+                        if ref_name in local_names or ref_name not in exported:
+                            continue
+                        bucket = (
+                            cross_imports
+                            .setdefault(star_module, {})
+                            .setdefault(importer_mod, {})
+                            .setdefault(ref_name, set())
+                        )
+                        bucket.add(("", dependent_name))
+        for target_mod, importer_map in cross_imports.items():
+            for importer_mod, source_to_locals in importer_map.items():
+                info = self.module_infos.get(importer_mod)
+                if info is not None:
+                    info.cross_imports.setdefault(target_mod, {}).update(source_to_locals)
+        return cross_imports
 
     def _parse_module(self, module_name, filepath):
         try:
@@ -538,21 +616,23 @@ class LibrarySymbolGraph:
         info.loaded_names = _collect_load_names(tree)
         covered_lines = self.covered_lines_map.get(filepath, set())
 
-        for node in tree.body:
+        for node in _iter_module_binding_stmts(tree.body):
             node_lines = _node_lines(node)
             if covered_lines and node_lines.intersection(covered_lines):
                 info.covered_stmt_refs.update(_collect_load_names(node))
 
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                provider = Provider(kind="local_symbol", module_name=module_name, symbol_name=node.name, node=node)
                 record = SymbolRecord(
                     name=node.name,
                     node=node,
                     refs=_collect_load_names(node),
                     external_refs=collect_direct_module_attr_refs(node, info.module_aliases),
                     lines=node_lines,
+                    provider=provider,
                 )
                 info.symbols[node.name] = record
-                info.providers[node.name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=node.name, node=node)
+                info.providers[node.name] = provider
                 continue
 
             if isinstance(node, ast.Assign):
@@ -567,15 +647,17 @@ class LibrarySymbolGraph:
                     if not isinstance(target, ast.Name):
                         continue
                     name = target.id
+                    provider = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
                     record = SymbolRecord(
                         name=name,
                         node=node,
                         refs=_collect_load_names(node.value),
                         external_refs=collect_direct_module_attr_refs(node.value, info.module_aliases),
                         lines=node_lines,
+                        provider=provider,
                     )
                     info.symbols[name] = record
-                    info.providers[name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
+                    info.providers[name] = provider
                     try:
                         ast.literal_eval(node.value)
                     except Exception:
@@ -591,6 +673,7 @@ class LibrarySymbolGraph:
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 name = node.target.id
                 refs = _collect_load_names(node.value) if node.value is not None else set()
+                provider = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
                 record = SymbolRecord(
                     name=name,
                     node=node,
@@ -601,9 +684,10 @@ class LibrarySymbolGraph:
                         else set()
                     ),
                     lines=node_lines,
+                    provider=provider,
                 )
                 info.symbols[name] = record
-                info.providers[name] = Provider(kind="local_symbol", module_name=module_name, symbol_name=name, node=node)
+                info.providers[name] = provider
                 continue
 
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
@@ -616,9 +700,10 @@ class LibrarySymbolGraph:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     local_name = alias.asname or alias.name.split(".")[0]
-                    record = SymbolRecord(name=local_name, node=node, refs=set(), lines=node_lines)
+                    provider = Provider(kind="import_module", module_name=alias.name, symbol_name=None, node=node)
+                    record = SymbolRecord(name=local_name, node=node, refs=set(), lines=node_lines, provider=provider)
                     info.symbols[local_name] = record
-                    info.providers[local_name] = Provider(kind="import_module", module_name=alias.name, symbol_name=None, node=node)
+                    info.providers[local_name] = provider
                 continue
 
             if isinstance(node, ast.ImportFrom):
@@ -637,14 +722,15 @@ class LibrarySymbolGraph:
                         alias_name=alias.name if node.module is None else None,
                         is_package=is_package,
                     )
-                    record = SymbolRecord(name=local_name, node=node, refs=set(), lines=node_lines)
-                    info.symbols[local_name] = record
-                    info.providers[local_name] = Provider(
+                    provider = Provider(
                         kind="import_symbol",
                         module_name=target_module,
                         symbol_name=alias.name,
                         node=node,
                     )
+                    record = SymbolRecord(name=local_name, node=node, refs=set(), lines=node_lines, provider=provider)
+                    info.symbols[local_name] = record
+                    info.providers[local_name] = provider
 
         return info
 

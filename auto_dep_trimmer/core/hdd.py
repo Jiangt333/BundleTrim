@@ -809,7 +809,9 @@ def build_unified_name_dependents(symbol_graph, cross_imports=None):
       dependency (module, scope, name) -> dependent (module, scope, name)
 
     The scope field is context used for resolution; it is never folded into the
-    symbol name.  Star imports remain handled by HDD's existing star machinery.
+    symbol name. Cross-file imports discovered by LibrarySymbolGraph are treated
+    as first-class static-import edges; caller-supplied cross_imports are merged
+    on top to reflect the current HDD-edited source.
     """
     dependents, edge_types, nodes = build_name_dependents_from_symbol_graph(symbol_graph)
     scoped_by_module = {}
@@ -818,7 +820,25 @@ def build_unified_name_dependents(symbol_graph, cross_imports=None):
             def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _module_scoped_def_use(info)
             scoped_by_module[mod_name] = _scopes_by_name_from_def_names(def_names)
 
-    for target_mod, importer_map in sorted((cross_imports or {}).items()):
+    merged_cross_imports = {}
+
+    def _merge_cross_imports(source):
+        for target_mod, importer_map in sorted((source or {}).items()):
+            for importer_mod, source_to_locals in sorted(importer_map.items()):
+                for source_name, local_symbols in sorted(source_to_locals.items()):
+                    bucket = (
+                        merged_cross_imports
+                        .setdefault(target_mod, {})
+                        .setdefault(importer_mod, {})
+                        .setdefault(source_name, set())
+                    )
+                    bucket.update({_coerce_scoped_name(symbol) for symbol in local_symbols})
+
+    if symbol_graph is not None:
+        _merge_cross_imports(getattr(symbol_graph, "cross_imports", {}))
+    _merge_cross_imports(cross_imports)
+
+    for target_mod, importer_map in sorted(merged_cross_imports.items()):
         for importer_mod, source_to_locals in sorted(importer_map.items()):
             for source_name, local_symbols in sorted(source_to_locals.items()):
                 if source_name == "*":
