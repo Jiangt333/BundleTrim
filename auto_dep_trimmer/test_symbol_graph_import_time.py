@@ -163,3 +163,117 @@ def compute():
     assert ("pkg.module_a", "", "compute") in dependents[("pkg.module_a", "", "functools")]
     assert ("pkg.module_a", "", "compute") in dependents[("functools", "", "lru_cache")]
     assert edge_types[(("functools", "", "lru_cache"), ("pkg.module_a", "", "compute"))] == {"module-attr"}
+
+
+
+def test_imported_class_member_call_edges_to_provider_member(tmp_path):
+    _write(
+        tmp_path / "shapes.py",
+        """
+class Circle:
+    @staticmethod
+    def area(r):
+        return 3.14 * r * r
+""",
+    )
+    _write(
+        tmp_path / "consumer.py",
+        """
+from shapes import Circle
+
+a = Circle.area(5)
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "shapes.py"), str(tmp_path / "consumer.py")],
+        covered_lines_map={},
+        target_usage={},
+    )
+    info = graph.module_infos["consumer"]
+
+    assert graph.resolve_symbol("consumer", "Circle") == ("shapes", "Circle")
+    assert info.symbols["a"].imported_class_member_refs == {("shapes", "Circle", "area")}
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    assert ("consumer", "", "a") in dependents[("shapes", "Circle", "area")]
+    assert edge_types[(("shapes", "Circle", "area"), ("consumer", "", "a"))] == {"imported-class-member"}
+
+
+def test_imported_class_member_alias_edges_to_provider_member(tmp_path):
+    _write(
+        tmp_path / "shapes.py",
+        """
+class Circle:
+    @staticmethod
+    def area(r):
+        return 3.14 * r * r
+""",
+    )
+    _write(
+        tmp_path / "consumer.py",
+        """
+from shapes import Circle as C
+
+a = C.area(5)
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "shapes.py"), str(tmp_path / "consumer.py")],
+        covered_lines_map={},
+        target_usage={},
+    )
+    info = graph.module_infos["consumer"]
+
+    assert graph.resolve_symbol("consumer", "C") == ("shapes", "Circle")
+    assert info.symbols["a"].imported_class_member_refs == {("shapes", "Circle", "area")}
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    assert ("consumer", "", "a") in dependents[("shapes", "Circle", "area")]
+    assert edge_types[(("shapes", "Circle", "area"), ("consumer", "", "a"))] == {"imported-class-member"}
+
+
+def test_reexported_imported_class_member_keeps_final_member_edge(tmp_path):
+    shapes = tmp_path / "shapes"
+    _write(
+        shapes / "core.py",
+        """
+class Circle:
+    @staticmethod
+    def area(r):
+        return 3.14 * r * r
+""",
+    )
+    _write(
+        shapes / "__init__.py",
+        """
+from .core import Circle
+area = Circle.area
+""",
+    )
+    _write(
+        tmp_path / "consumer.py",
+        """
+from shapes import area
+
+a = area(5)
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(shapes), str(tmp_path / "consumer.py")],
+        covered_lines_map={},
+        target_usage={},
+    )
+    shapes_info = graph.module_infos["shapes"]
+
+    assert graph.resolve_symbol("shapes", "Circle") == ("shapes.core", "Circle")
+    assert graph.resolve_symbol("consumer", "area") == ("shapes", "area")
+    assert shapes_info.symbols["area"].imported_class_member_refs == {("shapes.core", "Circle", "area")}
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    assert ("shapes", "", "area") in dependents[("shapes.core", "Circle", "area")]
+    assert edge_types[(("shapes.core", "Circle", "area"), ("shapes", "", "area"))] == {"imported-class-member"}
+    assert ("consumer", "", "area") in dependents[("shapes", "", "area")]
+    assert ("consumer", "", "a") in dependents[("consumer", "", "area")]

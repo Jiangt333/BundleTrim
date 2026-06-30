@@ -17,6 +17,7 @@ class SymbolRecord:
     node: ast.AST
     refs: set[str] = field(default_factory=set)
     external_refs: set[tuple[str, str]] = field(default_factory=set)
+    imported_class_member_refs: set[tuple[str, str, str]] = field(default_factory=set)
     lines: set[int] = field(default_factory=set)
     provider: Provider | None = None
 
@@ -38,6 +39,8 @@ class ModuleInfo:
     class_member_refs: dict[str, set[str]] = field(default_factory=dict)
     class_attr_refs: dict[str, set[str]] = field(default_factory=dict)
     annotation_refs: dict[str, set[str]] = field(default_factory=dict)
+    class_members: dict[str, set[str]] = field(default_factory=dict)
+    class_member_nodes: dict[str, dict[str, ast.AST]] = field(default_factory=dict)
     cross_imports: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
 
 
@@ -275,6 +278,29 @@ def _class_member_names(class_node):
         elif isinstance(stmt, ast.AnnAssign):
             members.update(_names_defined_by_target(stmt.target))
     return members
+
+
+def collect_class_members(tree):
+    """Return class member indexes for import-time class definitions.
+
+    Class bodies execute during import, but function bodies do not. This index
+    records members under their class scope so imported Class.member references
+    can resolve to (module, class, member) graph nodes.
+    """
+    members_by_class = {}
+    nodes_by_class = {}
+    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
+        if not isinstance(stmt, ast.ClassDef):
+            continue
+        members = set()
+        member_nodes = {}
+        for child in stmt.body:
+            for name in _names_defined_by_module_stmt(child):
+                members.add(name)
+                member_nodes[name] = child
+        members_by_class[stmt.name] = members
+        nodes_by_class[stmt.name] = member_nodes
+    return members_by_class, nodes_by_class
 
 
 def _decorator_name(decorator):
@@ -534,7 +560,82 @@ class LibrarySymbolGraph:
             info = self._parse_module(module_name, filepath)
             if info:
                 self.module_infos[module_name] = info
+        self._populate_imported_class_member_refs()
         self.cross_imports = self._build_cross_imports()
+
+    def _has_class_member(self, module_name, class_name, member_name):
+        info = self.module_infos.get(module_name)
+        if not info:
+            return False
+        return member_name in info.class_members.get(class_name, set())
+
+    def _collect_imported_class_member_refs(self, module_name, node):
+        info = self.module_infos.get(module_name)
+        if not info:
+            return set()
+        refs = set()
+
+        def active_imported_classes(active_names):
+            return {
+                name
+                for name in active_names
+                if info.providers.get(name) and info.providers[name].kind == "import_symbol"
+            }
+
+        def note_attr(child, active_names):
+            if not (
+                isinstance(child, ast.Attribute)
+                and isinstance(child.value, ast.Name)
+                and isinstance(child.ctx, ast.Load)
+                and child.value.id in active_names
+            ):
+                return
+            resolved = self.resolve_symbol(module_name, child.value.id)
+            if not resolved:
+                return
+            provider_module, provider_symbol = resolved
+            if self._has_class_member(provider_module, provider_symbol, child.attr):
+                refs.add((provider_module, provider_symbol, child.attr))
+
+        def visit(child, active_names):
+            active_names = active_imported_classes(active_names)
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for decorator in child.decorator_list:
+                    visit(decorator, active_names)
+                for default in list(child.args.defaults) + [
+                    item for item in child.args.kw_defaults if item is not None
+                ]:
+                    visit(default, active_names)
+                if child.returns is not None:
+                    visit(child.returns, active_names)
+                for arg in (
+                    list(child.args.posonlyargs)
+                    + list(child.args.args)
+                    + list(child.args.kwonlyargs)
+                ):
+                    if arg.annotation is not None:
+                        visit(arg.annotation, active_names)
+                body_names = active_names - _function_local_bindings(child)
+                for stmt in child.body:
+                    visit(stmt, body_names)
+                return
+
+            if isinstance(child, ast.Lambda):
+                local_names = {arg.arg for arg in child.args.args}
+                visit(child.body, active_names - local_names)
+                return
+
+            note_attr(child, active_names)
+            for grandchild in ast.iter_child_nodes(child):
+                visit(grandchild, active_names)
+
+        visit(node, set(info.providers))
+        return refs
+
+    def _populate_imported_class_member_refs(self):
+        for module_name, info in sorted(self.module_infos.items()):
+            for record in info.symbols.values():
+                record.imported_class_member_refs = self._collect_imported_class_member_refs(module_name, record.node)
 
     def _build_cross_imports(self):
         """Return static cross-file import edges discovered from parsed modules.
@@ -612,6 +713,7 @@ class LibrarySymbolGraph:
         info.class_member_refs = collect_class_member_refs(tree)
         info.class_attr_refs = collect_class_attr_refs(tree)
         info.annotation_refs = collect_future_annotation_refs(tree)
+        info.class_members, info.class_member_nodes = collect_class_members(tree)
         is_package = os.path.basename(filepath) == "__init__.py"
         info.loaded_names = _collect_load_names(tree)
         covered_lines = self.covered_lines_map.get(filepath, set())

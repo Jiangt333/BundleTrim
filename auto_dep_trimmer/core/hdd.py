@@ -786,6 +786,24 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                             "module-attr",
                         )
 
+        # Imported class member references, e.g. ``from shapes import Circle``
+        # followed by ``Circle.area()`` in this module.
+        for sym_name, record in sorted(info.symbols.items()):
+            dependent_nodes = _graph_nodes_for_name(mod_name, scoped_by_module.get(mod_name, {}), sym_name)
+            for provider_mod, class_name, member_name in sorted(
+                getattr(record, "imported_class_member_refs", set())
+            ):
+                provider_node = _graph_symbol(provider_mod, class_name, member_name)
+                for dependent_node in dependent_nodes:
+                    _add_name_dep_edge(
+                        dependents,
+                        edge_types,
+                        nodes,
+                        provider_node,
+                        dependent_node,
+                        "imported-class-member",
+                    )
+
         # Future annotation dependency is module-level context by construction.
         for dependent_name, dependency_names in sorted(getattr(info, "annotation_refs", {}).items()):
             for dependency_name in sorted(dependency_names):
@@ -3493,6 +3511,7 @@ class HDDController:
                 "class-member",
                 "class-attr",
                 "annotation",
+                "imported-class-member",
                 "static-import",
             )
         }
