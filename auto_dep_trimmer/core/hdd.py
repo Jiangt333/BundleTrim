@@ -542,15 +542,18 @@ def _is_all_stmt(stmt):
 
 
 def _filter_all_strings(stmt, names_to_remove):
-    """Remove specific strings from an __all__ stmt. Returns modified copy or None if empty."""
+    """Remove specific strings from an __all__ stmt, preserving __all__ itself.
+
+    ``__all__`` is public API metadata, not a primary dead-code candidate.  When
+    all exported names are filtered, keep an empty list/tuple rather than
+    replacing the assignment with ``__all__ = None``.
+    """
     elts = stmt.value.elts if isinstance(stmt, ast.Assign) else stmt.value.elts
     new_elts = [
         e for e in elts
         if not (isinstance(e, ast.Constant) and isinstance(e.value, str)
                 and e.value in names_to_remove)
     ]
-    if not new_elts:
-        return None
     new_stmt = copy.deepcopy(stmt)
     new_stmt.value.elts = new_elts
     return new_stmt
@@ -1850,11 +1853,10 @@ class HDDController:
                         own_names = def_names.get(id(stmt), set())
                         filter_names = all_removed_names - own_names
                         if filter_names:
-                            filtered = _filter_all_strings(stmt, filter_names)
-                            stmt_list[i] = filtered if filtered else _replace_stmt_with_safe_placeholder(stmt)
+                            stmt_list[i] = _filter_all_strings(stmt, filter_names)
                         else:
-                            # No names to filter → __all__ itself is being removed → pass
-                            stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
+                            # __all__ is metadata; never remove it as a primary candidate.
+                            continue
                     else:
                         stmt_list[i] = _replace_stmt_with_safe_placeholder(stmt)
                 for child_list in _get_import_executing_child_lists(stmt):
@@ -1889,7 +1891,13 @@ class HDDController:
         re-scans for newly-unblocked bundle=0 import aliases after each success.
         Does NOT re-run the full while-made-progress loop over all candidates.
         """
-        woke_symbols = {_coerce_scoped_name(symbol) for symbol in woke_names}
+        woke_symbols = {
+            _coerce_scoped_name(symbol)
+            for symbol in woke_names
+            if _symbol_name(symbol) not in {"__all__", "*"}
+        }
+        if not woke_symbols:
+            return
         self.logger.info(
             f"[DA-HDD-FAST] Retrying {len(woke_symbols)} woke names in "
             f"{os.path.basename(filepath)}: "
@@ -2548,6 +2556,7 @@ class HDDController:
         self._import_edge_cache.pop(filepath, None)
         self._local_ref_cache.pop(filepath, None)
         self._module_attr_ref_cache.pop(filepath, None)
+        self._module_attr_ref_cache.pop((filepath, "__scoped_module_attr__"), None)
         self._class_member_ref_cache.pop(filepath, None)
         self._class_attr_ref_cache.pop(filepath, None)
         self._annotation_ref_cache.pop(filepath, None)
@@ -2754,13 +2763,52 @@ class HDDController:
             return False
         return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", source_line))
 
+    def _iter_scoped_runtime_defs(self, tree):
+        def walk(stmt_list, scope_parts=()):
+            scope = _scope_label(scope_parts)
+            for stmt in stmt_list:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield scope, stmt.name, stmt
+                    continue
+                if isinstance(stmt, ast.ClassDef):
+                    yield scope, stmt.name, stmt
+                    yield from walk(stmt.body, scope_parts + (stmt.name,))
+                    continue
+                for child_list in _get_import_executing_child_lists(stmt):
+                    yield from walk(child_list, scope_parts)
+        yield from walk(getattr(tree, "body", []) or [])
+
     def _oracle_consumer_symbol(self, frame):
         if not frame or not frame.module:
-            return ""
+            return None
         func = (frame.func or "").strip()
         if not func or func == "<module>":
-            return ""
-        return func
+            return None
+
+        filepath = getattr(frame, "file", "") or ""
+        lineno = int(getattr(frame, "line", 0) or 0)
+        candidates = []
+        if filepath and os.path.exists(filepath):
+            try:
+                with open(filepath) as f:
+                    tree = ast.parse(f.read())
+                for scope, name, node in self._iter_scoped_runtime_defs(tree):
+                    if name != func:
+                        continue
+                    start = int(getattr(node, "lineno", 0) or 0)
+                    end = int(getattr(node, "end_lineno", start) or start)
+                    if lineno and start <= lineno <= end:
+                        candidates.append((end - start, scope, name))
+            except Exception:
+                candidates = []
+        if candidates:
+            _span, scope, name = sorted(candidates)[0]
+            return (scope or "", name)
+
+        scope = self._scope_for_existing_name(frame.module, func)
+        if scope is not None:
+            return (scope or "", func)
+        return ("", func)
 
     def _oracle_import_blocker_id(self, consumer_mod, provider_mod, source_name, local_name, local_scope=""):
         return make_oracle_import_blocker(consumer_mod, provider_mod, source_name, local_name, local_scope)
@@ -2768,11 +2816,15 @@ class HDDController:
     def _oracle_module_blocker_id(self, consumer_mod, provider_mod, source_name, local_scope=""):
         return make_oracle_module_blocker(consumer_mod, provider_mod, source_name, local_scope)
 
-    def _oracle_attr_blocker_id(self, consumer_mod, provider_mod, attr_name, consumer_symbol):
-        return make_oracle_attr_blocker(consumer_mod, provider_mod, attr_name, consumer_symbol)
+    def _oracle_attr_blocker_id(self, consumer_mod, provider_mod, attr_name, consumer_symbol, consumer_scope=""):
+        return make_oracle_attr_blocker(
+            consumer_mod, provider_mod, attr_name, consumer_symbol, consumer_scope=consumer_scope
+        )
 
-    def _oracle_name_blocker_id(self, consumer_mod, missing_name, consumer_symbol):
-        return make_oracle_name_blocker(consumer_mod, missing_name, consumer_symbol)
+    def _oracle_name_blocker_id(self, consumer_mod, missing_name, consumer_symbol, consumer_scope=""):
+        return make_oracle_name_blocker(
+            consumer_mod, missing_name, consumer_symbol, consumer_scope=consumer_scope
+        )
 
     def _find_oracle_import_local(self, consumer_mod, provider_mod, source_name):
         fpath = self._module_to_filepath(consumer_mod)
@@ -2848,24 +2900,32 @@ class HDDController:
             blockers.add(bid)
             sources.add(("oracle", f"import {consumer_mod}:{local_name}->{provider}.{missing}"))
         elif hint.kind == "attribute_error":
-            consumer_symbol = self._oracle_consumer_symbol(consumer)
-            if not consumer_symbol:
+            consumer_symbol_info = self._oracle_consumer_symbol(consumer)
+            if not consumer_symbol_info:
                 return set()
+            consumer_scope, consumer_symbol = consumer_symbol_info
             if provider and not self._module_to_filepath(provider):
                 return set()
             if not provider and not self._source_mentions_name(consumer.source_line, missing):
                 return set()
-            bid = self._oracle_attr_blocker_id(consumer_mod, provider, missing, consumer_symbol)
+            bid = self._oracle_attr_blocker_id(
+                consumer_mod, provider, missing, consumer_symbol, consumer_scope=consumer_scope
+            )
             blockers.add(bid)
             target = f"{provider}.{missing}" if provider else missing
-            sources.add(("oracle", f"attr {consumer_mod}.{consumer_symbol}->{target}"))
+            consumer_label = _symbol_display((consumer_scope, consumer_symbol))
+            sources.add(("oracle", f"attr {consumer_mod}.{consumer_label}->{target}"))
         elif hint.kind == "name_error":
-            consumer_symbol = self._oracle_consumer_symbol(consumer)
-            if not consumer_symbol or not self._source_mentions_name(consumer.source_line, missing):
+            consumer_symbol_info = self._oracle_consumer_symbol(consumer)
+            if not consumer_symbol_info or not self._source_mentions_name(consumer.source_line, missing):
                 return set()
-            bid = self._oracle_name_blocker_id(consumer_mod, missing, consumer_symbol)
+            consumer_scope, consumer_symbol = consumer_symbol_info
+            bid = self._oracle_name_blocker_id(
+                consumer_mod, missing, consumer_symbol, consumer_scope=consumer_scope
+            )
             blockers.add(bid)
-            sources.add(("oracle", f"name {consumer_mod}.{consumer_symbol}->{missing}"))
+            consumer_label = _symbol_display((consumer_scope, consumer_symbol))
+            sources.add(("oracle", f"name {consumer_mod}.{consumer_label}->{missing}"))
         elif hint.kind == "module_not_found":
             if not provider or not self._module_to_filepath(provider):
                 return set()
@@ -3498,7 +3558,9 @@ class HDDController:
             ):
                 return True
         if "module-attr" in edge_types and dep_scope == "":
-            if self._module_attr_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+            if self._module_attr_edge_alive(
+                dep_mod, dep_name, dependent_mod, dependent_name, dependent_scope=dependent_scope
+            ):
                 return True
         if "class-member" in edge_types:
             if self._scoped_class_member_edge_alive(
@@ -3516,15 +3578,52 @@ class HDDController:
         return False
 
     def _module_attr_edge_alive(
-        self, dependency_mod, dependency_name, dependent_mod, dependent_name
+        self, dependency_mod, dependency_name, dependent_mod, dependent_name, dependent_scope=""
     ):
         filepath = self._module_to_filepath(dependent_mod)
         if not filepath or not os.path.exists(filepath):
             return False
+        if dependent_scope:
+            refs_by_symbol = self._scoped_module_attr_refs_in_file_cached(filepath)
+            return (dependency_mod, dependency_name) in refs_by_symbol.get(
+                (dependent_scope or "", dependent_name), set()
+            )
         refs_by_name = self._module_attr_refs_in_file_cached(filepath)
         return (dependency_mod, dependency_name) in refs_by_name.get(
             dependent_name, set()
         )
+
+
+    def _scoped_module_attr_refs_in_file_cached(self, filepath):
+        cache_key = (filepath, "__scoped_module_attr__")
+        if cache_key in self._module_attr_ref_cache:
+            return self._module_attr_ref_cache[cache_key]
+        refs_by_symbol = {}
+        try:
+            with open(filepath) as f:
+                tree = ast.parse(f.read())
+        except Exception:
+            self._module_attr_ref_cache[cache_key] = refs_by_symbol
+            return refs_by_symbol
+
+        resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
+            stmt, filepath, alias_name
+        )
+        aliases = collect_module_aliases(
+            tree,
+            resolve_imported_module=resolve_imported_module,
+        )
+        alias_imports = collect_module_alias_imports(
+            tree,
+            resolve_imported_module=resolve_imported_module,
+        )
+        known_modules = getattr(getattr(self, "_symbol_graph", None), "known_modules", set())
+        for scope, name, node in self._iter_scoped_runtime_defs(tree):
+            refs = collect_direct_module_attr_refs(node, aliases, alias_imports, known_modules)
+            if refs:
+                refs_by_symbol.setdefault((scope or "", name), set()).update(refs)
+        self._module_attr_ref_cache[cache_key] = refs_by_symbol
+        return refs_by_symbol
 
     def _module_attr_refs_in_file_cached(self, filepath):
         if filepath in self._module_attr_ref_cache:
@@ -3704,19 +3803,20 @@ class HDDController:
     def _parse_oracle_attr_blocker(self, blocker):
         parsed = parse_blocker_id(blocker)
         if parsed.get("kind") != "oracle_attr":
-            return None, None, None, None
+            return None, "", None, None, None
         return (
-            parsed.get("consumer_module"), parsed.get("provider_module"),
-            parsed.get("attr_name"), parsed.get("consumer_symbol"),
+            parsed.get("consumer_module"), parsed.get("consumer_scope") or "",
+            parsed.get("provider_module"), parsed.get("attr_name"),
+            parsed.get("consumer_symbol"),
         )
 
     def _parse_oracle_name_blocker(self, blocker):
         parsed = parse_blocker_id(blocker)
         if parsed.get("kind") != "oracle_name":
-            return None, None, None
+            return None, "", None, None
         return (
-            parsed.get("consumer_module"), parsed.get("missing_name"),
-            parsed.get("consumer_symbol"),
+            parsed.get("consumer_module"), parsed.get("consumer_scope") or "",
+            parsed.get("missing_name"), parsed.get("consumer_symbol"),
         )
 
     def _scope_for_existing_name(self, module, name, preferred_scope=None):
@@ -3802,21 +3902,17 @@ class HDDController:
                 dead.append(reason)
         return active, dead
 
-    def _oracle_symbol_ref_alive(self, consumer_mod, consumer_symbol, referenced_name):
+    def _oracle_symbol_ref_alive(self, consumer_mod, consumer_scope, consumer_symbol, referenced_name):
         if not consumer_mod or not consumer_symbol or not referenced_name:
             return False
         fpath = self._module_to_filepath(consumer_mod)
         if not fpath or not os.path.exists(fpath):
             return False
         info = self._scoped_symbols_in_file_cached(fpath)
-        scopes = info.get("defs_by_name", {}).get(consumer_symbol, set())
-        for scope in scopes:
-            refs = info.get("refs_by_symbol", {}).get((scope, consumer_symbol), set())
-            if any(_symbol_name(ref) == referenced_name for ref in refs):
-                return True
-        return False
+        refs = info.get("refs_by_symbol", {}).get((consumer_scope or "", consumer_symbol), set())
+        return any(_symbol_name(ref) == referenced_name for ref in refs)
 
-    def _oracle_attr_ref_alive(self, consumer_mod, consumer_symbol, attr_name):
+    def _oracle_attr_ref_alive(self, consumer_mod, consumer_scope, consumer_symbol, attr_name):
         if not consumer_mod or not consumer_symbol or not attr_name:
             return False
         fpath = self._module_to_filepath(consumer_mod)
@@ -3838,10 +3934,8 @@ class HDDController:
                     return
                 self.generic_visit(node)
 
-        for stmt in ast.walk(tree):
-            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if stmt.name != consumer_symbol:
+        for scope, name, stmt in self._iter_scoped_runtime_defs(tree):
+            if (scope or "", name) != (consumer_scope or "", consumer_symbol):
                 continue
             visitor = AttrVisitor()
             visitor.visit(stmt)
@@ -3877,24 +3971,26 @@ class HDDController:
             return False, f"{blocker}({reason})"
 
         if kind == "oracle_attr":
-            consumer_mod, provider_mod, attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
+            consumer_mod, consumer_scope, provider_mod, attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
             if not (consumer_mod and attr_name and consumer_symbol):
                 return False, f"{blocker}(invalid oracle attr blocker)"
+            consumer_label = _symbol_display((consumer_scope, consumer_symbol))
             if provider_mod:
-                if self._module_attr_edge_alive(provider_mod, attr_name, consumer_mod, consumer_symbol):
-                    return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references {provider_mod}.{attr_name}"
-                return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references {provider_mod}.{attr_name})"
-            if self._oracle_attr_ref_alive(consumer_mod, consumer_symbol, attr_name):
-                return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references attribute {attr_name}"
-            return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references attribute {attr_name})"
+                if self._module_attr_edge_alive(provider_mod, attr_name, consumer_mod, consumer_symbol, dependent_scope=consumer_scope):
+                    return True, f"{blocker}: {consumer_mod}.{consumer_label} still references {provider_mod}.{attr_name}"
+                return False, f"{blocker}({consumer_mod}.{consumer_label} no longer references {provider_mod}.{attr_name})"
+            if self._oracle_attr_ref_alive(consumer_mod, consumer_scope, consumer_symbol, attr_name):
+                return True, f"{blocker}: {consumer_mod}.{consumer_label} still references attribute {attr_name}"
+            return False, f"{blocker}({consumer_mod}.{consumer_label} no longer references attribute {attr_name})"
 
         if kind == "oracle_name":
-            consumer_mod, missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
+            consumer_mod, consumer_scope, missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
             if not (consumer_mod and missing_name and consumer_symbol):
                 return False, f"{blocker}(invalid oracle name blocker)"
-            if self._oracle_symbol_ref_alive(consumer_mod, consumer_symbol, missing_name):
-                return True, f"{blocker}: {consumer_mod}.{consumer_symbol} still references {missing_name}"
-            return False, f"{blocker}({consumer_mod}.{consumer_symbol} no longer references {missing_name})"
+            consumer_label = _symbol_display((consumer_scope, consumer_symbol))
+            if self._oracle_symbol_ref_alive(consumer_mod, consumer_scope, consumer_symbol, missing_name):
+                return True, f"{blocker}: {consumer_mod}.{consumer_label} still references {missing_name}"
+            return False, f"{blocker}({consumer_mod}.{consumer_label} no longer references {missing_name})"
 
         return False, f"{blocker}(unknown oracle blocker type)"
 
@@ -3986,21 +4082,25 @@ class HDDController:
         if kind in {"dep", "direct", "cycle"}:
             return blocker
         if kind == "oracle_import":
-            consumer_mod, _provider_mod, _source_name, local_name, _local_scope = (
+            consumer_mod, _provider_mod, _source_name, local_name, local_scope = (
                 self._parse_oracle_import_blocker(blocker)
             )
-            return make_import_wake_key(consumer_mod, local_name)
+            return make_import_wake_key(consumer_mod, local_name, local_scope=local_scope)
         if kind == "oracle_module":
-            consumer_mod, _provider_mod, source_name, _local_scope = self._parse_oracle_module_blocker(blocker)
-            return make_import_wake_key(consumer_mod, source_name)
+            consumer_mod, _provider_mod, source_name, local_scope = self._parse_oracle_module_blocker(blocker)
+            return make_import_wake_key(consumer_mod, source_name, local_scope=local_scope)
         if kind == "oracle_attr":
-            consumer_mod, _provider_mod, _attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
+            consumer_mod, consumer_scope, _provider_mod, _attr_name, consumer_symbol = self._parse_oracle_attr_blocker(blocker)
             if consumer_mod and consumer_symbol:
+                if consumer_scope:
+                    return f"{consumer_mod}:{consumer_scope}.{consumer_symbol}"
                 return f"{consumer_mod}.{consumer_symbol}"
             return None
         if kind == "oracle_name":
-            consumer_mod, _missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
+            consumer_mod, consumer_scope, _missing_name, consumer_symbol = self._parse_oracle_name_blocker(blocker)
             if consumer_mod and consumer_symbol:
+                if consumer_scope:
+                    return f"{consumer_mod}:{consumer_scope}.{consumer_symbol}"
                 return f"{consumer_mod}.{consumer_symbol}"
             return None
         return None
@@ -4322,7 +4422,7 @@ class HDDController:
                 f"{module}.{removed_name}",
                 self._dep_blocker_id(module, removed_name),
                 self._direct_blocker_id(module, removed_name),
-                make_import_wake_key(module, removed_name),
+                make_import_wake_key(module, removed_name, local_scope=removed_scope or ""),
                 make_cycle_blocker(module),
             ])
         keys = [key for key in keys if key]

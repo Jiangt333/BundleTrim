@@ -1,0 +1,24 @@
+{
+  "python.analysis.extraPaths": ["auto_dep_trimmer"],
+  "python.analysis.exclude": [
+    "auto_dep_trimmer_benchmark/**",
+    "**/.origbak/**",
+    "**/__pycache__/**",
+    "**/site-packages/**"
+  ],
+  "python.analysis.indexing": true,
+  "python.analysis.packageIndexDepths": [
+    { "name": "", "depth": 2, "includeAllSymbols": true }
+  ],
+  "python.analysis.diagnosticMode": "openFilesOnly",
+  "search.exclude": {
+    "auto_dep_trimmer_benchmark/**": true,
+    "**/.origbak/**": true,
+    "**/__pycache__/**": true
+  },
+  "files.watcherExclude": {
+    "auto_dep_trimmer_benchmark/**": true,
+    "**/.origbak/**": true,
+    "**/__pycache__/**": true
+  }
+}

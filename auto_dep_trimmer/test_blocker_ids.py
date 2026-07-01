@@ -61,19 +61,25 @@ def test_oracle_blocker_round_trip():
         "local_scope": "",
     }
 
-    attr_bid = make_oracle_attr_blocker("numpy", "numpy", "flatiter", "__getattr__")
+    attr_bid = make_oracle_attr_blocker(
+        "numpy", "numpy", "flatiter", "__getattr__", consumer_scope="ndarray"
+    )
+    assert attr_bid == "<oracle-attr>:numpy|ndarray|numpy|flatiter|__getattr__"
     assert parse_blocker_id(attr_bid) == {
         "kind": "oracle_attr",
         "consumer_module": "numpy",
+        "consumer_scope": "ndarray",
         "provider_module": "numpy",
         "attr_name": "flatiter",
         "consumer_symbol": "__getattr__",
     }
 
-    name_bid = make_oracle_name_blocker("consumer", "missing", "func")
+    name_bid = make_oracle_name_blocker("consumer", "missing", "func", consumer_scope="Cls")
+    assert name_bid == "<oracle-name>:consumer|Cls|missing|func"
     assert parse_blocker_id(name_bid) == {
         "kind": "oracle_name",
         "consumer_module": "consumer",
+        "consumer_scope": "Cls",
         "missing_name": "missing",
         "consumer_symbol": "func",
     }
@@ -84,9 +90,14 @@ def test_cycle_and_wake_import_keys():
     assert make_cycle_blocker("pkg.a") == "<cycle>:pkg.a"
     assert parse_blocker_id("<cycle>:pkg.a") == {"kind": "cycle", "module": "pkg.a"}
     assert make_import_wake_key("consumer", "Bar") == "<wake-import>:consumer.Bar"
+    assert make_import_wake_key("consumer", "Bar", local_scope="Cls") == "<wake-import>:consumer:Cls.Bar"
     assert parse_blocker_id("<wake-import>:consumer.Bar") == {
         "kind": "unknown",
         "raw": "<wake-import>:consumer.Bar",
+    }
+    assert parse_blocker_id("<wake-import>:consumer:Cls.Bar") == {
+        "kind": "unknown",
+        "raw": "<wake-import>:consumer:Cls.Bar",
     }
 
 

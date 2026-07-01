@@ -2,7 +2,7 @@ import ast
 import json
 import logging
 
-from core.hdd import HDDController, build_unified_name_dependents
+from core.hdd import HDDController, _filter_all_strings, build_unified_name_dependents
 from core.symbol_graph import (
     LibrarySymbolGraph,
     collect_direct_module_attr_refs,
@@ -13,6 +13,38 @@ from core.symbol_graph import (
 def _write(path, source):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(source, encoding="utf-8")
+
+
+def test_filter_all_strings_preserves_empty_public_export_assignment():
+    list_stmt = ast.parse('__all__ = ["Gone"]\n').body[0]
+    filtered_list = _filter_all_strings(list_stmt, {"Gone"})
+    assert ast.unparse(filtered_list) == "__all__ = []"
+
+    tuple_stmt = ast.parse('__all__ = ("Gone",)\n').body[0]
+    filtered_tuple = _filter_all_strings(tuple_stmt, {"Gone"})
+    assert ast.unparse(filtered_tuple) == "__all__ = ()"
+
+    partial_stmt = ast.parse('__all__ = ["Keep", "Gone"]\n').body[0]
+    filtered_partial = _filter_all_strings(partial_stmt, {"Gone"})
+    assert ast.unparse(filtered_partial) == "__all__ = ['Keep']"
+
+
+def test_fast_retry_ignores_all_as_primary_candidate(tmp_path):
+    module_path = tmp_path / "pkg" / "__init__.py"
+    _write(module_path, '__all__ = ["Gone"]\n')
+    target = tmp_path / "lambda.py"
+    _write(target, "def handler(event, context):\n    return None\n")
+
+    controller = HDDController(
+        target_script=str(target),
+        library_paths=[str(tmp_path / "pkg")],
+        output_dir=str(tmp_path),
+    )
+    controller._test = lambda: (_ for _ in ()).throw(AssertionError("__all__ should not be tested"))
+
+    before = module_path.read_text(encoding="utf-8")
+    controller._prune_file_retry_woke(str(module_path), {"__all__"})
+    assert module_path.read_text(encoding="utf-8") == before
 
 
 def test_direct_module_attribute_examples_and_shadowing():

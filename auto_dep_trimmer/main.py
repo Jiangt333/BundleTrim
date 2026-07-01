@@ -17,7 +17,8 @@ from support.library_backup import (
 
 logger = setup_logger()
 
-
+# 加载本地环境变量文件
+# 从 .env 或 auto_trimmer.env 文件加载配置，只填充系统环境变量中不存在的键，避免覆盖已有设置
 def _load_optional_env_files() -> None:
     """
     Load KEY=VALUE from optional local files (only fills keys not already in os.environ).

@@ -40,14 +40,17 @@ def make_oracle_module_blocker(consumer_mod, provider_mod, source_name, local_sc
     return f"<oracle-module>:{consumer_mod}|{provider_mod}|{source_name}|{local_scope or ''}"
 
 
-def make_oracle_attr_blocker(consumer_mod, provider_mod, attr_name, consumer_symbol):
-    """Build a blocker for consumer_symbol still reading provider.attr."""
-    return f"<oracle-attr>:{consumer_mod}|{provider_mod or ''}|{attr_name}|{consumer_symbol}"
+def make_oracle_attr_blocker(consumer_mod, provider_mod, attr_name, consumer_symbol, consumer_scope=""):
+    """Build a blocker for a scoped consumer symbol still reading provider.attr."""
+    return (
+        f"<oracle-attr>:{consumer_mod}|{consumer_scope or ''}|"
+        f"{provider_mod or ''}|{attr_name}|{consumer_symbol}"
+    )
 
 
-def make_oracle_name_blocker(consumer_mod, missing_name, consumer_symbol):
-    """Build a blocker for consumer_symbol still referencing missing_name."""
-    return f"<oracle-name>:{consumer_mod}|{missing_name}|{consumer_symbol}"
+def make_oracle_name_blocker(consumer_mod, missing_name, consumer_symbol, consumer_scope=""):
+    """Build a blocker for a scoped consumer symbol still referencing missing_name."""
+    return f"<oracle-name>:{consumer_mod}|{consumer_scope or ''}|{missing_name}|{consumer_symbol}"
 
 
 def make_cycle_blocker(module):
@@ -55,14 +58,12 @@ def make_cycle_blocker(module):
     return f"<cycle>:{module or 'unknown'}"
 
 
-def make_import_wake_key(consumer_mod, local_name):
-    """Build a wake-only key for import/module oracle blockers.
-
-    This is intentionally not a blocker id. It is used only in the reverse wake
-    index so deleting a local import binding can wake cached failures.
-    """
+def make_import_wake_key(consumer_mod, local_name, local_scope=""):
+    """Build a wake-only key for a scoped import/module oracle blocker."""
     if not consumer_mod or not local_name:
         return None
+    if local_scope:
+        return f"<wake-import>:{consumer_mod}:{local_scope}.{local_name}"
     return f"<wake-import>:{consumer_mod}.{local_name}"
 
 
@@ -143,12 +144,13 @@ def parse_oracle_attr_blocker(blocker):
     """Parse an oracle-attr blocker string."""
     payload = blocker[len("<oracle-attr>:"):]
     parts = payload.split("|")
-    if len(parts) != 4:
+    if len(parts) != 5:
         return {"kind": "unknown", "raw": blocker}
-    consumer_mod, provider_mod, attr_name, consumer_symbol = parts
+    consumer_mod, consumer_scope, provider_mod, attr_name, consumer_symbol = parts
     return {
         "kind": "oracle_attr",
         "consumer_module": consumer_mod or None,
+        "consumer_scope": consumer_scope or "",
         "provider_module": provider_mod or None,
         "attr_name": attr_name or None,
         "consumer_symbol": consumer_symbol or None,
@@ -159,12 +161,13 @@ def parse_oracle_name_blocker(blocker):
     """Parse an oracle-name blocker string."""
     payload = blocker[len("<oracle-name>:"):]
     parts = payload.split("|")
-    if len(parts) != 3:
+    if len(parts) != 4:
         return {"kind": "unknown", "raw": blocker}
-    consumer_mod, missing_name, consumer_symbol = parts
+    consumer_mod, consumer_scope, missing_name, consumer_symbol = parts
     return {
         "kind": "oracle_name",
         "consumer_module": consumer_mod or None,
+        "consumer_scope": consumer_scope or "",
         "missing_name": missing_name or None,
         "consumer_symbol": consumer_symbol or None,
     }

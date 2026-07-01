@@ -166,6 +166,39 @@ ImportError: cannot import name 'Foo' from 'provider' ({provider_init})'''
         ctrl.cleanup()
 
 
+
+def test_oracle_import_wake_key_is_scoped_for_same_named_imports(tmp_path):
+    ctrl, _target = _make_controller(
+        tmp_path,
+        {
+            "provider": {"__init__.py": "def Foo():\n    return 1\n"},
+            "consumer": {
+                "__init__.py": "class A:\n"
+                "    from provider import Foo as Bar\n\n"
+                "class B:\n"
+                "    from provider import Foo as Bar\n"
+            },
+        },
+    )
+    try:
+        provider_init = tmp_path / "provider" / "__init__.py"
+        consumer_init = tmp_path / "consumer" / "__init__.py"
+        blocker_a = "<oracle-import>:consumer|provider|Foo|Bar|A"
+        blocker_b = "<oracle-import>:consumer|provider|Foo|Bar|B"
+        cache_a = (str(provider_init), "A", "Foo")
+        cache_b = (str(provider_init), "B", "Foo")
+        ctrl._cache_failure_entry(cache_a, {blocker_a}, str(provider_init))
+        ctrl._cache_failure_entry(cache_b, {blocker_b}, str(provider_init))
+
+        assert ctrl._blocker_wake_key(blocker_a) == "<wake-import>:consumer:A.Bar"
+        assert ctrl._blocker_wake_key(blocker_b) == "<wake-import>:consumer:B.Bar"
+
+        ctrl._wake_up_blocked("consumer", "Bar", removed_scope="A", current_filepath=str(consumer_init))
+        assert cache_a not in ctrl._failure_entries
+        assert cache_b in ctrl._failure_entries
+    finally:
+        ctrl.cleanup()
+
 def test_oracle_circular_import_uses_cycle_fallback(tmp_path):
     ctrl, _target = _make_controller(
         tmp_path,
@@ -209,7 +242,7 @@ def test_oracle_attr_blocker_alive_and_wake_by_scope(tmp_path):
     return np.argsort([1])
 AttributeError: module 'numpy' has no attribute 'argsort' '''
         blockers = ctrl._build_blockers_for_names({"argsort"}, str(numpy_init), err, primary_name="argsort")
-        assert blockers == {"<oracle-attr>:consumer|numpy|argsort|sort_values"}
+        assert blockers == {"<oracle-attr>:consumer||numpy|argsort|sort_values"}
         alive, _reason = ctrl._blockers_still_alive("argsort", blockers, entry_filepath=str(numpy_init))
         assert alive is True
 
@@ -223,6 +256,59 @@ AttributeError: module 'numpy' has no attribute 'argsort' '''
     finally:
         ctrl.cleanup()
 
+
+
+def test_oracle_attr_blocker_is_exact_for_same_named_methods(tmp_path):
+    ctrl, _target = _make_controller(
+        tmp_path,
+        {
+            "numpy": {"__init__.py": "def other():\n    return 1\n"},
+            "consumer": {
+                "__init__.py": "import numpy as np\n\n"
+                "class A:\n"
+                "    def foo(self):\n"
+                "        return np.argsort([1])\n\n"
+                "class B:\n"
+                "    def foo(self):\n"
+                "        return np.argsort([2])\n"
+            },
+        },
+    )
+    try:
+        numpy_init = tmp_path / "numpy" / "__init__.py"
+        consumer_init = tmp_path / "consumer" / "__init__.py"
+        err = f'''Traceback (most recent call last):
+  File "{consumer_init}", line 5, in foo
+    return np.argsort([1])
+AttributeError: module 'numpy' has no attribute 'argsort' '''
+        blockers = ctrl._build_blockers_for_names({"argsort"}, str(numpy_init), err, primary_name="argsort")
+        assert blockers == {"<oracle-attr>:consumer|A|numpy|argsort|foo"}
+        alive, _reason = ctrl._blockers_still_alive("argsort", blockers, entry_filepath=str(numpy_init))
+        assert alive is True
+
+        cache_key = (str(numpy_init), "", "argsort")
+        ctrl._cache_failure_entry(cache_key, blockers, str(numpy_init))
+        _write(
+            consumer_init,
+            "import numpy as np\n\n"
+            "class A:\n"
+            "    def foo(self):\n"
+            "        return 1\n\n"
+            "class B:\n"
+            "    def foo(self):\n"
+            "        return np.argsort([2])\n",
+        )
+        ctrl._invalidate_source_caches(str(consumer_init))
+        alive, _reason = ctrl._blockers_still_alive("argsort", blockers, entry_filepath=str(numpy_init))
+        assert alive is False
+
+        ctrl._cache_failure_entry(cache_key, blockers, str(numpy_init))
+        ctrl._wake_up_blocked("consumer", "foo", removed_scope="B", current_filepath=str(consumer_init))
+        assert cache_key in ctrl._failure_entries
+        ctrl._wake_up_blocked("consumer", "foo", removed_scope="A", current_filepath=str(consumer_init))
+        assert cache_key not in ctrl._failure_entries
+    finally:
+        ctrl.cleanup()
 
 def test_oracle_name_module_target_and_unsupported_fallbacks(tmp_path):
     ctrl, target = _make_controller(
@@ -244,7 +330,7 @@ def test_oracle_name_module_target_and_unsupported_fallbacks(tmp_path):
     return _chdb.query()
 NameError: name '_chdb' is not defined'''
         blockers = ctrl._build_blockers_for_names({"_chdb"}, str(chdb_init), name_err, primary_name="_chdb")
-        assert blockers == {"<oracle-name>:chdb|_chdb|query"}
+        assert blockers == {"<oracle-name>:chdb||_chdb|query"}
 
         bad_name = f'''Traceback (most recent call last):
   File "{chdb_init}", line 2, in query
