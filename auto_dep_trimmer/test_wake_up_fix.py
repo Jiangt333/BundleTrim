@@ -423,11 +423,11 @@ def _module_info(module_name, filepath, source):
                     symbol_name=alias.name,
                     node=node,
                 )
-                info.symbols[local] = SymbolRecord(local, node, refs=set())
+                info.symbols[local] = SymbolRecord(local, node, scoped_refs=set())
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            refs = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            refs = {("", n.id) for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
             info.providers[node.name] = Provider("local_symbol", module_name, node.name, node)
-            info.symbols[node.name] = SymbolRecord(node.name, node, refs=refs)
+            info.symbols[node.name] = SymbolRecord(node.name, node, scoped_refs=refs)
     return info
 
 
@@ -518,11 +518,10 @@ def test_cached_failure_retries_immediately_when_blocker_dead():
 
 
 class _FakeSymbolGraph:
-    def __init__(self, live_symbols):
-        self.live_symbols = live_symbols
+    def __init__(self, live_names_by_module):
         self.live_graph_symbols = {
             (module, "", name)
-            for module, names in live_symbols.items()
+            for module, names in live_names_by_module.items()
             for name in names
         }
         self.module_infos = {}

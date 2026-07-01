@@ -16,7 +16,6 @@ class Provider:
 class SymbolRecord:
     name: str
     node: ast.AST
-    refs: set[str] = field(default_factory=set)
     scoped_refs: set[tuple[str, str]] = field(default_factory=set)
     external_refs: set[tuple[str, str]] = field(default_factory=set)
     imported_class_member_refs: set[tuple[str, str, str]] = field(default_factory=set)
@@ -36,13 +35,10 @@ class ModuleInfo:
     all_exports: set[str] | None = None
     all_exports_exact: bool = True
     loaded_names: set[str] = field(default_factory=set)
-    covered_stmt_refs: set[str] = field(default_factory=set)
     covered_stmt_scoped_refs: set[tuple[str, str]] = field(default_factory=set)
     module_aliases: dict[str, str] = field(default_factory=dict)
     module_alias_imports: dict[str, set[str]] = field(default_factory=dict)
-    class_member_refs: dict[str, set[str]] = field(default_factory=dict)
-    class_attr_refs: dict[str, set[str]] = field(default_factory=dict)
-    annotation_refs: dict[str, set[str]] = field(default_factory=dict)
+    annotation_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
     class_members: dict[str, set[str]] = field(default_factory=dict)
     class_member_nodes: dict[str, dict[str, ast.AST]] = field(default_factory=dict)
     scoped_symbol_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
@@ -612,49 +608,6 @@ def _collect_receiver_member_refs(method_node, member_names):
     return refs
 
 
-def collect_class_member_refs(tree):
-    """Return same-class member dependencies keyed by full dependent scope."""
-    refs_by_symbol = {}
-
-    def collect(stmt_list, scope_parts=()):
-        for stmt in stmt_list:
-            if isinstance(stmt, ast.ClassDef):
-                class_parts = scope_parts + (stmt.name,)
-                class_scope = _scope_label(class_parts)
-                member_names = _class_member_names(stmt)
-                if member_names:
-                    for child in stmt.body:
-                        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            continue
-                        refs = _collect_receiver_member_refs(child, member_names)
-                        if refs:
-                            refs_by_symbol.setdefault((class_scope, child.name), set()).update(
-                                (class_scope, ref) for ref in refs
-                            )
-                collect(stmt.body, class_parts)
-                continue
-            for child_list in _import_executing_child_lists(stmt):
-                collect(child_list, scope_parts)
-
-    collect(getattr(tree, "body", []) or [])
-    return refs_by_symbol
-
-
-def collect_class_attr_refs(tree):
-    """Return explicit class attribute deps keyed by full dependent scope."""
-    def_names, use_stmts, _refs_by_sid, _symbol_refs = _build_scoped_def_use(tree)
-    defined_symbols = {symbol for symbols in def_names.values() for symbol in symbols}
-    refs_by_symbol = {}
-    for dependency_symbol, user_sids in use_stmts.items():
-        if dependency_symbol not in defined_symbols or not dependency_symbol[0]:
-            continue
-        for sid in user_sids:
-            for dependent_symbol in def_names.get(sid, set()):
-                if dependent_symbol != dependency_symbol:
-                    refs_by_symbol.setdefault(dependent_symbol, set()).add(dependency_symbol)
-    return refs_by_symbol
-
-
 def _has_future_annotations(tree):
     for stmt in getattr(tree, "body", []):
         if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
@@ -675,18 +628,18 @@ def _node_has_annotation(node):
 
 
 def collect_future_annotation_refs(tree):
-    """Return future-annotations dependencies as {dependent_name: {"annotations"}}."""
+    """Return future-annotations dependencies keyed by scoped dependent symbol."""
     if not _has_future_annotations(tree):
         return {}
-    refs_by_name = {}
+    refs_by_symbol = {}
     for stmt in _iter_module_binding_stmts(getattr(tree, "body", [])):
         if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
             continue
         if not _node_has_annotation(stmt):
             continue
         for defined_name in _names_defined_by_module_stmt(stmt):
-            refs_by_name.setdefault(defined_name, set()).add("annotations")
-    return refs_by_name
+            refs_by_symbol.setdefault(("", defined_name), set()).add(("", "annotations"))
+    return refs_by_symbol
 
 
 def _node_lines(node):
@@ -719,18 +672,14 @@ class LibrarySymbolGraph:
         self.cross_imports = {}
         self.static_gatekeeper_graph_symbols = set()
         self.live_graph_symbols = set()
-        self.live_symbols = {}
-        self.static_gatekeeper = {}
 
         for library_path in self.library_paths:
             library_name = self._library_name_from_path(library_path)
             self.library_roots[library_name] = library_path
 
         self._build()
-        self.static_gatekeeper_graph_symbols = self._compute_static_gatekeeper()
-        self.live_graph_symbols = self._compute_live_symbols()
-        self.static_gatekeeper = self._compat_symbols_by_module(self.static_gatekeeper_graph_symbols)
-        self.live_symbols = self._compat_symbols_by_module(self.live_graph_symbols)
+        self.static_gatekeeper_graph_symbols = self._compute_static_gatekeeper_graph_symbols()
+        self.live_graph_symbols = self._compute_live_graph_symbols()
 
     def _library_name_from_path(self, library_path):
         base = os.path.basename(library_path)
@@ -965,8 +914,6 @@ class LibrarySymbolGraph:
             tree,
             resolve_imported_module=resolve_imported_module,
         )
-        info.class_member_refs = collect_class_member_refs(tree)
-        info.class_attr_refs = collect_class_attr_refs(tree)
         info.annotation_refs = collect_future_annotation_refs(tree)
         info.class_members, info.class_member_nodes = collect_class_members(tree)
         _def_names, _use_stmts, refs_by_sid, scoped_symbol_refs = _build_scoped_def_use(tree)
@@ -978,22 +925,17 @@ class LibrarySymbolGraph:
         def scoped_refs_for(node):
             return set(refs_by_sid.get(id(node), set()))
 
-        def legacy_refs(scoped_refs):
-            return {name for _scope, name in scoped_refs}
-
         for node in _iter_module_binding_stmts(tree.body):
             node_lines = _node_lines(node)
             if covered_lines and node_lines.intersection(covered_lines):
                 scoped_refs = scoped_refs_for(node)
                 info.covered_stmt_scoped_refs.update(scoped_refs)
-                info.covered_stmt_refs.update(legacy_refs(scoped_refs))
 
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 provider = Provider(kind="local_symbol", module_name=module_name, symbol_name=node.name, node=node)
                 record = SymbolRecord(
                     name=node.name,
                     node=node,
-                    refs=_collect_load_names(node),
                     scoped_refs=scoped_refs_for(node),
                     external_refs=collect_direct_module_attr_refs(node, info.module_aliases, info.module_alias_imports, self.known_modules),
                     lines=node_lines,
@@ -1019,7 +961,6 @@ class LibrarySymbolGraph:
                     record = SymbolRecord(
                         name=name,
                         node=node,
-                        refs=_collect_load_names(node.value),
                         scoped_refs=scoped_refs_for(node),
                         external_refs=collect_direct_module_attr_refs(node.value, info.module_aliases, info.module_alias_imports, self.known_modules),
                         lines=node_lines,
@@ -1046,7 +987,6 @@ class LibrarySymbolGraph:
                 record = SymbolRecord(
                     name=name,
                     node=node,
-                    refs=_collect_load_names(node.value) if node.value is not None else set(),
                     scoped_refs=scoped_refs,
                     external_refs=(
                         collect_direct_module_attr_refs(node.value, info.module_aliases, info.module_alias_imports, self.known_modules)
@@ -1076,7 +1016,7 @@ class LibrarySymbolGraph:
                         local_name = alias.name.split(".", 1)[0]
                         provider_module = local_name
                     provider = Provider(kind="import_module", module_name=provider_module, symbol_name=None, node=node)
-                    record = SymbolRecord(name=local_name, node=node, refs=set(), scoped_refs=set(), lines=node_lines, provider=provider)
+                    record = SymbolRecord(name=local_name, node=node, scoped_refs=set(), lines=node_lines, provider=provider)
                     info.symbols[local_name] = record
                     info.providers[local_name] = provider
                 continue
@@ -1112,7 +1052,7 @@ class LibrarySymbolGraph:
                             symbol_name=alias.name,
                             node=node,
                         )
-                    record = SymbolRecord(name=local_name, node=node, refs=set(), scoped_refs=set(), lines=node_lines, provider=provider)
+                    record = SymbolRecord(name=local_name, node=node, scoped_refs=set(), lines=node_lines, provider=provider)
                     info.symbols[local_name] = record
                     info.providers[local_name] = provider
 
@@ -1197,12 +1137,6 @@ class LibrarySymbolGraph:
 
         relative_module = provider_module[len(library_name) + 1 :] if provider_module.startswith(f"{library_name}.") else provider_module
         return ("import", relative_module, provider_symbol, symbol_name)
-
-    def _compat_symbols_by_module(self, graph_symbols):
-        by_module = {module_name: set() for module_name in self.module_infos}
-        for module_name, _scope, symbol_name in graph_symbols:
-            by_module.setdefault(module_name, set()).add(symbol_name)
-        return by_module
 
     def module_live_graph_symbols(self, module_name):
         return {symbol for symbol in self.live_graph_symbols if symbol[0] == module_name}
@@ -1297,8 +1231,8 @@ class LibrarySymbolGraph:
 
         return live
 
-    def _seed_static_gatekeeper(self):
-        """Seeds from target_usage only (no coverage). Used by _compute_static_gatekeeper."""
+    def _seed_static_gatekeeper_graph_symbols(self):
+        """Seeds from target_usage only (no coverage). Used by _compute_static_gatekeeper_graph_symbols."""
         seeds = set()
 
         for library_name, attrs in self.target_usage.items():
@@ -1333,11 +1267,11 @@ class LibrarySymbolGraph:
 
         return seeds
 
-    def _compute_static_gatekeeper(self):
+    def _compute_static_gatekeeper_graph_symbols(self):
         """Symbols transitively required by target_usage alone (no coverage)."""
-        return self._bfs_propagate(self._seed_static_gatekeeper())
+        return self._bfs_propagate(self._seed_static_gatekeeper_graph_symbols())
 
-    def _seed_live_symbols(self):
+    def _seed_live_graph_symbols(self):
         import os as _os
         seeds = set()
 
@@ -1394,8 +1328,8 @@ class LibrarySymbolGraph:
 
         return seeds
 
-    def _compute_live_symbols(self):
-        return self._bfs_propagate(self._seed_live_symbols())
+    def _compute_live_graph_symbols(self):
+        return self._bfs_propagate(self._seed_live_graph_symbols())
 
     def is_live_symbol(self, module_name, symbol_name, scope=""):
         return _graph_symbol(module_name, scope, symbol_name) in self.live_graph_symbols

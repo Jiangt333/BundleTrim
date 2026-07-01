@@ -573,7 +573,7 @@ class OpsMixin:
         )
         assert blockers == {"<dep>:pkg.ops:OpsMixin.__pow__"}
         assert ctrl.get_blocker_attribution_stats()["graph"]["class_member_edges"] == 1
-        assert ctrl._class_member_edge_alive("pkg.ops", "_arith_method", "pkg.ops", "__pow__")
+        assert ctrl._scoped_class_member_edge_alive("pkg.ops", "OpsMixin", "_arith_method", "pkg.ops", "OpsMixin", "__pow__")
 
         _write(
             mod_py,
@@ -586,8 +586,8 @@ class OpsMixin:
         return other
 """,
         )
-        ctrl._class_member_ref_cache.clear()
-        assert not ctrl._class_member_edge_alive("pkg.ops", "_arith_method", "pkg.ops", "__pow__")
+        ctrl._invalidate_source_caches(str(mod_py))
+        assert not ctrl._scoped_class_member_edge_alive("pkg.ops", "OpsMixin", "_arith_method", "pkg.ops", "OpsMixin", "__pow__")
     finally:
         ctrl.cleanup()
 
@@ -653,7 +653,7 @@ def make_frame(mgr):
             "AttributeError: type object 'DataFrame' has no attribute '_from_mgr'",
         )
         assert blockers == {"<dep>:pkg.frame.make_frame"}
-        assert ctrl._class_attr_edge_alive("pkg.frame", "_from_mgr", "pkg.frame", "make_frame")
+        assert ctrl._scoped_class_attr_edge_alive("pkg.frame", "DataFrame", "_from_mgr", "pkg.frame", "", "make_frame")
 
         _write(
             mod_py,
@@ -667,8 +667,8 @@ def make_frame(mgr):
     return DataFrame()
 """,
         )
-        ctrl._class_attr_ref_cache.clear()
-        assert not ctrl._class_attr_edge_alive("pkg.frame", "_from_mgr", "pkg.frame", "make_frame")
+        ctrl._invalidate_source_caches(str(mod_py))
+        assert not ctrl._scoped_class_attr_edge_alive("pkg.frame", "DataFrame", "_from_mgr", "pkg.frame", "", "make_frame")
     finally:
         ctrl.cleanup()
 

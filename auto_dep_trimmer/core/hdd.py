@@ -12,8 +12,6 @@ import logging
 
 from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
 from core.symbol_graph import (
-    collect_class_attr_refs,
-    collect_class_member_refs,
     collect_direct_module_attr_refs,
     collect_future_annotation_refs,
     collect_module_aliases,
@@ -823,18 +821,20 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                         "imported-class-member",
                     )
 
-        # Future annotation dependency is module-level context by construction.
-        for dependent_name, dependency_names in sorted(getattr(info, "annotation_refs", {}).items()):
-            for dependency_name in sorted(dependency_names):
-                for dependent_node in _graph_nodes_for_name(mod_name, scoped_by_module.get(mod_name, {}), dependent_name):
-                    _add_name_dep_edge(
-                        dependents,
-                        edge_types,
-                        nodes,
-                        _graph_symbol(mod_name, "", dependency_name),
-                        dependent_node,
-                        "annotation",
-                    )
+        # Future annotation dependencies are keyed by scoped dependent symbol.
+        for dependent_symbol, dependency_symbols in sorted(getattr(info, "annotation_refs", {}).items()):
+            dependent_scope, dependent_name = _coerce_scoped_name(dependent_symbol)
+            dependent_node = _graph_symbol(mod_name, dependent_scope, dependent_name)
+            for dependency_symbol in sorted(dependency_symbols):
+                dependency_scope, dependency_name = _coerce_scoped_name(dependency_symbol)
+                _add_name_dep_edge(
+                    dependents,
+                    edge_types,
+                    nodes,
+                    _graph_symbol(mod_name, dependency_scope, dependency_name),
+                    dependent_node,
+                    "annotation",
+                )
 
     return dependents, edge_types, nodes
 
@@ -944,10 +944,7 @@ class HDDController:
         self._zero_final_swept_keys: set[tuple] = set()
         self._import_cache: dict[str, set] = {}         # filepath→{imported names}, cleared per prune cycle
         self._import_edge_cache: dict[str, set] = {}    # filepath→{(target, source, local)}, cleared per prune cycle
-        self._local_ref_cache: dict[str, dict] = {}     # filepath→{defined name: referenced names}
         self._module_attr_ref_cache: dict[str, dict] = {} # filepath→{defined name: {(module, attr)}}
-        self._class_member_ref_cache: dict[str, dict] = {} # filepath→{defined name: {member names}}
-        self._class_attr_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {member names}}
         self._annotation_ref_cache: dict[str, dict] = {}   # filepath→{defined name: {annotation deps}}
         self._scoped_symbol_cache: dict[str, dict] = {}     # filepath→scope-aware import-time defs/refs
         self._module_name_cache: dict[str, str | None] = {} # filepath→resolved module name
@@ -1005,20 +1002,15 @@ class HDDController:
             if os.path.exists(lp):
                 self._snapshot_python_sources(lp, bp)
 
-    def _is_covered_load_name(self, filepath, name):
-        """Protect names directly loaded by covered statements in the same module.
-
-        This keeps runtime globals such as sympy.core.function.Integer from being
-        removed, without reviving the broad transitive static protection that
-        over-protected high-fanout API re-export modules like pandas.core.api.
-        """
+    def _is_covered_load_name(self, filepath, name, scope=""):
+        """Protect scoped names directly loaded by covered statements in the same module."""
         if self._symbol_graph is None:
             return False
         try:
             info = self._symbol_graph.get_module_info_by_path(filepath)
         except Exception:
             return False
-        return bool(info and name in getattr(info, "covered_stmt_refs", set()))
+        return bool(info and (scope or "", name) in getattr(info, "covered_stmt_scoped_refs", set()))
 
     def _is_target_root_export_name(self, filepath, name):
         """Protect API names directly used from the root package by the target.
@@ -1675,10 +1667,7 @@ class HDDController:
         self._woke_names.clear()
         self._import_cache.clear()
         self._import_edge_cache.clear()
-        self._local_ref_cache.clear()
         self._module_attr_ref_cache.clear()
-        self._class_member_ref_cache.clear()
-        self._class_attr_ref_cache.clear()
         self._annotation_ref_cache.clear()
         if hasattr(self, "_defined_cache"):
             self._defined_cache.clear()
@@ -2564,11 +2553,8 @@ class HDDController:
         # Source changed: imported-name cache, defined-name cache, and bytecode are stale.
         self._import_cache.pop(filepath, None)
         self._import_edge_cache.pop(filepath, None)
-        self._local_ref_cache.pop(filepath, None)
         self._module_attr_ref_cache.pop(filepath, None)
         self._module_attr_ref_cache.pop((filepath, "__scoped_module_attr__"), None)
-        self._class_member_ref_cache.pop(filepath, None)
-        self._class_attr_ref_cache.pop(filepath, None)
         self._annotation_ref_cache.pop(filepath, None)
         self._scoped_symbol_cache.pop(filepath, None)
         if hasattr(self, "_defined_cache"):
@@ -3583,7 +3569,7 @@ class HDDController:
             ):
                 return True
         if "annotation" in edge_types:
-            if self._annotation_edge_alive(dep_mod, dep_name, dependent_mod, dependent_name):
+            if self._annotation_edge_alive(dep_mod, dep_scope, dep_name, dependent_mod, dependent_scope, dependent_name):
                 return True
         return False
 
@@ -3593,14 +3579,9 @@ class HDDController:
         filepath = self._module_to_filepath(dependent_mod)
         if not filepath or not os.path.exists(filepath):
             return False
-        if dependent_scope:
-            refs_by_symbol = self._scoped_module_attr_refs_in_file_cached(filepath)
-            return (dependency_mod, dependency_name) in refs_by_symbol.get(
-                (dependent_scope or "", dependent_name), set()
-            )
-        refs_by_name = self._module_attr_refs_in_file_cached(filepath)
-        return (dependency_mod, dependency_name) in refs_by_name.get(
-            dependent_name, set()
+        refs_by_symbol = self._scoped_module_attr_refs_in_file_cached(filepath)
+        return (dependency_mod, dependency_name) in refs_by_symbol.get(
+            (dependent_scope or "", dependent_name), set()
         )
 
 
@@ -3628,155 +3609,50 @@ class HDDController:
             resolve_imported_module=resolve_imported_module,
         )
         known_modules = getattr(getattr(self, "_symbol_graph", None), "known_modules", set())
-        for scope, name, node in self._iter_scoped_runtime_defs(tree):
-            refs = collect_direct_module_attr_refs(node, aliases, alias_imports, known_modules)
-            if refs:
+        try:
+            def_names, _use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+        except Exception:
+            self._module_attr_ref_cache[cache_key] = refs_by_symbol
+            return refs_by_symbol
+        for sid, symbols in def_names.items():
+            stmt = all_stmts.get(sid)
+            if stmt is None:
+                continue
+            refs = collect_direct_module_attr_refs(stmt, aliases, alias_imports, known_modules)
+            if not refs:
+                continue
+            for symbol in symbols:
+                scope, name = _coerce_scoped_name(symbol)
                 refs_by_symbol.setdefault((scope or "", name), set()).update(refs)
         self._module_attr_ref_cache[cache_key] = refs_by_symbol
         return refs_by_symbol
 
-    def _module_attr_refs_in_file_cached(self, filepath):
-        if filepath in self._module_attr_ref_cache:
-            return self._module_attr_ref_cache[filepath]
-        refs_by_name = {}
-        try:
-            with open(filepath) as f:
-                tree = ast.parse(f.read())
-        except Exception:
-            self._module_attr_ref_cache[filepath] = refs_by_name
-            return refs_by_name
-
-        resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
-            stmt, filepath, alias_name
-        )
-        aliases = collect_module_aliases(
-            tree,
-            resolve_imported_module=resolve_imported_module,
-        )
-        alias_imports = collect_module_alias_imports(
-            tree,
-            resolve_imported_module=resolve_imported_module,
-        )
-        known_modules = getattr(getattr(self, "_symbol_graph", None), "known_modules", set())
-        for stmt in tree.body:
-            defined_names = _names_defined_by_stmt(stmt)
-            if not defined_names:
-                continue
-            refs = collect_direct_module_attr_refs(stmt, aliases, alias_imports, known_modules)
-            for defined_name in defined_names:
-                refs_by_name.setdefault(defined_name, set()).update(refs)
-        self._module_attr_ref_cache[filepath] = refs_by_name
-        return refs_by_name
-
-    def _class_member_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
+    def _annotation_edge_alive(
+        self, dependency_mod, dependency_scope, dependency_name, dependent_mod, dependent_scope, dependent_name
+    ):
         if dependency_mod != dependent_mod:
             return False
         filepath = self._module_to_filepath(dependent_mod)
         if not filepath or not os.path.exists(filepath):
             return False
-        refs_by_symbol = self._class_member_refs_in_file_cached(filepath)
-        for dependent_symbol, dependency_symbols in refs_by_symbol.items():
-            dependent_scope, dep_name = _coerce_scoped_name(dependent_symbol)
-            if dep_name != dependent_name:
-                continue
-            if (dependent_scope, dependency_name) in dependency_symbols:
-                return True
-        return False
-
-    def _class_attr_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
-        if dependency_mod != dependent_mod:
-            return False
-        filepath = self._module_to_filepath(dependent_mod)
-        if not filepath or not os.path.exists(filepath):
-            return False
-        refs_by_symbol = self._class_attr_refs_in_file_cached(filepath)
-        for dependent_symbol, dependency_symbols in refs_by_symbol.items():
-            _dependent_scope, dep_name = _coerce_scoped_name(dependent_symbol)
-            if dep_name != dependent_name:
-                continue
-            if any(_symbol_name(symbol) == dependency_name for symbol in dependency_symbols):
-                return True
-        return False
-
-    def _annotation_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
-        if dependency_mod != dependent_mod:
-            return False
-        filepath = self._module_to_filepath(dependent_mod)
-        if not filepath or not os.path.exists(filepath):
-            return False
-        refs_by_name = self._annotation_refs_in_file_cached(filepath)
-        return dependency_name in refs_by_name.get(dependent_name, set())
-
-    def _class_member_refs_in_file_cached(self, filepath):
-        if filepath in self._class_member_ref_cache:
-            return self._class_member_ref_cache[filepath]
-        refs_by_name = {}
-        try:
-            with open(filepath) as f:
-                tree = ast.parse(f.read())
-        except Exception:
-            self._class_member_ref_cache[filepath] = refs_by_name
-            return refs_by_name
-        refs_by_name = collect_class_member_refs(tree)
-        self._class_member_ref_cache[filepath] = refs_by_name
-        return refs_by_name
-
-    def _class_attr_refs_in_file_cached(self, filepath):
-        if filepath in self._class_attr_ref_cache:
-            return self._class_attr_ref_cache[filepath]
-        refs_by_name = {}
-        try:
-            with open(filepath) as f:
-                tree = ast.parse(f.read())
-        except Exception:
-            self._class_attr_ref_cache[filepath] = refs_by_name
-            return refs_by_name
-        refs_by_name = collect_class_attr_refs(tree)
-        self._class_attr_ref_cache[filepath] = refs_by_name
-        return refs_by_name
+        refs_by_symbol = self._annotation_refs_in_file_cached(filepath)
+        return (dependency_scope or "", dependency_name) in refs_by_symbol.get(
+            (dependent_scope or "", dependent_name), set()
+        )
 
     def _annotation_refs_in_file_cached(self, filepath):
         if filepath in self._annotation_ref_cache:
             return self._annotation_ref_cache[filepath]
-        refs_by_name = {}
+        refs_by_symbol = {}
         try:
             with open(filepath) as f:
                 tree = ast.parse(f.read())
         except Exception:
-            self._annotation_ref_cache[filepath] = refs_by_name
-            return refs_by_name
-        refs_by_name = collect_future_annotation_refs(tree)
-        self._annotation_ref_cache[filepath] = refs_by_name
-        return refs_by_name
-
-    def _local_ref_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
-        if dependency_mod != dependent_mod:
-            return False
-        fpath = self._module_to_filepath(dependent_mod)
-        if not fpath or not os.path.exists(fpath):
-            return False
-        refs_by_name = self._local_refs_in_file_cached(fpath)
-        return dependency_name in refs_by_name.get(dependent_name, set())
-
-    def _local_refs_in_file_cached(self, filepath):
-        if filepath in self._local_ref_cache:
-            return self._local_ref_cache[filepath]
-        refs_by_name = {}
-        try:
-            with open(filepath) as f:
-                tree = ast.parse(f.read())
-        except Exception:
-            self._local_ref_cache[filepath] = refs_by_name
-            return refs_by_name
-        for stmt in tree.body:
-            defined_names = _names_defined_by_stmt(stmt)
-            if not defined_names:
-                continue
-            used_names = _names_used_in_list([stmt])
-            for defined_name in defined_names:
-                refs_by_name.setdefault(defined_name, set()).update(used_names)
-        self._local_ref_cache[filepath] = refs_by_name
-        return refs_by_name
+            self._annotation_ref_cache[filepath] = refs_by_symbol
+            return refs_by_symbol
+        refs_by_symbol = collect_future_annotation_refs(tree)
+        self._annotation_ref_cache[filepath] = refs_by_symbol
+        return refs_by_symbol
 
     def _format_dep_symbol(self, module, scope, name):
         return f"{module}.{scope}.{name}" if scope else f"{module}.{name}"

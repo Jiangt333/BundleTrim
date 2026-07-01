@@ -55,11 +55,11 @@ def outer():
     assert "class_attr" not in info.symbols
     assert info.providers["Y"].kind == "import_symbol"
     assert info.providers["Y"].module_name == "pkg.type_src"
-    assert info.symbols["x"].refs == {"C"}
-    assert info.symbols["y"].refs == {"x"}
-    assert "deco" in info.symbols["decorated"].refs
-    assert "print" in info.symbols["decorated"].refs
-    assert "y" in info.symbols["decorated"].refs
+    assert info.symbols["x"].scoped_refs == {("", "C")}
+    assert ("", "x") in info.symbols["y"].scoped_refs
+    assert ("", "deco") in info.symbols["decorated"].scoped_refs
+    assert ("", "print") in info.symbols["decorated"].scoped_refs
+    assert ("", "y") in info.symbols["decorated"].scoped_refs
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
     assert ("pkg.module_a", "", "x") in dependents[("pkg.module_a", "", "C")]
@@ -156,7 +156,7 @@ def compute():
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
     info = graph.module_infos["pkg.module_a"]
-    assert info.symbols["compute"].refs == {"functools"}
+    assert ("", "functools") in info.symbols["compute"].scoped_refs
     assert info.symbols["compute"].external_refs == {("functools", "lru_cache")}
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
@@ -699,6 +699,6 @@ msg = email.mime.text.MIMEText('hello')
         symbol_graph=graph,
     )
 
-    refs = hdd._module_attr_refs_in_file_cached(str(consumer))
-    assert refs["p"] == {("os.path", "join")}
-    assert refs["msg"] == {("email.mime.text", "MIMEText")}
+    refs = hdd._scoped_module_attr_refs_in_file_cached(str(consumer))
+    assert refs[("", "p")] == {("os.path", "join")}
+    assert refs[("", "msg")] == {("email.mime.text", "MIMEText")}

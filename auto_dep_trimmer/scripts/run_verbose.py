@@ -55,10 +55,33 @@ def _show_usage(target_usage):
         attrs_str = sorted(attrs) if isinstance(attrs, set) else attrs
         print(f"  {lib}: {attrs_str}")
 
+
+def _symbol_display(symbol):
+    if not isinstance(symbol, tuple):
+        return str(symbol)
+    if len(symbol) == 3:
+        module, scope, name = symbol
+        return f"{module}:{scope}.{name}" if scope else f"{module}.{name}"
+    if len(symbol) == 2:
+        scope, name = symbol
+        return f"{scope}.{name}" if scope else str(name)
+    return str(symbol)
+
+
+def _live_by_module(symbol_graph):
+    by_module = {module_name: set() for module_name in symbol_graph.module_infos}
+    for symbol in getattr(symbol_graph, "live_graph_symbols", set()):
+        if not isinstance(symbol, tuple) or len(symbol) != 3:
+            continue
+        module, scope, name = symbol
+        by_module.setdefault(module, set()).add((scope or "", name))
+    return by_module
+
+
 def _show_symbol_graph(symbol_graph, max_modules=30, max_live_per_module=20):
     """打印符号图摘要：模块数、每个模块的 live 符号数量及部分符号名。"""
     infos = symbol_graph.module_infos
-    live = symbol_graph.live_symbols
+    live = _live_by_module(symbol_graph)
     print(f"模块总数: {len(infos)}")
     print(f"有 live 符号的模块数: {sum(1 for m in infos if live.get(m))}")
     shown = 0
@@ -69,7 +92,7 @@ def _show_symbol_graph(symbol_graph, max_modules=30, max_live_per_module=20):
         names = live.get(mod, set())
         if not names:
             continue
-        names_sorted = sorted(names)[:max_live_per_module]
+        names_sorted = [_symbol_display(symbol) for symbol in sorted(names)[:max_live_per_module]]
         extra = f", ...+{len(names)-max_live_per_module}" if len(names) > max_live_per_module else ""
         print(f"  {mod}: {len(names)} live -> {names_sorted}{extra}")
         shown += 1
@@ -77,7 +100,7 @@ def _show_symbol_graph(symbol_graph, max_modules=30, max_live_per_module=20):
 def _show_library_symbol_graph_detail(symbol_graph, library_paths, max_modules_to_detail=15, max_symbols_per_module=25):
     """打印库内符号图详情：模块列表、有 live 的模块的 symbols/providers/refs/star_imports/all_exports。"""
     infos = symbol_graph.module_infos
-    live = symbol_graph.live_symbols
+    live = _live_by_module(symbol_graph)
     lib_names = set()
     for lp in library_paths:
         base = os.path.basename(lp.rstrip("/"))
@@ -88,7 +111,7 @@ def _show_library_symbol_graph_detail(symbol_graph, library_paths, max_modules_t
     print("库内符号图总体:")
     print(f"  模块总数 (module_infos): {len(infos)}")
     print(f"  路径->模块 (path_to_module): {len(symbol_graph.path_to_module)}")
-    print(f"  live_symbols 非空模块数: {sum(1 for m in infos if live.get(m))}")
+    print(f"  live_graph_symbols 非空模块数: {sum(1 for m in infos if live.get(m))}")
 
     print("\n各库 required_root_exports (根包必须导出的名字):")
     for lib in sorted(lib_names):
@@ -102,18 +125,19 @@ def _show_library_symbol_graph_detail(symbol_graph, library_paths, max_modules_t
         names = live.get(mod, set())
         print(f"\n  --- 模块: {mod} ---")
         print(f"      filepath: {info.filepath}")
-        print(f"      live 符号数: {len(names)} -> {sorted(names)[:max_symbols_per_module]}{'...' if len(names)>max_symbols_per_module else ''}")
+        names_preview = [_symbol_display(symbol) for symbol in sorted(names)[:max_symbols_per_module]]
+        print(f"      live 符号数: {len(names)} -> {names_preview}{'...' if len(names)>max_symbols_per_module else ''}")
         # symbols
         syms = list(info.symbols.items())[:max_symbols_per_module]
         print(f"      symbols (前{len(syms)}个):")
         for name, rec in syms:
-            refs_str = sorted(rec.refs)[:5]
-            refs_extra = f"...+{len(rec.refs)-5}" if len(rec.refs) > 5 else ""
+            refs_str = [_symbol_display(ref) for ref in sorted(rec.scoped_refs)[:5]]
+            refs_extra = f"...+{len(rec.scoped_refs)-5}" if len(rec.scoped_refs) > 5 else ""
             prov = rec.provider
             prov_str = f"{prov.kind}" if prov else "None"
             if prov and prov.module_name:
                 prov_str += f" -> {prov.module_name}.{prov.symbol_name or '?'}"
-            print(f"        {name}: refs={refs_str}{refs_extra} provider={prov_str}")
+            print(f"        {name}: scoped_refs={refs_str}{refs_extra} provider={prov_str}")
         # providers 摘要（与 symbols 重复时可简化）
         print(f"      providers 数量: {len(info.providers)}")
         if info.star_imports:
@@ -121,7 +145,8 @@ def _show_library_symbol_graph_detail(symbol_graph, library_paths, max_modules_t
         if info.all_exports is not None:
             exports_preview = sorted(info.all_exports)[:10]
             print(f"      all_exports: {exports_preview}{'...' if len(info.all_exports)>10 else ''}")
-        print(f"      covered_stmt_refs (覆盖语句引用名): {sorted(info.covered_stmt_refs)[:15]}{'...' if len(info.covered_stmt_refs)>15 else ''}")
+        covered_refs = [_symbol_display(ref) for ref in sorted(info.covered_stmt_scoped_refs)[:15]]
+        print(f"      covered_stmt_scoped_refs: {covered_refs}{'...' if len(info.covered_stmt_scoped_refs)>15 else ''}")
     if len(modules_with_live) > max_modules_to_detail:
         print(f"\n  ... 还有 {len(modules_with_live) - max_modules_to_detail} 个有 live 的模块未展开")
 
@@ -235,7 +260,7 @@ def main():
         protected_files = {
             info.filepath
             for info in symbol_graph.module_infos.values()
-            if symbol_graph.live_symbols.get(info.module_name)
+            if symbol_graph.module_live_graph_symbols(info.module_name)
         }
         log("Protected 文件（不会被 fast-prune 整文件替换）:")
         _show_protected(protected_files, library_paths)
