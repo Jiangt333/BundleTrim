@@ -359,7 +359,7 @@ def run_trim_passes(
             pre_slim_stats = {}
             if _skip_preslim:
                 logger.info("[PreSlimRewriter] Skipped (AUTO_TRIMMER_SKIP_PRESLIM=1)")
-            elif any(covered_lines_map.values()) or attempt_symbol_graph.live_symbols:
+            elif any(covered_lines_map.values()) or attempt_symbol_graph.live_graph_symbols:
                 def _preslim_oracle_test() -> tuple[bool, dict]:
                     return run_entry_script_oracle(entry_script)
 
@@ -393,7 +393,7 @@ def run_trim_passes(
             protected_files = {
                 info.filepath
                 for info in attempt_symbol_graph.module_infos.values()
-                if attempt_symbol_graph.live_symbols.get(info.module_name)
+                if attempt_symbol_graph.module_live_graph_symbols(info.module_name)
             }
             hdd = HDDController(
                 entry_script,

@@ -20,6 +20,7 @@ class StaticGateProfile:
     active: bool
     reason: str = ""
     protected_symbols: dict[str, set[str]] = field(default_factory=dict)
+    protected_scoped_symbols: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
     path_to_module: dict[str, str] = field(default_factory=dict)
     allow_preslim: bool = True
     strategy: str = "auto"
@@ -27,30 +28,34 @@ class StaticGateProfile:
     def module_for_path(self, filepath: str) -> str:
         return self.path_to_module.get(os.path.abspath(filepath), "")
 
-    def add_symbol(self, module: str | None, name: str | None) -> None:
+    def add_symbol(self, module: str | None, name: str | None, scope: str = "") -> None:
         if not module or not name:
             return
+        scoped = (scope or "", name)
+        self.protected_scoped_symbols.setdefault(module, set()).add(scoped)
         self.protected_symbols.setdefault(module, set()).add(name)
 
-    def add_resolved_symbol(self, symbol_graph: Any, module: str | None, name: str | None) -> None:
-        self.add_symbol(module, name)
+    def add_resolved_symbol(self, symbol_graph: Any, module: str | None, name: str | None, scope: str = "") -> None:
+        self.add_symbol(module, name, scope)
 
-    def reason_for_candidate(self, filepath: str, name: str | None) -> str:
+    def reason_for_candidate(self, filepath: str, name: str | None, scope: str = "") -> str:
         if not self.active or not name:
             return ""
         module = self.module_for_path(filepath)
-        if module and name in self.protected_symbols.get(module, set()):
-            return f"static-gate:{module}.{name}"
+        scoped = (scope or "", name)
+        if module and scoped in self.protected_scoped_symbols.get(module, set()):
+            suffix = f"{scope}.{name}" if scope else name
+            return f"static-gate:{module}.{suffix}"
         return ""
 
-    def allow_preslim_stub(self, module: str | None, name: str | None, kind: str = "function") -> bool:
+    def allow_preslim_stub(self, module: str | None, name: str | None, kind: str = "function", scope: str = "") -> bool:
         if not self.active:
             return True
         if not self.allow_preslim:
             return False
         if self.strategy == "conservative" and kind in {"class", "method"}:
             return False
-        if module and name and name in self.protected_symbols.get(module, set()):
+        if module and name and (scope or "", name) in self.protected_scoped_symbols.get(module, set()):
             return False
         return True
 
@@ -63,6 +68,13 @@ class StaticGateProfile:
             "protected_symbols": {
                 module: sorted(names)
                 for module, names in sorted(self.protected_symbols.items())
+            },
+            "protected_scoped_symbols": {
+                module: [
+                    {"scope": scope, "name": name}
+                    for scope, name in sorted(symbols)
+                ]
+                for module, symbols in sorted(self.protected_scoped_symbols.items())
             },
             "path_to_module": dict(sorted(self.path_to_module.items())),
         }
@@ -134,10 +146,9 @@ def build_static_gate(
 
     # Old Agent-Slicer/Agent-FaaS static gatekeeper: seed from target_usage
     # only, then propagate through the static symbol graph. Coverage-derived
-    # live_symbols are deliberately not added here.
-    for module, names in getattr(symbol_graph, "static_gatekeeper", {}).items():
-        for name in names:
-            gate.add_symbol(module, name)
+    # live symbols are deliberately not added here.
+    for module, scope, name in sorted(getattr(symbol_graph, "static_gatekeeper_graph_symbols", set())):
+        gate.add_symbol(module, name, scope)
 
     protected_count = sum(len(names) for names in gate.protected_symbols.values())
     if logger:

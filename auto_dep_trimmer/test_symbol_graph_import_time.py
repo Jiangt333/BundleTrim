@@ -277,3 +277,340 @@ a = area(5)
     assert edge_types[(("shapes.core", "Circle", "area"), ("shapes", "", "area"))] == {"imported-class-member"}
     assert ("consumer", "", "area") in dependents[("shapes", "", "area")]
     assert ("consumer", "", "a") in dependents[("consumer", "", "area")]
+
+
+def test_scoped_live_does_not_flatten_same_named_class_members(tmp_path):
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def same(self):
+        return helper()
+
+class B:
+    def same(self):
+        return 2
+
+def same():
+    return 3
+
+def helper():
+    return 4
+
+value = A.same
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+
+    assert graph.is_live_symbol("lib", "same", "A")
+    assert not graph.is_live_symbol("lib", "same", "B")
+    assert not graph.is_live_symbol("lib", "same", "")
+    assert graph.is_live_symbol("lib", "helper", "")
+    assert ("lib", "A", "same") in graph.live_graph_symbols
+    assert ("lib", "B", "same") not in graph.live_graph_symbols
+    assert ("lib", "", "same") not in graph.live_graph_symbols
+
+
+
+def test_hdd_static_gate_skip_is_scoped_for_same_named_class_members(tmp_path):
+    from core.hdd import HDDController
+    from core.static_gate import build_static_gate
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def same(self):
+        return helper()
+
+class B:
+    def same(self):
+        return 2
+
+def helper():
+    return 4
+
+value = A.same
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+    gate = build_static_gate(
+        [str(tmp_path / "lib.py")],
+        graph,
+        risk_profile=None,
+        strategy="conservative",
+    )
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(tmp_path / "lib.py")],
+        symbol_graph=graph,
+        static_gate=gate,
+        strategy="conservative",
+    )
+    filepath = str(tmp_path / "lib.py")
+
+    assert hdd._should_skip_candidate_name(filepath, ("A", "same"))
+    assert not hdd._should_skip_candidate_name(filepath, ("B", "same"))
+    assert not hdd._should_skip_candidate_name(filepath, ("", "same"))
+
+
+def test_scoped_defined_cache_distinguishes_class_members(tmp_path):
+    from core.hdd import HDDController
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def foo(self):
+        return 1
+
+class B:
+    def foo(self):
+        return 2
+""",
+    )
+
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(tmp_path / "lib.py")],
+        symbol_graph=None,
+    )
+    filepath = str(tmp_path / "lib.py")
+    assert hdd._scoped_name_defined_in_file_cached(filepath, "A", "foo")
+    assert hdd._scoped_name_defined_in_file_cached(filepath, "B", "foo")
+    assert not hdd._scoped_name_defined_in_file_cached(filepath, "", "foo")
+
+
+
+def test_preslim_keeps_live_method_but_can_stub_unrelated_same_named_method(tmp_path):
+    from core.rewriter import _PreSlimModuleRewriter
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class Circle:
+    def area(self):
+        return helper()
+
+class Square:
+    label = "square"
+
+    def area(self):
+        return 0
+
+def helper():
+    return 1
+
+value = Circle.area
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+    info = graph.module_infos["lib"]
+    tree = _PreSlimModuleRewriter(info, set(), graph).rewrite()
+    classes = {node.name: node for node in tree.body if getattr(node, "name", None) in {"Circle", "Square"}}
+    circle_area = next(stmt for stmt in classes["Circle"].body if getattr(stmt, "name", None) == "area")
+    square_area = next(stmt for stmt in classes["Square"].body if getattr(stmt, "name", None) == "area")
+
+    assert graph.is_live_symbol("lib", "area", "Circle")
+    assert not graph.is_live_symbol("lib", "area", "Square")
+    assert not (len(circle_area.body) == 1 and circle_area.body[0].__class__.__name__ == "Pass")
+    assert len(square_area.body) == 1
+    assert square_area.body[0].__class__.__name__ == "Pass"
+
+
+def test_hdd_scoped_symbol_cache_keeps_scoped_refs_not_bare_names(tmp_path):
+    from core.hdd import HDDController, _scoped_name
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def same(self):
+        return 1
+
+class B:
+    def same(self):
+        return 2
+
+def same():
+    return 3
+
+value = A.same
+""",
+    )
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(tmp_path / "lib.py")],
+        symbol_graph=None,
+    )
+    info = hdd._scoped_symbols_in_file_cached(str(tmp_path / "lib.py"))
+
+    assert _scoped_name("A", "same") in info["refs_by_symbol"][("", "value")]
+    assert _scoped_name("", "same") not in info["refs_by_symbol"][("", "value")]
+    assert "same" not in info["refs_by_symbol"][("", "value")]
+
+
+
+def test_hdd_scoped_edge_alive_does_not_confuse_module_and_class_same_name(tmp_path):
+    from core.hdd import HDDController
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def same(self):
+        return 1
+
+class B:
+    def same(self):
+        return 2
+
+def same():
+    return 3
+
+value = A.same
+""",
+    )
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(tmp_path / "lib.py")],
+        symbol_graph=None,
+    )
+    hdd._package_roots = {"lib": str(tmp_path / "lib.py")}
+    hdd._module_to_filepath = lambda module: str(tmp_path / "lib.py") if module == "lib" else None
+
+    assert hdd._scoped_class_attr_edge_alive("lib", "A", "same", "lib", "", "value")
+    assert not hdd._scoped_local_ref_edge_alive("lib", "", "same", "lib", "", "value")
+    assert not hdd._scoped_class_attr_edge_alive("lib", "B", "same", "lib", "", "value")
+
+
+def test_import_submodule_binds_root_provider_but_tracks_full_module_attr(tmp_path):
+    consumer = tmp_path / "consumer.py"
+    _write(
+        consumer,
+        """
+import os.path
+
+y = os.path.join('/tmp', 'file')
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(consumer)], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["consumer"]
+
+    assert info.providers["os"].kind == "import_module"
+    assert info.providers["os"].module_name == "os"
+    assert info.module_aliases == {"os": "os"}
+    assert "os.path" in info.module_alias_imports["os"]
+    assert info.symbols["y"].external_refs == {("os.path", "join")}
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    assert ("consumer", "", "y") in dependents[("os.path", "", "join")]
+    assert edge_types[(("os.path", "", "join"), ("consumer", "", "y"))] == {"module-attr"}
+
+
+def test_import_root_module_tracks_submodule_attribute_chain(tmp_path):
+    consumer = tmp_path / "consumer.py"
+    _write(
+        consumer,
+        """
+import os
+
+p = os.path.join('a', 'b')
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(consumer)], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["consumer"]
+
+    assert info.providers["os"].kind == "import_module"
+    assert info.providers["os"].module_name == "os"
+    assert info.symbols["p"].external_refs == {("os.path", "join")}
+
+
+def test_import_submodule_chain_uses_longest_available_module_prefix(tmp_path):
+    consumer = tmp_path / "consumer.py"
+    _write(
+        consumer,
+        """
+import email.mime
+
+msg = email.mime.text.MIMEText('hello')
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(consumer)], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["consumer"]
+
+    assert info.providers["email"].kind == "import_module"
+    assert info.providers["email"].module_name == "email"
+    assert "email.mime" in info.module_alias_imports["email"]
+    assert info.symbols["msg"].external_refs == {("email.mime.text", "MIMEText")}
+
+
+def test_relative_import_submodule_is_import_module_provider(tmp_path):
+    pkg = tmp_path / "pkg"
+    _write(pkg / "__init__.py", "")
+    _write(pkg / "module_a.py", "def foo():\n    pass\n")
+    _write(
+        pkg / "module_b.py",
+        """
+from . import module_a
+from .module_a import foo
+
+x = module_a.foo()
+y = foo()
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["pkg.module_b"]
+
+    assert info.providers["module_a"].kind == "import_module"
+    assert info.providers["module_a"].module_name == "pkg.module_a"
+    assert info.providers["foo"].kind == "import_symbol"
+    assert info.providers["foo"].module_name == "pkg.module_a"
+    assert graph.resolve_symbol("pkg.module_b", "module_a") == ("pkg.module_b", "module_a")
+    assert graph.resolve_symbol("pkg.module_b", "foo") == ("pkg.module_a", "foo")
+    assert info.symbols["x"].external_refs == {("pkg.module_a", "foo")}
+
+
+def test_hdd_module_attr_cache_uses_chain_module_refs(tmp_path):
+    from core.hdd import HDDController
+
+    consumer = tmp_path / "consumer.py"
+    _write(
+        consumer,
+        """
+import os
+import email.mime
+
+p = os.path.join('a', 'b')
+msg = email.mime.text.MIMEText('hello')
+""",
+    )
+    graph = LibrarySymbolGraph([str(consumer)], covered_lines_map={}, target_usage={})
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(consumer)],
+        symbol_graph=graph,
+    )
+
+    refs = hdd._module_attr_refs_in_file_cached(str(consumer))
+    assert refs["p"] == {("os.path", "join")}
+    assert refs["msg"] == {("email.mime.text", "MIMEText")}

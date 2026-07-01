@@ -520,7 +520,15 @@ def test_cached_failure_retries_immediately_when_blocker_dead():
 class _FakeSymbolGraph:
     def __init__(self, live_symbols):
         self.live_symbols = live_symbols
+        self.live_graph_symbols = {
+            (module, "", name)
+            for module, names in live_symbols.items()
+            for name in names
+        }
         self.module_infos = {}
+
+    def is_live_symbol(self, module, name, scope=""):
+        return (module, scope or "", name) in self.live_graph_symbols
 
 
 def _setup_self_blocker_datetimes(ctrl, source=None):
@@ -855,7 +863,7 @@ def test_deterministic_fast_retry_order():
     ctrl._should_skip_candidate_name = record_and_skip
     ctrl._prune_file_retry_woke(module_path, {"z", "a"})
 
-    assert attempted == ["a", "z"]
+    assert attempted == [("", "a"), ("", "z")]
 
 
 def test_deterministic_sweep_order_and_single_stagnant_stop():

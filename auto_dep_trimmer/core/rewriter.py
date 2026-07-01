@@ -128,16 +128,16 @@ class _PreSlimModuleRewriter:
             "exports_touched": 0,
         }
 
-    def _is_live(self, name):
-        return self.symbol_graph.is_live_symbol(self.module_info.module_name, name)
+    def _is_live(self, name, scope=""):
+        return self.symbol_graph.is_live_symbol(self.module_info.module_name, name, scope)
 
-    def _can_stub_function(self, node, name=None, kind="function"):
+    def _can_stub_function(self, node, name=None, kind="function", scope=""):
         func_name = name or getattr(node, "name", "")
         if _is_special_dunder(func_name) or func_name in SAFE_DUNDER_FUNCTIONS:
             return False
         if getattr(node, "decorator_list", None):
             return False
-        if self._is_live(func_name):
+        if self._is_live(func_name, scope):
             return False
         if _function_body_covered(node, self.covered_lines):
             return False
@@ -147,6 +147,7 @@ class _PreSlimModuleRewriter:
                     self.module_info.module_name,
                     func_name,
                     kind,
+                    scope,
                 ):
                     return False
             except Exception:
@@ -157,7 +158,7 @@ class _PreSlimModuleRewriter:
         changed = False
         new_body = []
         for stmt in node.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and self._can_stub_function(stmt, kind="method"):
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and self._can_stub_function(stmt, kind="method", scope=node.name):
                 new_body.append(_stub_block_body(stmt))
                 self.stats["methods_stubbed"] += 1
                 changed = True
@@ -183,7 +184,7 @@ class _PreSlimModuleRewriter:
                 continue
 
             if isinstance(node, ast.ClassDef):
-                class_live = self._is_live(node.name)
+                class_live = self._is_live(node.name, "")
                 class_gate_allows = True
                 if self.static_gate is not None:
                     try:
@@ -191,6 +192,7 @@ class _PreSlimModuleRewriter:
                             self.module_info.module_name,
                             node.name,
                             "class",
+                            "",
                         )
                     except Exception:
                         class_gate_allows = False
@@ -250,7 +252,7 @@ class PreSlimRewriter:
     def _eligible(self, module_info, covered_lines):
         if covered_lines:
             return True
-        return bool(self.symbol_graph.live_symbols.get(module_info.module_name))
+        return bool(self.symbol_graph.module_live_graph_symbols(module_info.module_name))
 
     def _validate(self):
         if not self.validate_callback:

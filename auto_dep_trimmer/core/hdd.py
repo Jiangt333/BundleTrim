@@ -17,6 +17,7 @@ from core.symbol_graph import (
     collect_direct_module_attr_refs,
     collect_future_annotation_refs,
     collect_module_aliases,
+    collect_module_alias_imports,
 )
 from core.blocker_ids import (
     blocker_kind,
@@ -106,7 +107,13 @@ def _symbol_sort_key(value):
     return (str(scope), str(name))
 
 
-def _symbol_names(values):
+def _raw_names_for_syntax(values):
+    """Return textual binding names only for AST syntax edits.
+
+    Dependency/liveness logic must use scoped symbols; this helper is limited
+    to places where Python syntax itself is unscoped, such as filtering import
+    aliases or __all__ string literals in a concrete statement.
+    """
     return {_symbol_name(value) for value in (values or set())}
 
 
@@ -313,9 +320,8 @@ def _build_unified_def_use(tree):
                         if candidate in defined_symbols:
                             self._note_use(candidate, enclosing)
                             noted = True
-                    candidate = resolve_ref(attr_name, scope)
-                    if candidate in defined_symbols or not noted:
-                        self._note_use(candidate, enclosing)
+                    if not noted:
+                        self._note_use(resolve_ref(attr_name, scope), enclosing)
             self.generic_visit(node)
 
         def visit_Constant(self, node):
@@ -407,7 +413,7 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
                                 allow_class_body_non_import=False):
     """Apply a scoped per-symbol bundle removal."""
     bundle_symbols = {_coerce_scoped_name(symbol) for symbol in (bundle_names or set())}
-    bundle_raw_names = _symbol_names(bundle_symbols)
+    bundle_raw_names = _raw_names_for_syntax(bundle_symbols)
 
     user_sids = set(bundle_stmts)
     definer_sids = set()
@@ -440,7 +446,7 @@ def _apply_name_bundle_removal(tree, starting_name, bundle_stmts, bundle_names,
 
         stmt_def_symbols = def_names.get(sid, set())
         stmt_remove_symbols = stmt_def_symbols & bundle_symbols
-        stmt_remove_names = _symbol_names(stmt_remove_symbols)
+        stmt_remove_names = _raw_names_for_syntax(stmt_remove_symbols)
 
         if sid in user_sids:
             if _is_all_stmt(stmt) and bundle_raw_names:
@@ -1020,10 +1026,13 @@ class HDDController:
         attrs = target_usage.get(info.module_name)
         return bool(attrs and ("*" in attrs or name in attrs))
 
-    def _should_skip_candidate_name(self, filepath, name):
+    def _should_skip_candidate_name(self, filepath, symbol):
+        symbol = _coerce_scoped_name(symbol)
+        scope = _symbol_scope(symbol)
+        name = _symbol_name(symbol)
         if self._static_gate is not None:
             try:
-                reason = self._static_gate.reason_for_candidate(filepath, name)
+                reason = self._static_gate.reason_for_candidate(filepath, name, scope)
             except Exception:
                 reason = "static-gate-error"
             if reason:
@@ -1031,8 +1040,9 @@ class HDDController:
         if self._strategy != "aggressive" and self._symbol_graph is not None:
             try:
                 module = self._resolve_current_module_name(filepath)
-                if module and self._symbol_graph.is_gatekeeper_symbol(module, name):
-                    return f"static-gate:{module}.{name}"
+                if module and self._symbol_graph.is_gatekeeper_symbol(module, name, scope):
+                    suffix = _symbol_display(symbol)
+                    return f"static-gate:{module}.{suffix}"
             except Exception:
                 return "static-gate-error"
         return ""
@@ -1907,11 +1917,11 @@ class HDDController:
             retry_queue.remove(symbol)
             name = _symbol_name(symbol)
 
-            skip_reason = self._should_skip_candidate_name(filepath, name)
+            skip_reason = self._should_skip_candidate_name(filepath, symbol)
             if skip_reason:
                 self.logger.info(
                     "    [TARGET-SEED] Skipping '%s' in %s (reason=%s)",
-                    name, os.path.basename(filepath), skip_reason
+                    _symbol_display(symbol), os.path.basename(filepath), skip_reason
                 )
                 continue
 
@@ -2218,11 +2228,11 @@ class HDDController:
                     and not self._allow_class_body_method_dd(filepath)
                 ):
                     continue
-                skip_reason = self._should_skip_candidate_name(filepath, name)
+                skip_reason = self._should_skip_candidate_name(filepath, symbol)
                 if skip_reason:
                     self.logger.info(
                         "    [TARGET-SEED] Skipping '%s' in %s:%s (reason=%s)",
-                        name, os.path.basename(filepath), getattr(stmt, "lineno", "?"), skip_reason
+                        _symbol_display(symbol), os.path.basename(filepath), getattr(stmt, "lineno", "?"), skip_reason
                     )
                     continue
 
@@ -2468,7 +2478,7 @@ class HDDController:
         if self._strategy != "aggressive" and self._symbol_graph is not None:
             try:
                 gk_module = self._resolve_current_module_name(filepath)
-                if gk_module and self._symbol_graph.static_gatekeeper.get(gk_module):
+                if gk_module and any(symbol[0] == gk_module for symbol in self._symbol_graph.static_gatekeeper_graph_symbols):
                     return False
             except Exception:
                 return False
@@ -3255,8 +3265,6 @@ class HDDController:
         empty = {
             "defs_by_name": {},
             "refs_by_symbol": {},
-            "class_member_refs": {},
-            "class_attr_refs": {},
         }
         if not filepath or not os.path.exists(filepath):
             self._scoped_symbol_cache[filepath] = empty
@@ -3265,122 +3273,29 @@ class HDDController:
         try:
             with open(filepath) as f:
                 tree = ast.parse(f.read())
+            def_names, use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
         except Exception:
             self._scoped_symbol_cache[filepath] = empty
             return empty
 
         defs_by_name = {}
         refs_by_symbol = {}
-        class_member_refs = {}
-        class_attr_refs = {}
-        class_scopes_by_basename = {}
+        for symbols in def_names.values():
+            for symbol in symbols:
+                scope, name = _coerce_scoped_name(symbol)
+                if name and name != "*":
+                    defs_by_name.setdefault(name, set()).add(scope)
 
-        def add_def(scope, name):
-            defs_by_name.setdefault(name, set()).add(scope)
+        for dependency_symbol, user_sids in use_stmts.items():
+            dependency_symbol = _coerce_scoped_name(dependency_symbol)
+            for sid in user_sids:
+                for dependent_symbol in def_names.get(sid, set()):
+                    dependent_symbol = _coerce_scoped_name(dependent_symbol)
+                    refs_by_symbol.setdefault(dependent_symbol, set()).add(dependency_symbol)
 
-        def collect_class_member_names(class_node):
-            names = set()
-            for stmt in getattr(class_node, "body", []):
-                names.update(_names_defined_by_stmt(stmt))
-            return names
-
-        def collect_receiver_member_refs(method_node, member_names):
-            if not getattr(method_node, "args", None) or not method_node.args.args:
-                return set()
-            decorators = set()
-            for decorator in getattr(method_node, "decorator_list", []):
-                cur = decorator.func if isinstance(decorator, ast.Call) else decorator
-                if isinstance(cur, ast.Name):
-                    decorators.add(cur.id)
-                elif isinstance(cur, ast.Attribute):
-                    decorators.add(cur.attr)
-            if "staticmethod" in decorators:
-                return set()
-            receivers = {method_node.args.args[0].arg}
-            refs = set()
-
-            class Visitor(ast.NodeVisitor):
-                def visit_Attribute(self, child):
-                    if (
-                        isinstance(child.value, ast.Name)
-                        and child.value.id in receivers
-                        and child.attr in member_names
-                        and isinstance(child.ctx, ast.Load)
-                    ):
-                        refs.add(child.attr)
-                    self.generic_visit(child)
-
-                def visit_FunctionDef(self, child):
-                    return
-
-                def visit_AsyncFunctionDef(self, child):
-                    return
-
-                def visit_ClassDef(self, child):
-                    return
-
-                def visit_Lambda(self, child):
-                    return
-
-            visitor = Visitor()
-            for stmt in getattr(method_node, "body", []):
-                visitor.visit(stmt)
-            return refs
-
-        def collect_explicit_class_attr_refs(stmt, visible_class_scopes):
-            refs = set()
-            for node in ast.walk(stmt):
-                if not (
-                    isinstance(node, ast.Attribute)
-                    and isinstance(node.value, ast.Name)
-                    and isinstance(node.ctx, ast.Load)
-                ):
-                    continue
-                for class_scope in visible_class_scopes.get(node.value.id, set()):
-                    refs.add((class_scope, node.attr))
-            return refs
-
-        def walk_stmt_list(stmt_list, scope_parts):
-            scope = self._scope_label(scope_parts)
-            for stmt in stmt_list:
-                defined = _names_defined_by_stmt(stmt)
-                for defined_name in defined:
-                    add_def(scope, defined_name)
-
-                if defined:
-                    used_names = _names_used_in_list([stmt])
-                    explicit_class_refs = collect_explicit_class_attr_refs(stmt, class_scopes_by_basename)
-                    for defined_name in defined:
-                        if used_names:
-                            refs_by_symbol.setdefault((scope, defined_name), set()).update(used_names)
-                        if explicit_class_refs:
-                            class_attr_refs.setdefault((scope, defined_name), set()).update(explicit_class_refs)
-
-                if isinstance(stmt, ast.ClassDef):
-                    class_scope_parts = scope_parts + [stmt.name]
-                    class_scope = self._scope_label(class_scope_parts)
-                    class_scopes_by_basename.setdefault(stmt.name, set()).add(class_scope)
-                    member_names = collect_class_member_names(stmt)
-                    if member_names:
-                        for child in stmt.body:
-                            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                                continue
-                            refs = collect_receiver_member_refs(child, member_names)
-                            if refs:
-                                class_member_refs.setdefault((class_scope, child.name), set()).update(refs)
-
-                for child_list in _get_import_executing_child_lists(stmt):
-                    if isinstance(stmt, ast.ClassDef) and child_list is stmt.body:
-                        walk_stmt_list(child_list, scope_parts + [stmt.name])
-                    else:
-                        walk_stmt_list(child_list, scope_parts)
-
-        walk_stmt_list(getattr(tree, "body", []), [])
         info = {
             "defs_by_name": defs_by_name,
             "refs_by_symbol": refs_by_symbol,
-            "class_member_refs": class_member_refs,
-            "class_attr_refs": class_attr_refs,
         }
         self._scoped_symbol_cache[filepath] = info
         return info
@@ -3404,7 +3319,7 @@ class HDDController:
             return False
         if dependent_scope not in info.get("defs_by_name", {}).get(dependent_name, set()):
             return False
-        return dependency_name in info.get("refs_by_symbol", {}).get(
+        return _scoped_name(dependency_scope, dependency_name) in info.get("refs_by_symbol", {}).get(
             (dependent_scope, dependent_name), set()
         )
 
@@ -3419,9 +3334,7 @@ class HDDController:
         info = self._scoped_symbols_in_file_cached(filepath)
         if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
             return False
-        if dependent_scope != dependency_scope:
-            return False
-        return dependency_name in info.get("class_member_refs", {}).get(
+        return _scoped_name(dependency_scope, dependency_name) in info.get("refs_by_symbol", {}).get(
             (dependent_scope, dependent_name), set()
         )
 
@@ -3436,7 +3349,7 @@ class HDDController:
         info = self._scoped_symbols_in_file_cached(filepath)
         if dependency_scope not in info.get("defs_by_name", {}).get(dependency_name, set()):
             return False
-        return (dependency_scope, dependency_name) in info.get("class_attr_refs", {}).get(
+        return _scoped_name(dependency_scope, dependency_name) in info.get("refs_by_symbol", {}).get(
             (dependent_scope, dependent_name), set()
         )
 
@@ -3540,19 +3453,20 @@ class HDDController:
         self._name_dependent_nodes = None
 
     def _node_is_live(self, module, name, scope=None):
-        return bool(self._symbol_graph and name in self._symbol_graph.live_symbols.get(module, set()))
+        if not self._symbol_graph:
+            return False
+        return bool(self._symbol_graph.is_live_symbol(module, name, scope or ""))
 
     def _node_currently_exists(self, module, name, scope=None):
         fpath = self._module_to_filepath(module)
         if not fpath:
             return False
         if scope is not None:
-            scopes = self._scoped_symbols_in_file_cached(fpath).get("defs_by_name", {}).get(name, set())
-            if scope in scopes:
+            if self._scoped_name_defined_in_file_cached(fpath, scope, name):
                 return True
             if scope:
                 return False
-        if self._name_defined_in_file_cached(fpath, name):
+        elif self._scoped_name_defined_in_file_cached(fpath, "", name):
             return True
         return self._name_imported_in_file_cached(fpath, name)
 
@@ -3623,17 +3537,23 @@ class HDDController:
             self._module_attr_ref_cache[filepath] = refs_by_name
             return refs_by_name
 
+        resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
+            stmt, filepath, alias_name
+        )
         aliases = collect_module_aliases(
             tree,
-            resolve_imported_module=lambda stmt, alias_name: self._resolve_imported_module_alias(
-                stmt, filepath, alias_name
-            ),
+            resolve_imported_module=resolve_imported_module,
         )
+        alias_imports = collect_module_alias_imports(
+            tree,
+            resolve_imported_module=resolve_imported_module,
+        )
+        known_modules = getattr(getattr(self, "_symbol_graph", None), "known_modules", set())
         for stmt in tree.body:
             defined_names = _names_defined_by_stmt(stmt)
             if not defined_names:
                 continue
-            refs = collect_direct_module_attr_refs(stmt, aliases)
+            refs = collect_direct_module_attr_refs(stmt, aliases, alias_imports, known_modules)
             for defined_name in defined_names:
                 refs_by_name.setdefault(defined_name, set()).update(refs)
         self._module_attr_ref_cache[filepath] = refs_by_name
@@ -3892,7 +3812,7 @@ class HDDController:
         scopes = info.get("defs_by_name", {}).get(consumer_symbol, set())
         for scope in scopes:
             refs = info.get("refs_by_symbol", {}).get((scope, consumer_symbol), set())
-            if referenced_name in refs:
+            if any(_symbol_name(ref) == referenced_name for ref in refs):
                 return True
         return False
 
@@ -4043,7 +3963,7 @@ class HDDController:
                 if self._node_currently_exists(mod, sname, scope=blocker_scope):
                     return True, f"{blocker} still present"
                 return False, f"{blocker}(removed from {mod}.{blocker_scope})"
-            if (self._name_defined_in_file_cached(fpath, sname)
+            if (self._scoped_name_defined_in_file_cached(fpath, "", sname)
                     or self._name_imported_in_file_cached(fpath, sname)):
                 return True, f"{blocker} still present"
             return False, f"{blocker}(removed)"
@@ -4172,9 +4092,9 @@ class HDDController:
         filepath = self._module_to_filepath(importer_mod)
         return self._name_imported_in_file_cached(filepath, name)
 
-    def _name_defined_in_file_cached(self, filepath, name):
-        """Check whether 'filepath' defines 'name' as a top-level symbol — cached per prune cycle."""
-        if not filepath or not os.path.exists(filepath):
+    def _scoped_name_defined_in_file_cached(self, filepath, scope, name):
+        """Check whether filepath defines the exact scoped symbol."""
+        if not filepath or not os.path.exists(filepath) or not name:
             return False
         if not hasattr(self, "_defined_cache"):
             self._defined_cache = {}
@@ -4185,16 +4105,16 @@ class HDDController:
             except Exception:
                 self._defined_cache[filepath] = set()
                 return False
-            names = set()
+            scoped_names = set()
             try:
                 def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
                 for defined in def_names.values():
-                    names.update(_symbol_name(symbol) for symbol in defined)
+                    scoped_names.update({_coerce_scoped_name(symbol) for symbol in defined})
             except Exception:
                 for stmt in tree.body:
-                    names.update(_names_defined_by_stmt(stmt))
-            self._defined_cache[filepath] = names
-        return name in self._defined_cache[filepath]
+                    scoped_names.update({_scoped_name("", raw) for raw in _names_defined_by_stmt(stmt)})
+            self._defined_cache[filepath] = scoped_names
+        return _scoped_name(scope, name) in self._defined_cache[filepath]
 
     def _module_to_filepath(self, module_name):
         """Convert a dotted module name to its .py filepath using package_roots.
