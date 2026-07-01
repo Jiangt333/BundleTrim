@@ -230,7 +230,7 @@ def _build_unified_def_use(tree):
     stmt_id_set = set()
     class_body_sids = set()
     stmt_scopes = {}
-    class_scopes_by_name = {}
+    class_body_scopes = set()
 
     def _collect(stmt_list, scope_parts=(), inside_class=False):
         scope = _scope_label(scope_parts)
@@ -244,7 +244,7 @@ def _build_unified_def_use(tree):
                 class_body_sids.add(sid)
             if isinstance(stmt, ast.ClassDef):
                 class_scope = _scope_label(scope_parts + (stmt.name,))
-                class_scopes_by_name.setdefault(stmt.name, set()).add(class_scope)
+                class_body_scopes.add(class_scope)
             for child_list in _get_import_executing_child_lists(stmt):
                 is_class_body = isinstance(stmt, ast.ClassDef) and child_list is stmt.body
                 child_scope_parts = scope_parts + (stmt.name,) if is_class_body else scope_parts
@@ -304,23 +304,33 @@ def _build_unified_def_use(tree):
             self.generic_visit(node)
 
         def visit_Attribute(self, node):
-            chain = []
+            attrs = []
             cur = node
             while isinstance(cur, ast.Attribute):
-                chain.append(cur.attr)
+                attrs.append(cur.attr)
                 cur = cur.value
+            attrs = list(reversed(attrs))
             enclosing = self._enclosing_tracked(node)
             scope = stmt_scopes.get(id(enclosing), "") if enclosing is not None else ""
             if isinstance(cur, ast.Name) and enclosing is not None:
-                self._note_use(resolve_ref(cur.id, scope), enclosing)
-                for attr_name in chain:
-                    noted = False
-                    for class_scope in class_scopes_by_name.get(cur.id, set()):
-                        candidate = _scoped_name(class_scope, attr_name)
-                        if candidate in defined_symbols:
-                            self._note_use(candidate, enclosing)
-                            noted = True
-                    if not noted:
+                base_symbol = resolve_ref(cur.id, scope)
+                self._note_use(base_symbol, enclosing)
+                current_class_scope = _scope_label([part for part in base_symbol if part])
+                resolved_chain = bool(current_class_scope in class_body_scopes)
+                for idx, attr_name in enumerate(attrs):
+                    if not resolved_chain:
+                        self._note_use(resolve_ref(attr_name, scope), enclosing)
+                        continue
+                    candidate = _scoped_name(current_class_scope, attr_name)
+                    if candidate in defined_symbols:
+                        self._note_use(candidate, enclosing)
+                        next_scope = f"{current_class_scope}.{attr_name}" if current_class_scope else attr_name
+                        if idx < len(attrs) - 1 and next_scope in class_body_scopes:
+                            current_class_scope = next_scope
+                            continue
+                        resolved_chain = idx == len(attrs) - 1
+                    else:
+                        resolved_chain = False
                         self._note_use(resolve_ref(attr_name, scope), enclosing)
             self.generic_visit(node)
 
@@ -3664,8 +3674,14 @@ class HDDController:
         filepath = self._module_to_filepath(dependent_mod)
         if not filepath or not os.path.exists(filepath):
             return False
-        refs_by_name = self._class_member_refs_in_file_cached(filepath)
-        return dependency_name in refs_by_name.get(dependent_name, set())
+        refs_by_symbol = self._class_member_refs_in_file_cached(filepath)
+        for dependent_symbol, dependency_symbols in refs_by_symbol.items():
+            dependent_scope, dep_name = _coerce_scoped_name(dependent_symbol)
+            if dep_name != dependent_name:
+                continue
+            if (dependent_scope, dependency_name) in dependency_symbols:
+                return True
+        return False
 
     def _class_attr_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
         if dependency_mod != dependent_mod:
@@ -3673,8 +3689,14 @@ class HDDController:
         filepath = self._module_to_filepath(dependent_mod)
         if not filepath or not os.path.exists(filepath):
             return False
-        refs_by_name = self._class_attr_refs_in_file_cached(filepath)
-        return dependency_name in refs_by_name.get(dependent_name, set())
+        refs_by_symbol = self._class_attr_refs_in_file_cached(filepath)
+        for dependent_symbol, dependency_symbols in refs_by_symbol.items():
+            _dependent_scope, dep_name = _coerce_scoped_name(dependent_symbol)
+            if dep_name != dependent_name:
+                continue
+            if any(_symbol_name(symbol) == dependency_name for symbol in dependency_symbols):
+                return True
+        return False
 
     def _annotation_edge_alive(self, dependency_mod, dependency_name, dependent_mod, dependent_name):
         if dependency_mod != dependent_mod:

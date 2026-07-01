@@ -499,6 +499,94 @@ value = A.same
     assert not hdd._scoped_class_attr_edge_alive("lib", "B", "same", "lib", "", "value")
 
 
+
+def test_nested_class_member_full_scope_multi_hop_graph_and_hdd_chain(tmp_path):
+    from core.hdd import HDDController
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class Outer:
+    class Inner:
+        class Leaf:
+            def run(self):
+                return helper()
+
+class Other:
+    class Inner:
+        class Leaf:
+            def run(self):
+                return 2
+
+def helper():
+    return 1
+
+value = Outer.Inner.Leaf.run
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+    info = graph.module_infos["lib"]
+
+    assert "Outer.Inner.Leaf" in info.class_members
+    assert "Other.Inner.Leaf" in info.class_members
+    assert info.class_members["Outer.Inner.Leaf"] >= {"run"}
+    assert info.class_members["Other.Inner.Leaf"] >= {"run"}
+    assert ("Outer.Inner.Leaf", "run") in info.scoped_symbol_refs[("", "value")]
+    assert ("Other.Inner.Leaf", "run") not in info.scoped_symbol_refs[("", "value")]
+
+    assert graph.is_live_symbol("lib", "run", "Outer.Inner.Leaf")
+    assert not graph.is_live_symbol("lib", "run", "Other.Inner.Leaf")
+    assert graph.is_live_symbol("lib", "helper", "")
+
+    dependents, edge_types, _nodes = build_unified_name_dependents(graph)
+    provider_node = ("lib", "Outer.Inner.Leaf", "run")
+    other_node = ("lib", "Other.Inner.Leaf", "run")
+    value_node = ("lib", "", "value")
+    assert value_node in dependents[provider_node]
+    assert value_node not in dependents.get(other_node, set())
+    assert edge_types[(provider_node, value_node)] >= {"class-attr"}
+
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(tmp_path / "lib.py")],
+        symbol_graph=graph,
+        strategy="aggressive",
+    )
+    hdd._package_roots = {"lib": str(tmp_path / "lib.py")}
+    hdd._module_to_filepath = lambda module: str(tmp_path / "lib.py") if module == "lib" else None
+    hdd._resolve_current_module_name = lambda path: "lib" if str(path) == str(tmp_path / "lib.py") else None
+    try:
+        filepath = str(tmp_path / "lib.py")
+        scoped = hdd._scoped_symbols_in_file_cached(filepath)
+        assert "Outer.Inner.Leaf" in scoped["defs_by_name"]["run"]
+        assert "Other.Inner.Leaf" in scoped["defs_by_name"]["run"]
+        assert ("Outer.Inner.Leaf", "run") in scoped["refs_by_symbol"][("", "value")]
+        assert ("Other.Inner.Leaf", "run") not in scoped["refs_by_symbol"][("", "value")]
+
+        blockers = hdd._build_blockers_for_names(
+            {("Outer.Inner.Leaf", "run")},
+            filepath,
+            "AttributeError: type object 'Leaf' has no attribute 'run'",
+            primary_name=("Outer.Inner.Leaf", "run"),
+        )
+        assert blockers == {"<dep>:lib.value"}
+
+        cache_key = (filepath, "Outer.Inner.Leaf", "run")
+        blocker = hdd._dep_blocker_id("lib", "run", scope="Outer.Inner.Leaf")
+        hdd._cache_failure_entry(cache_key, {blocker}, filepath)
+        assert hdd._blocker_wake_key(blocker) == "<dep>:lib:Outer.Inner.Leaf.run"
+        hdd._wake_up_blocked("lib", "run", removed_scope="Other.Inner.Leaf", current_filepath=filepath)
+        assert cache_key in hdd._failure_entries
+        hdd._wake_up_blocked("lib", "run", removed_scope="Outer.Inner.Leaf", current_filepath=filepath)
+        assert cache_key not in hdd._failure_entries
+    finally:
+        hdd.cleanup()
+
 def test_import_submodule_binds_root_provider_but_tracks_full_module_attr(tmp_path):
     consumer = tmp_path / "consumer.py"
     _write(

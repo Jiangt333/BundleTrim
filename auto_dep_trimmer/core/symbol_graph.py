@@ -362,7 +362,7 @@ def _build_scoped_def_use(tree):
     all_stmts = {}
     stmt_scopes = {}
     stmt_id_set = set()
-    class_scopes_by_name = {}
+    class_body_scopes = set()
 
     def collect(stmt_list, scope_parts=()):
         scope = _scope_label(scope_parts)
@@ -373,7 +373,7 @@ def _build_scoped_def_use(tree):
             stmt_id_set.add(sid)
             if isinstance(stmt, ast.ClassDef):
                 class_scope = _scope_label(scope_parts + (stmt.name,))
-                class_scopes_by_name.setdefault(stmt.name, set()).add(class_scope)
+                class_body_scopes.add(class_scope)
             for child_list in _import_executing_child_lists(stmt):
                 is_class_body = isinstance(stmt, ast.ClassDef) and child_list is stmt.body
                 child_parts = scope_parts + (stmt.name,) if is_class_body else scope_parts
@@ -427,23 +427,33 @@ def _build_scoped_def_use(tree):
             self.generic_visit(node)
 
         def visit_Attribute(self, node):
-            chain = []
+            attrs = []
             cur = node
             while isinstance(cur, ast.Attribute):
-                chain.append(cur.attr)
+                attrs.append(cur.attr)
                 cur = cur.value
+            attrs = list(reversed(attrs))
             enclosing = self._enclosing_tracked(node)
             scope = stmt_scopes.get(id(enclosing), "") if enclosing is not None else ""
             if isinstance(cur, ast.Name) and enclosing is not None:
-                self._note_use(resolve_ref(cur.id, scope), enclosing)
-                for attr_name in chain:
-                    noted = False
-                    for class_scope in class_scopes_by_name.get(cur.id, set()):
-                        candidate = _scoped_name(class_scope, attr_name)
-                        if candidate in defined_symbols:
-                            self._note_use(candidate, enclosing)
-                            noted = True
-                    if not noted:
+                base_symbol = resolve_ref(cur.id, scope)
+                self._note_use(base_symbol, enclosing)
+                current_class_scope = _scope_label([part for part in base_symbol if part])
+                resolved_chain = bool(current_class_scope in class_body_scopes)
+                for idx, attr_name in enumerate(attrs):
+                    if not resolved_chain:
+                        self._note_use(resolve_ref(attr_name, scope), enclosing)
+                        continue
+                    candidate = _scoped_name(current_class_scope, attr_name)
+                    if candidate in defined_symbols:
+                        self._note_use(candidate, enclosing)
+                        next_scope = f"{current_class_scope}.{attr_name}" if current_class_scope else attr_name
+                        if idx < len(attrs) - 1 and next_scope in class_body_scopes:
+                            current_class_scope = next_scope
+                            continue
+                        resolved_chain = idx == len(attrs) - 1
+                    else:
+                        resolved_chain = False
                         self._note_use(resolve_ref(attr_name, scope), enclosing)
             self.generic_visit(node)
 
@@ -522,25 +532,29 @@ def _class_member_names(class_node):
 
 
 def collect_class_members(tree):
-    """Return class member indexes for import-time class definitions.
-
-    Class bodies execute during import, but function bodies do not. This index
-    records members under their class scope so imported Class.member references
-    can resolve to (module, class, member) graph nodes.
-    """
+    """Return class member indexes keyed by full class scope labels."""
     members_by_class = {}
     nodes_by_class = {}
-    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
-        if not isinstance(stmt, ast.ClassDef):
-            continue
-        members = set()
-        member_nodes = {}
-        for child in stmt.body:
-            for name in _names_defined_by_module_stmt(child):
-                members.add(name)
-                member_nodes[name] = child
-        members_by_class[stmt.name] = members
-        nodes_by_class[stmt.name] = member_nodes
+
+    def collect(stmt_list, scope_parts=()):
+        for stmt in stmt_list:
+            if isinstance(stmt, ast.ClassDef):
+                class_parts = scope_parts + (stmt.name,)
+                class_scope = _scope_label(class_parts)
+                members = set()
+                member_nodes = {}
+                for child in stmt.body:
+                    for name in _names_defined_by_module_stmt(child):
+                        members.add(name)
+                        member_nodes[name] = child
+                members_by_class[class_scope] = members
+                nodes_by_class[class_scope] = member_nodes
+                collect(stmt.body, class_parts)
+                continue
+            for child_list in _import_executing_child_lists(stmt):
+                collect(child_list, scope_parts)
+
+    collect(getattr(tree, "body", []) or [])
     return members_by_class, nodes_by_class
 
 
@@ -599,59 +613,46 @@ def _collect_receiver_member_refs(method_node, member_names):
 
 
 def collect_class_member_refs(tree):
-    """Return same-class member dependencies as {dependent_name: {member_names}}."""
-    refs_by_name = {}
-    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
-        if not isinstance(stmt, ast.ClassDef):
-            continue
-        member_names = _class_member_names(stmt)
-        if not member_names:
-            continue
-        for child in stmt.body:
-            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    """Return same-class member dependencies keyed by full dependent scope."""
+    refs_by_symbol = {}
+
+    def collect(stmt_list, scope_parts=()):
+        for stmt in stmt_list:
+            if isinstance(stmt, ast.ClassDef):
+                class_parts = scope_parts + (stmt.name,)
+                class_scope = _scope_label(class_parts)
+                member_names = _class_member_names(stmt)
+                if member_names:
+                    for child in stmt.body:
+                        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            continue
+                        refs = _collect_receiver_member_refs(child, member_names)
+                        if refs:
+                            refs_by_symbol.setdefault((class_scope, child.name), set()).update(
+                                (class_scope, ref) for ref in refs
+                            )
+                collect(stmt.body, class_parts)
                 continue
-            refs = _collect_receiver_member_refs(child, member_names)
-            if refs:
-                refs_by_name.setdefault(child.name, set()).update(refs)
-    return refs_by_name
+            for child_list in _import_executing_child_lists(stmt):
+                collect(child_list, scope_parts)
+
+    collect(getattr(tree, "body", []) or [])
+    return refs_by_symbol
 
 
 def collect_class_attr_refs(tree):
-    """Return explicit ClassName.member deps as {dependent_name: {member_names}}."""
-    class_members = {}
-    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
-        if isinstance(stmt, ast.ClassDef):
-            class_members[stmt.name] = _class_member_names(stmt)
-    if not class_members:
-        return {}
-
-    refs_by_name = {}
-
-    class Visitor(ast.NodeVisitor):
-        def __init__(self):
-            self.refs = set()
-
-        def visit_Attribute(self, child):
-            if (
-                isinstance(child.value, ast.Name)
-                and child.value.id in class_members
-                and child.attr in class_members[child.value.id]
-                and isinstance(child.ctx, ast.Load)
-            ):
-                self.refs.add(child.attr)
-            self.generic_visit(child)
-
-    for stmt in _iter_import_executed_stmts(getattr(tree, "body", [])):
-        defined_names = _names_defined_by_module_stmt(stmt)
-        if not defined_names:
+    """Return explicit class attribute deps keyed by full dependent scope."""
+    def_names, use_stmts, _refs_by_sid, _symbol_refs = _build_scoped_def_use(tree)
+    defined_symbols = {symbol for symbols in def_names.values() for symbol in symbols}
+    refs_by_symbol = {}
+    for dependency_symbol, user_sids in use_stmts.items():
+        if dependency_symbol not in defined_symbols or not dependency_symbol[0]:
             continue
-        visitor = Visitor()
-        visitor.visit(stmt)
-        if not visitor.refs:
-            continue
-        for defined_name in defined_names:
-            refs_by_name.setdefault(defined_name, set()).update(visitor.refs)
-    return refs_by_name
+        for sid in user_sids:
+            for dependent_symbol in def_names.get(sid, set()):
+                if dependent_symbol != dependency_symbol:
+                    refs_by_symbol.setdefault(dependent_symbol, set()).add(dependency_symbol)
+    return refs_by_symbol
 
 
 def _has_future_annotations(tree):
@@ -828,19 +829,23 @@ class LibrarySymbolGraph:
             }
 
         def note_attr(child, active_names):
-            if not (
-                isinstance(child, ast.Attribute)
-                and isinstance(child.value, ast.Name)
-                and isinstance(child.ctx, ast.Load)
-                and child.value.id in active_names
-            ):
+            if not isinstance(child, ast.Attribute) or not isinstance(child.ctx, ast.Load):
                 return
-            resolved = self.resolve_symbol(module_name, child.value.id)
+            base_name, attrs = _attribute_chain(child)
+            if not base_name or base_name not in active_names or not attrs:
+                return
+            resolved = self.resolve_symbol(module_name, base_name)
             if not resolved:
                 return
             provider_module, provider_symbol = resolved
-            if self._has_class_member(provider_module, provider_symbol, child.attr):
-                refs.add((provider_module, provider_symbol, child.attr))
+            current_scope = provider_symbol
+            for idx, attr_name in enumerate(attrs):
+                if not self._has_class_member(provider_module, current_scope, attr_name):
+                    return
+                if idx == len(attrs) - 1:
+                    refs.add((provider_module, current_scope, attr_name))
+                    return
+                current_scope = f"{current_scope}.{attr_name}"
 
         def visit(child, active_names):
             active_names = active_imported_classes(active_names)

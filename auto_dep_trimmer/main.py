@@ -64,7 +64,7 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         return default
 
-
+# TODO: 这几个参数有什么用？
 def _apply_branch_feature_args(args) -> None:
     """Bridge CLI feature switches to runtime env knobs."""
     os.environ["AUTO_TRIMMER_LIB_BRANCH_HINTS"] = "1" if bool(args.lib_branch_hints) else "0"

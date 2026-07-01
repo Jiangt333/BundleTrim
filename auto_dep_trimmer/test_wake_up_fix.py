@@ -686,6 +686,38 @@ def keep():
     assert "def keep" in result
 
 
+
+def test_fast_retry_consumes_nested_class_member_wake_scope():
+    ctrl = _make_controller()
+    target = os.path.join(ctrl._tmpdir, "pkg", "nested.py")
+    _write(
+        target,
+        """
+class Outer:
+    class Inner:
+        class Leaf:
+            def run(self):
+                return 1
+
+class Other:
+    class Inner:
+        class Leaf:
+            def run(self):
+                return 2
+""".lstrip(),
+    )
+    ctrl._package_roots = {"pkg": os.path.join(ctrl._tmpdir, "pkg")}
+    ctrl._strategy = "aggressive"
+    ctrl._test = lambda: True
+
+    ctrl._prune_file_retry_woke(target, {("Outer.Inner.Leaf", "run")})
+
+    with open(target) as f:
+        result = f.read()
+    assert "return 1" not in result
+    assert "return 2" in result
+    assert "class Other" in result
+
 def test_self_resolvable_sweep_does_not_requeue_dep_self_blocker():
     ctrl = _make_controller()
     datetimes_py = _setup_self_blocker_datetimes(ctrl)
