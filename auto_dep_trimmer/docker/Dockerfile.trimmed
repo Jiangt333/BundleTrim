@@ -12,7 +12,7 @@ ARG TRIM_FLAGS=""
 COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 
 # 2) 安装系统级依赖（由部署脚本通过 --build-arg 注入）
-RUN ${EXTRA_RUN}
+RUN /bin/sh -c "${EXTRA_RUN}"
 
 # 3) 安装 Python 依赖
 RUN if [ -f ${LAMBDA_TASK_ROOT}/requirements.txt ]; then \
@@ -24,7 +24,6 @@ RUN case "${APPNAME}" in \
         spacy*)      pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl ;; \
         textblob*)   python ${LAMBDA_TASK_ROOT}/install.py ;; \
         chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
-        ffmpeg*)     /var/task/install_ffmpeg_centos.sh ;; \
     esac
 
 # 5) 复制 Agent-Slicer 瘦身工具源码到容器内

@@ -9,7 +9,7 @@ COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 
 # 重新安装最终运行镜像需要的系统级依赖。Python 依赖已经在 runner
 # 的 /var/task 中完成安装和瘦身，这里不再 pip install requirements。
-RUN ${EXTRA_RUN}
+RUN /bin/sh -c "${EXTRA_RUN}"
 
 # 按应用名安装额外运行时数据/模型。
 # 注意：textblob 的 nltk_data 已在 runner 阶段下载并包含在 COPY 中，
@@ -18,7 +18,6 @@ RUN case "${APPNAME}" in \
         spacy*)      pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl ;; \
         textblob*)   echo "nltk_data already copied from runner stage" ;; \
         chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
-        ffmpeg*)     /var/task/install_ffmpeg_centos.sh ;; \
     esac
 
 # 瘦身后用 lambda_function.py 替换 lambda.py（AWS 入口文件覆盖瘦身入口）。

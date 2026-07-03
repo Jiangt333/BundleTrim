@@ -1,3 +1,4 @@
+import ast
 from core.hdd import build_unified_name_dependents
 from core.symbol_graph import LibrarySymbolGraph
 
@@ -702,3 +703,22 @@ msg = email.mime.text.MIMEText('hello')
     refs = hdd._scoped_module_attr_refs_in_file_cached(str(consumer))
     assert refs[("", "p")] == {("os.path", "join")}
     assert refs[("", "msg")] == {("email.mime.text", "MIMEText")}
+
+
+def test_scoped_def_use_handles_deep_lambda_expression_without_recursion_error():
+    from core.symbol_graph import _build_scoped_def_use
+
+    expr = " + ".join(["s1"] * 1300)
+    tree = ast.parse(
+        f"""
+resolvent_coeff_lambdas = {{
+    (1, 0): [lambda s1: ({expr})]
+}}
+"""
+    )
+
+    def_names, _use_stmts, _refs_by_sid, symbol_refs = _build_scoped_def_use(tree)
+
+    defined = {symbol for symbols in def_names.values() for symbol in symbols}
+    assert ("", "resolvent_coeff_lambdas") in defined
+    assert ("", "resolvent_coeff_lambdas") in symbol_refs

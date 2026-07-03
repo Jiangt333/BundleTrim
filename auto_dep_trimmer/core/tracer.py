@@ -132,7 +132,7 @@ def build_branch_summary_and_covered_lines_from_coverage_json(
 ) -> Tuple[Dict[str, set], Dict[str, Any]]:
     """
     Convert a `coverage.json` snapshot into the internal `branch_summary` shape
-    used by downstream logging/prompt injection.
+    used by downstream logging, reporting, and static analysis.
 
     Note: coverage.json typically uses file keys relative to the trace script dir;
     we normalize to absolute paths to match `library_paths`.

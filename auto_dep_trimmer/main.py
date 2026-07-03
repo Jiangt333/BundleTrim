@@ -17,6 +17,26 @@ from support.library_backup import (
 
 logger = setup_logger()
 
+# Directory for timestamped detailed logs (absolute path under auto_dep_trimmer).
+LOG_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log"))
+
+# Top-level names from RECORD to skip as trim roots (tests noise, tooling, common AWS SDK if desired).
+_SCOPE_EXCLUDED_TOP_LEVEL = frozenset(
+    {
+        "tests",
+        "testing",
+        "test",
+        "bin",
+        "Scripts",
+        "boto3",
+        "botocore",
+        "s3transfer",
+        "urllib3",
+        "dateutil",
+        "jmespath",
+    }
+)
+
 # 加载本地环境变量文件
 # 从 .env 或 auto_trimmer.env 文件加载配置，只填充系统环境变量中不存在的键，避免覆盖已有设置
 def _load_optional_env_files() -> None:
@@ -63,33 +83,6 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError:
         return default
-
-# TODO: 这几个参数有什么用？
-def _apply_branch_feature_args(args) -> None:
-    """Bridge CLI feature switches to runtime env knobs."""
-    os.environ["AUTO_TRIMMER_LIB_BRANCH_HINTS"] = "1" if bool(args.lib_branch_hints) else "0"
-    os.environ["AUTO_TRIMMER_LIB_BRANCH_MAX_CALL_TARGETS"] = str(int(args.lib_branch_max_call_targets))
-    os.environ["AUTO_TRIMMER_LIB_BRANCH_MAX_HINTS_TOTAL"] = str(int(args.lib_branch_max_hints_total))
-
-# Directory for timestamped detailed logs (absolute path under auto_dep_trimmer).
-LOG_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log"))
-
-# Top-level names from RECORD to skip as trim roots (tests noise, tooling, common AWS SDK if desired).
-_SCOPE_EXCLUDED_TOP_LEVEL = frozenset(
-    {
-        "tests",
-        "testing",
-        "test",
-        "bin",
-        "Scripts",
-        "boto3",
-        "botocore",
-        "s3transfer",
-        "urllib3",
-        "dateutil",
-        "jmespath",
-    }
-)
 
 
 def _normalize_req_name(req_name):
@@ -316,32 +309,6 @@ def main():
 
     parser = argparse.ArgumentParser(description="Hybrid HDD Auto-Trimmer")
     parser.add_argument("--target-dir", required=True, help="Directory containing lambda.py and installed dependencies")
-    parser.add_argument(
-        "--lib-branch-hints",
-        dest="lib_branch_hints",
-        action="store_true",
-        default=True,
-        help="Enable static library branch-hints collection (default: enabled).",
-    )
-    parser.add_argument(
-        "--no-lib-branch-hints",
-        dest="lib_branch_hints",
-        action="store_false",
-        help="Disable static library branch-hints collection.",
-    )
-    parser.add_argument(
-        "--lib-branch-max-call-targets",
-        type=int,
-        default=_env_int("AUTO_TRIMMER_LIB_BRANCH_MAX_CALL_TARGETS", 24),
-        help="Max distinct static library call targets to analyze for branch hints (default: 24).",
-    )
-    parser.add_argument(
-        "--lib-branch-max-hints-total",
-        type=int,
-        default=_env_int("AUTO_TRIMMER_LIB_BRANCH_MAX_HINTS_TOTAL", 120),
-        help="Max total library branch hints before truncation (default: 120).",
-    )
-
     args = parser.parse_args()
     target_dir = os.path.abspath(args.target_dir)
     lambda_script = os.path.join(target_dir, "lambda.py")
@@ -372,14 +339,6 @@ def _main_run(args, target_dir, lambda_script):
         logger.info("[STAGE-TIME] %s: %.3f 秒 (%.2f 分钟)", name, elapsed, elapsed / 60.0)
 
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    _apply_branch_feature_args(args)
-    logger.info(
-        "Branch feature switches: lib_branch_hints=%s trace_branch_coverage=always_on max_call_targets=%s max_hints=%s",
-        bool(args.lib_branch_hints),
-        int(args.lib_branch_max_call_targets),
-        int(args.lib_branch_max_hints_total),
-    )
-
     # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
     os.makedirs(LOG_DIR, exist_ok=True)
     case_name = os.path.basename(target_dir.rstrip(os.sep)) or "run"

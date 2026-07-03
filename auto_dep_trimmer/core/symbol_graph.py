@@ -401,80 +401,85 @@ def _build_scoped_def_use(tree):
 
     use_stmts = {}
 
-    class UseCollector(ast.NodeVisitor):
-        def _enclosing_tracked(self, node):
-            current = node
-            while current is not None:
-                if id(current) in stmt_id_set:
-                    return current
-                current = parent_map.get(current)
-            return None
+    def enclosing_tracked(node):
+        current = node
+        while current is not None:
+            if id(current) in stmt_id_set:
+                return current
+            current = parent_map.get(current)
+        return None
 
-        def _note_use(self, symbol, enclosing):
+    def note_use(symbol, enclosing):
+        if enclosing is not None:
+            use_stmts.setdefault(symbol, set()).add(id(enclosing))
+
+    def visit_name(node):
+        if isinstance(node.ctx, (ast.Load, ast.Del)):
+            enclosing = enclosing_tracked(node)
             if enclosing is not None:
-                use_stmts.setdefault(symbol, set()).add(id(enclosing))
+                scope = stmt_scopes.get(id(enclosing), "")
+                note_use(resolve_ref(node.id, scope), enclosing)
 
-        def visit_Name(self, node):
-            if isinstance(node.ctx, (ast.Load, ast.Del)):
-                enclosing = self._enclosing_tracked(node)
-                if enclosing is not None:
-                    scope = stmt_scopes.get(id(enclosing), "")
-                    self._note_use(resolve_ref(node.id, scope), enclosing)
-            self.generic_visit(node)
-
-        def visit_Attribute(self, node):
-            attrs = []
-            cur = node
-            while isinstance(cur, ast.Attribute):
-                attrs.append(cur.attr)
-                cur = cur.value
-            attrs = list(reversed(attrs))
-            enclosing = self._enclosing_tracked(node)
-            scope = stmt_scopes.get(id(enclosing), "") if enclosing is not None else ""
-            if isinstance(cur, ast.Name) and enclosing is not None:
-                base_symbol = resolve_ref(cur.id, scope)
-                self._note_use(base_symbol, enclosing)
-                current_class_scope = _scope_label([part for part in base_symbol if part])
-                resolved_chain = bool(current_class_scope in class_body_scopes)
-                for idx, attr_name in enumerate(attrs):
-                    if not resolved_chain:
-                        self._note_use(resolve_ref(attr_name, scope), enclosing)
+    def visit_attribute(node):
+        attrs = []
+        cur = node
+        while isinstance(cur, ast.Attribute):
+            attrs.append(cur.attr)
+            cur = cur.value
+        attrs = list(reversed(attrs))
+        enclosing = enclosing_tracked(node)
+        scope = stmt_scopes.get(id(enclosing), "") if enclosing is not None else ""
+        if isinstance(cur, ast.Name) and enclosing is not None:
+            base_symbol = resolve_ref(cur.id, scope)
+            note_use(base_symbol, enclosing)
+            current_class_scope = _scope_label([part for part in base_symbol if part])
+            resolved_chain = bool(current_class_scope in class_body_scopes)
+            for idx, attr_name in enumerate(attrs):
+                if not resolved_chain:
+                    note_use(resolve_ref(attr_name, scope), enclosing)
+                    continue
+                candidate = _scoped_name(current_class_scope, attr_name)
+                if candidate in defined_symbols:
+                    note_use(candidate, enclosing)
+                    next_scope = f"{current_class_scope}.{attr_name}" if current_class_scope else attr_name
+                    if idx < len(attrs) - 1 and next_scope in class_body_scopes:
+                        current_class_scope = next_scope
                         continue
-                    candidate = _scoped_name(current_class_scope, attr_name)
-                    if candidate in defined_symbols:
-                        self._note_use(candidate, enclosing)
-                        next_scope = f"{current_class_scope}.{attr_name}" if current_class_scope else attr_name
-                        if idx < len(attrs) - 1 and next_scope in class_body_scopes:
-                            current_class_scope = next_scope
-                            continue
-                        resolved_chain = idx == len(attrs) - 1
-                    else:
-                        resolved_chain = False
-                        self._note_use(resolve_ref(attr_name, scope), enclosing)
-            self.generic_visit(node)
+                    resolved_chain = idx == len(attrs) - 1
+                else:
+                    resolved_chain = False
+                    note_use(resolve_ref(attr_name, scope), enclosing)
 
-        def visit_Constant(self, node):
-            if isinstance(node.value, str):
-                parent = parent_map.get(node)
-                if isinstance(parent, (ast.List, ast.Tuple)):
-                    grandparent = parent_map.get(parent)
-                    is_all = False
-                    if isinstance(grandparent, ast.Assign):
-                        is_all = (
-                            len(grandparent.targets) == 1
-                            and isinstance(grandparent.targets[0], ast.Name)
-                            and grandparent.targets[0].id == "__all__"
-                        )
-                    elif isinstance(grandparent, ast.AugAssign):
-                        is_all = isinstance(grandparent.target, ast.Name) and grandparent.target.id == "__all__"
-                    if is_all:
-                        enclosing = self._enclosing_tracked(node)
-                        if enclosing is not None:
-                            scope = stmt_scopes.get(id(enclosing), "")
-                            self._note_use(resolve_ref(node.value, scope), enclosing)
-            self.generic_visit(node)
+    def visit_constant(node):
+        if isinstance(node.value, str):
+            parent = parent_map.get(node)
+            if isinstance(parent, (ast.List, ast.Tuple)):
+                grandparent = parent_map.get(parent)
+                is_all = False
+                if isinstance(grandparent, ast.Assign):
+                    is_all = (
+                        len(grandparent.targets) == 1
+                        and isinstance(grandparent.targets[0], ast.Name)
+                        and grandparent.targets[0].id == "__all__"
+                    )
+                elif isinstance(grandparent, ast.AugAssign):
+                    is_all = isinstance(grandparent.target, ast.Name) and grandparent.target.id == "__all__"
+                if is_all:
+                    enclosing = enclosing_tracked(node)
+                    if enclosing is not None:
+                        scope = stmt_scopes.get(id(enclosing), "")
+                        note_use(resolve_ref(node.value, scope), enclosing)
 
-    UseCollector().visit(tree)
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Name):
+            visit_name(node)
+        elif isinstance(node, ast.Attribute):
+            visit_attribute(node)
+        elif isinstance(node, ast.Constant):
+            visit_constant(node)
+        stack.extend(ast.iter_child_nodes(node))
     refs_by_sid = {}
     symbol_refs = {}
     for dependency_symbol, user_sids in use_stmts.items():

@@ -15,8 +15,6 @@ import sys
 import time
 from typing import Any, Dict, List, Tuple
 
-from analysis.library_branch_hints import collect_library_branch_hints
-from analysis.library_branch_report import log_branch_coverage_report
 from core.risk_analyzer import analyze_risk
 from core.static_gate import build_static_gate
 
@@ -212,8 +210,6 @@ def run_trim_passes(
         tracer = Tracer(entry_script, library_paths)
         covered_lines_map = tracer.run_trace() or {}
         last_branch_summary = getattr(tracer, "branch_summary", None) or {}
-        lib_hints = collect_library_branch_hints(lambda_script, library_paths)
-        log_branch_coverage_report(logger, lib_hints, last_branch_summary)
         _log_tracer_coverage_detail(logger, covered_lines_map)
         last_covered = covered_lines_map
         if not covered_lines_map:

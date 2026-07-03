@@ -50,12 +50,38 @@ import sys
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
 HANDLER_NAME = {handler_name!r}
+S3_VALIDATED_MARKER = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_real_s3_validated")
+
+def _s3_upload_once_enabled():
+    return os.environ.get("AUTOTRIM_REAL_S3_UPLOAD_ONCE") == "1"
+
+def _mark_real_s3_validated():
+    if not _s3_upload_once_enabled():
+        return
+    with open(S3_VALIDATED_MARKER, "w", encoding="utf-8") as f:
+        f.write("ok\\n")
+
+def _patch_validated_s3_side_effects(mod):
+    if not _s3_upload_once_enabled() or not os.path.exists(S3_VALIDATED_MARKER):
+        return
+    upload = getattr(mod, "uploadToS3", None)
+    if not callable(upload):
+        return
+
+    def _validated_upload_to_s3(strFolder, strFile, awsCred):
+        if awsCred.get("accessKeyId", "") != "":
+            print("Uploading " + strFile + " to bucket " + awsCred["bucket"] + "/" + strFolder)
+        else:
+            print("Empty credentials, cannot upload")
+
+    mod.uploadToS3 = _validated_upload_to_s3
 
 def _load_lambda_module():
     spec = importlib.util.spec_from_file_location(MODULE_NAME, LAMBDA_PATH)
     mod = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
     spec.loader.exec_module(mod)
+    _patch_validated_s3_side_effects(mod)
     return mod
 
 def _iter_tests(data):
@@ -126,6 +152,7 @@ def main():
                 except TypeError:
                     _handler_result = handler(event)
                 print(_handler_result)
+                _mark_real_s3_validated()
                 # Write golden to disk on first run (debugging only;
                 # actual comparison is done by parent process in HDD._test()).
                 _golden_dir = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_golden")

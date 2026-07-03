@@ -958,4 +958,23 @@ def test_deploy_sets_parent_python_hash_seed():
 
     assert "ENV PYTHONHASHSEED=0" in docker_text
     assert '"-e", "PYTHONHASHSEED=0"' in deploy_text
-    assert "PYTHONHASHSEED=0 python -u main.py" in deploy_text
+    assert "PYTHONHASHSEED=0 python -u /tmp/run_autotrim_with_timing.py" in deploy_text
+    assert 'cmd = ["python", "-u", "main.py", "--target-dir"' in deploy_text
+
+
+def test_deploy_runtime_summary_uses_stable_python_timing():
+    root = os.path.dirname(__file__)
+    deploy_script = os.path.join(root, "scripts", "docker_deploy.py")
+
+    with open(deploy_script) as f:
+        deploy_text = f.read()
+
+    assert "resource.getrusage(resource.RUSAGE_CHILDREN)" in deploy_text
+    assert 'f.write(f"user_seconds={usage.ru_utime:.6f}' in deploy_text
+    assert 'f.write(f"system_seconds={usage.ru_stime:.6f}' in deploy_text
+    assert 'f.write(f"elapsed_seconds={elapsed:.6f}' in deploy_text
+    assert 'awk -F= \'$1 == "elapsed_seconds" {print $2}\'' in deploy_text
+    assert "Measured elapsed time (seconds): ${elapsed_seconds:-N/A}" in deploy_text
+    assert "Timing detail: /host_logs/autotrim_time.txt" in deploy_text
+    assert "/usr/bin/time -v" not in deploy_text
+    assert "GNU time elapsed" not in deploy_text

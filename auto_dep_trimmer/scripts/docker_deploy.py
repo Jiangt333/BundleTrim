@@ -44,13 +44,13 @@ OS_DEPS_MAP = {
     "python-snappy": "yum install -y snappy-devel gcc",
     "lightgbm": "yum install -y gcc gcc-c++ libgomp",
     "wand": "yum install -y ImageMagick-devel",
-    "ffmpeg-python": "/var/task/install_ffmpeg_centos.sh",
 }
 
 # 按应用目录名直接映射的 OS 依赖（目录名 → shell 命令）
 OS_DEPS_BY_APP = {
     "image-resize": "yum install -y ImageMagick-devel",
-    "ffmpeg": "/var/task/install_ffmpeg_centos.sh",
+    "ffmpeg": "chmod +x /var/task/install_ffmpeg_centos.sh && /var/task/install_ffmpeg_centos.sh",
+    "dna-visualization": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel tcl-devel tk-devel",
 }
 
 
@@ -61,11 +61,102 @@ OS_DEPS_BY_APP = {
 def _docker_cmd(args):
     """返回 docker 命令列表，如果需要则加 sudo 前缀"""
     if _sudo_docker:
-        return ["sudo"] + args
+        preserve = "AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_DEFAULT_REGION,AWS_REGION"
+        return ["sudo", f"--preserve-env={preserve}"] + args
     return args
 
 
 _sudo_docker = False
+
+AWS_ENV_KEYS = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_DEFAULT_REGION",
+    "AWS_REGION",
+)
+REQUIRED_S3_AWS_ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+REAL_S3_APPS = {"image-resize", "epub-pdf"}
+
+
+def load_optional_env_files() -> None:
+    """Load local env files without printing secret values."""
+    loaded = []
+    for name in (".env", "auto_trimmer.env"):
+        path = os.path.join(TOOL_DIR, name)
+        if not os.path.isfile(path):
+            continue
+        count = 0
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+                    count += 1
+        loaded.append((path, count))
+    for path, count in loaded:
+        print(f"[INFO] 已加载环境变量文件: {path} (新增 {count} 项，值不打印)")
+
+
+def aws_env_from_host() -> dict[str, str]:
+    """Collect AWS env vars to pass through; never print the values."""
+    return {key: os.environ[key] for key in AWS_ENV_KEYS if os.environ.get(key)}
+
+
+def populate_aws_env_from_default_credentials(region: str) -> bool:
+    """Populate missing AWS env vars from the real boto3/AWS CLI credential chain."""
+    if all(os.environ.get(key) for key in REQUIRED_S3_AWS_ENV_KEYS):
+        return True
+    try:
+        session = boto3.Session(region_name=region)
+        creds = session.get_credentials()
+        if creds is None:
+            return False
+        frozen = creds.get_frozen_credentials()
+    except Exception:
+        return False
+    if not frozen.access_key or not frozen.secret_key:
+        return False
+    os.environ.setdefault("AWS_ACCESS_KEY_ID", frozen.access_key)
+    os.environ.setdefault("AWS_SECRET_ACCESS_KEY", frozen.secret_key)
+    if frozen.token:
+        os.environ.setdefault("AWS_SESSION_TOKEN", frozen.token)
+    print("[INFO] 已从 AWS 默认凭证链解析真实凭证并放入当前进程环境（值不打印）")
+    return True
+
+
+def lambda_aws_env_for_app(app_basename: str) -> dict[str, str]:
+    # Do not set AWS_* keys in Lambda configuration: they are reserved there.
+    # Lambda injects execution-role credentials at runtime; Docker oracle uses
+    # aws_env_args_for_docker() instead.
+    return {}
+
+
+def aws_env_args_for_docker() -> list[str]:
+    """Use Docker's pass-through form (-e KEY) so secrets are not embedded in argv."""
+    args = []
+    for key in AWS_ENV_KEYS:
+        if os.environ.get(key):
+            args.extend(["-e", key])
+    return args
+
+
+def require_real_s3_env(app_basename: str, region: str | None = None) -> None:
+    if app_basename not in REAL_S3_APPS:
+        return
+    populate_aws_env_from_default_credentials(region or os.environ.get("AWS_DEFAULT_REGION") or DEFAULT_REGION)
+    missing = [key for key in REQUIRED_S3_AWS_ENV_KEYS if not os.environ.get(key)]
+    if missing:
+        print("[ERROR] 当前用例需要真实 S3 访问，已禁止使用占位 S3 凭证。")
+        print(f"[ERROR] 缺少 AWS 环境变量: {', '.join(missing)}")
+        print(f"[ERROR] 请在 shell 环境或 {os.path.join(TOOL_DIR, '.env')} 中设置真实凭证；临时凭证还需要 AWS_SESSION_TOKEN。")
+        sys.exit(1)
+    print(f"[INFO] {app_basename} 将使用真实 AWS/S3 环境变量（只透传，不打印、不写入镜像）")
 
 
 def resolve_app_dir(app_name: str) -> str:
@@ -226,8 +317,7 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     _keep_patterns = {
         "lambda.py", "lambda_function.py",
         "data.json", "requirements.txt",
-        "install.py",
-        "install_ffmpeg_centos.sh",
+        "install.py", "install_ffmpeg_centos.sh",
         "model.txt",                    # lightgbm 模型文件
         "pima-indians-diabetes.csv",    # lightgbm 数据
         "watermark.png",                # ffmpeg 资源
@@ -404,13 +494,81 @@ steps_tail_pid=$!
 ) &
 detail_tail_pid=$!
 set +e
-PYTHONHASHSEED=0 python -u main.py --target-dir "${LAMBDA_TASK_ROOT}" ${TRIM_FLAGS} 2>&1 | tee /host_logs/autotrim_console.log
+wall_start_ns=$(date +%s%N)
+cat > /tmp/run_autotrim_with_timing.py <<'PY'
+import os
+import resource
+import shlex
+import subprocess
+import sys
+import time
+
+cmd = ["python", "-u", "main.py", "--target-dir", os.environ["LAMBDA_TASK_ROOT"]]
+cmd.extend(shlex.split(os.environ.get("TRIM_FLAGS", "")))
+
+start = time.monotonic()
+proc = subprocess.run(cmd)
+elapsed = time.monotonic() - start
+usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+cpu_total = usage.ru_utime + usage.ru_stime
+
+with open("/host_logs/autotrim_time.txt", "w", encoding="utf-8") as f:
+    f.write(f"user_seconds={usage.ru_utime:.6f}\\n")
+    f.write(f"system_seconds={usage.ru_stime:.6f}\\n")
+    f.write(f"elapsed_seconds={elapsed:.6f}\\n")
+    f.write(f"cpu_percent={(cpu_total / elapsed * 100) if elapsed > 0 else 0:.1f}%\\n")
+    f.write(f"exit_status={proc.returncode}\\n")
+
+sys.exit(proc.returncode)
+PY
+PYTHONHASHSEED=0 python -u /tmp/run_autotrim_with_timing.py 2>&1 | tee /host_logs/autotrim_console.log
 status=${PIPESTATUS[0]}
+wall_end_ns=$(date +%s%N)
+wall_seconds=$(awk -v start="${wall_start_ns}" -v end="${wall_end_ns}" 'BEGIN { printf "%.3f", (end - start) / 1000000000 }')
+user_seconds=$(awk -F= '$1 == "user_seconds" {print $2}' /host_logs/autotrim_time.txt 2>/dev/null | tail -1)
+system_seconds=$(awk -F= '$1 == "system_seconds" {print $2}' /host_logs/autotrim_time.txt 2>/dev/null | tail -1)
+cpu_percent=$(awk -F= '$1 == "cpu_percent" {print $2}' /host_logs/autotrim_time.txt 2>/dev/null | tail -1)
+elapsed_seconds=$(awk -F= '$1 == "elapsed_seconds" {print $2}' /host_logs/autotrim_time.txt 2>/dev/null | tail -1)
+if [ -z "${elapsed_seconds}" ]; then
+    elapsed_seconds="${wall_seconds}"
+fi
+if [ -n "${user_seconds}" ] && [ -n "${system_seconds}" ]; then
+    cpu_seconds=$(awk -v user="${user_seconds}" -v sys="${system_seconds}" 'BEGIN { printf "%.3f", user + sys }')
+else
+    cpu_seconds="N/A"
+fi
+{
+    echo ""
+    echo "==== AutoTrimmer Runtime Summary ===="
+    echo "Container wall time (seconds): ${wall_seconds}"
+    echo "CPU user time (seconds): ${user_seconds:-N/A}"
+    echo "CPU system time (seconds): ${system_seconds:-N/A}"
+    echo "CPU total time (seconds): ${cpu_seconds}"
+    echo "Measured elapsed time (seconds): ${elapsed_seconds:-N/A}"
+    echo "CPU percent: ${cpu_percent:-N/A}"
+    echo "Timing detail: /host_logs/autotrim_time.txt"
+    echo "====================================="
+} | tee -a /host_logs/autotrim_console.log
+if [ -f "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" ]; then
+    {
+        echo ""
+        echo "==== AutoTrimmer Runtime Summary ===="
+        echo "Container wall time (seconds): ${wall_seconds}"
+        echo "CPU user time (seconds): ${user_seconds:-N/A}"
+        echo "CPU system time (seconds): ${system_seconds:-N/A}"
+        echo "CPU total time (seconds): ${cpu_seconds}"
+        echo "Measured elapsed time (seconds): ${elapsed_seconds:-N/A}"
+        echo "CPU percent: ${cpu_percent:-N/A}"
+        echo "Timing detail: /host_logs/autotrim_time.txt"
+        echo "====================================="
+    } >> "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log"
+fi
 set -e
 kill "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
 wait "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
 echo "${status}" > "${LAMBDA_TASK_ROOT}/autotrim_exit_code"
 echo "${status}" > /host_logs/autotrim_exit_code
+cp /host_logs/autotrim_time.txt "${LAMBDA_TASK_ROOT}/autotrim_time.txt" 2>/dev/null || true
 cp /opt/auto_dep_trimmer/log/trim_*.log "${LAMBDA_TASK_ROOT}/" 2>/dev/null || true
 cp /opt/auto_dep_trimmer/log/trim_*.log /host_logs/ 2>/dev/null || true
 cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
@@ -420,12 +578,17 @@ fi
 exit "${status}"
 """.strip()
 
+    require_real_s3_env(app_basename)
+    env_args = ["-e", "PYTHONHASHSEED=0", "-e", f"TRIM_FLAGS={trim_flags}"]
+    if app_basename in REAL_S3_APPS:
+        env_args += ["-e", "AUTOTRIM_REAL_S3_UPLOAD_ONCE=1"]
+    env_args += aws_env_args_for_docker()
+
     cmd = _docker_cmd([
         "docker", "run",
         "--name", container_name,
         "--entrypoint", "/bin/bash",
-        "-e", "PYTHONHASHSEED=0",
-        "-e", f"TRIM_FLAGS={trim_flags}",
+        *env_args,
         "-v", f"{live_log_dir}:/host_logs",
         runner_image_tag,
         "-lc", trim_script,
@@ -505,6 +668,10 @@ def save_trim_logs(output_dir: str, app_basename: str, deploy_ts: str) -> None:
             dst = os.path.join(log_dir, f"{app_basename}_{deploy_ts}_steps.log")
             shutil.copy2(src, dst)
             saved.append(dst)
+        elif fname == "autotrim_time.txt":
+            dst = os.path.join(log_dir, f"{app_basename}_{deploy_ts}_autotrim_time.txt")
+            shutil.copy2(src, dst)
+            saved.append(dst)
 
     if saved:
         print(f"[INFO] 瘦身日志已保存:")
@@ -523,8 +690,10 @@ import boto3
 
 def create_or_update_lambda(client, function_name: str, ecr_uri: str,
                             role: str, timeout: int, memory: int,
-                            ephemeral: int) -> None:
+                            ephemeral: int,
+                            environment_variables: dict[str, str] | None = None) -> None:
     """创建或更新 Lambda 函数（Docker 镜像方式）"""
+    env_config = ({"Variables": environment_variables} if environment_variables else None)
     try:
         client.get_function(FunctionName=function_name)
         print(f"[INFO] 函数已存在，更新代码: {function_name}")
@@ -534,10 +703,17 @@ def create_or_update_lambda(client, function_name: str, ecr_uri: str,
         )
         waiter = client.get_waiter("function_updated_v2")
         waiter.wait(FunctionName=function_name)
+        if env_config is not None:
+            print(f"[INFO] 更新 Lambda 环境变量: {', '.join(environment_variables.keys())} (值不打印)")
+            client.update_function_configuration(
+                FunctionName=function_name,
+                Environment=env_config,
+            )
+            waiter.wait(FunctionName=function_name)
         print(f"[INFO] 函数更新完成")
     except client.exceptions.ResourceNotFoundException:
         print(f"[INFO] 函数不存在，创建: {function_name}")
-        client.create_function(
+        create_kwargs = dict(
             FunctionName=function_name,
             PackageType="Image",
             Code={"ImageUri": ecr_uri},
@@ -547,6 +723,10 @@ def create_or_update_lambda(client, function_name: str, ecr_uri: str,
             EphemeralStorage={"Size": ephemeral},
             Architectures=["x86_64"],
         )
+        if env_config is not None:
+            print(f"[INFO] 创建 Lambda 时设置环境变量: {', '.join(environment_variables.keys())} (值不打印)")
+            create_kwargs["Environment"] = env_config
+        client.create_function(**create_kwargs)
         # 等待函数就绪
         print("[INFO] 等待函数就绪...")
         waiter = client.get_waiter("function_active_v2")
@@ -670,6 +850,9 @@ def main():
 
     args = parser.parse_args()
 
+    load_optional_env_files()
+    os.environ.setdefault("AWS_DEFAULT_REGION", args.region)
+
     global _sudo_docker
     _sudo_docker = args.sudo
 
@@ -688,6 +871,7 @@ def main():
     # 1. 解析应用目录
     app_dir = resolve_app_dir(args.app_name)
     app_basename = os.path.basename(app_dir.rstrip("/"))
+    require_real_s3_env(app_basename, args.region)
 
     # 2. 确定 Lambda 函数名和镜像标签（含部署时间戳）
     deploy_ts = time.strftime("%Y%m%d-%H%M%S")
@@ -802,7 +986,8 @@ def main():
         # 10. 创建/更新 Lambda 函数
         client = boto3.client("lambda", region_name=args.region)
         create_or_update_lambda(client, function_name, ecr_tagged_uri,
-                                args.role, args.timeout, args.memory, args.ephemeral)
+                                args.role, args.timeout, args.memory, args.ephemeral,
+                                lambda_aws_env_for_app(app_basename))
 
         # 11. 验证调用
         test_event = load_first_test_event(app_dir)
