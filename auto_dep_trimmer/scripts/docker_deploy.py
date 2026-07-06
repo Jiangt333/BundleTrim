@@ -49,7 +49,7 @@ OS_DEPS_MAP = {
 # 按应用目录名直接映射的 OS 依赖（目录名 → shell 命令）
 OS_DEPS_BY_APP = {
     "image-resize": "yum install -y ImageMagick-devel",
-    "ffmpeg": "chmod +x /var/task/install_ffmpeg_centos.sh && /var/task/install_ffmpeg_centos.sh",
+    "ffmpeg": "install -m 755 /var/task/ffmpeg/ffmpeg /usr/local/bin/ffmpeg && install -m 755 /var/task/ffmpeg/ffprobe /usr/local/bin/ffprobe",
     "dna-visualization": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel tcl-devel tk-devel",
 }
 
@@ -317,7 +317,7 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     _keep_patterns = {
         "lambda.py", "lambda_function.py",
         "data.json", "requirements.txt",
-        "install.py", "install_ffmpeg_centos.sh",
+        "install.py",
         "model.txt",                    # lightgbm 模型文件
         "pima-indians-diabetes.csv",    # lightgbm 数据
         "watermark.png",                # ffmpeg 资源
@@ -325,9 +325,12 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     }
 
     # 需要保留的目录（非 pip 包）
-    _keep_dir_prefixes = {
-        # 目前没有需要保留的特殊目录
-    }
+    _keep_dir_prefixes = set()
+    if os.path.basename(app_dir.rstrip(os.sep)) == "ffmpeg":
+        # Python dependencies are installed into Docker site-packages now, so
+        # the L-TRIM bundled ffmpeg/ binary directory no longer conflicts with
+        # a /var/task/ffmpeg Python package.
+        _keep_dir_prefixes.add("ffmpeg")
 
     app_dst = os.path.join(ctx_dir, "app")
     os.makedirs(app_dst, exist_ok=True)
@@ -343,12 +346,14 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
             elif os.path.isdir(src):
                 shutil.copytree(src, dst, symlinks=False)
                 print(f"  [COPY] {fname}/")
+        elif os.path.isdir(src) and fname in _keep_dir_prefixes:
+            shutil.copytree(src, dst, symlinks=False)
+            print(f"  [COPY] {fname}/")
         elif os.path.isdir(src) and not fname.startswith(".") and not fname.endswith(".dist-info") \
-                and not fname.endswith(".egg-info") and fname != "__pycache__" and fname != "bin" \
+                and not fname.endswith(".egg-info") and fname != "__pycache__" \
                 and not fname.endswith(".libs") and not fname.endswith(".origbak"):
-            # 可能是应用自己的数据目录（非 pip 包）
-            # 通过启发式判断：pip 包目录通常有 __init__.py 且与 requirements.txt 中的包同名
-            # 这里先保守跳过，因为 pip install 会重新安装它们
+            # 可能是应用自己的数据目录（非 pip 包）。默认跳过，避免把已安装的
+            # pip 包复制进 context；显式需要保留的目录放入 _keep_dir_prefixes。
             pass
 
     print(f"[INFO] 应用源文件已复制到 {app_dst}")
@@ -457,7 +462,7 @@ def image_tag_variant(image_tag: str, suffix: str) -> str:
 
 
 def prepare_final_build_context(trimmed_task_dir: str) -> str:
-    """Build context for the final Lambda image from a trimmed /var/task copy."""
+    """Build context for the final Lambda image from trimmed app code plus copied site-packages roots."""
     ctx_dir = tempfile.mkdtemp(prefix="agent_slicer_final_")
     app_dst = os.path.join(ctx_dir, "app")
     shutil.copytree(trimmed_task_dir, app_dst, symlinks=False)
@@ -466,8 +471,8 @@ def prepare_final_build_context(trimmed_task_dir: str) -> str:
 
 
 def run_trim_container(runner_image_tag: str, output_dir: str, app_basename: str,
-                       deploy_ts: str, trim_flags: str = "") -> tuple[int, str]:
-    """Run trimming in a normal container and stream/copy logs to a host directory."""
+                       deploy_ts: str, trim_flags: str = "") -> tuple[int, str, str]:
+    """Run trimming in a normal container and keep it for docker commit/copy."""
     log_dir = os.path.join(os.path.dirname(output_dir), "trim_log")
     live_log_dir = os.path.join(log_dir, f"live_{app_basename}_{deploy_ts}")
     os.makedirs(live_log_dir, exist_ok=True)
@@ -572,7 +577,13 @@ cp /host_logs/autotrim_time.txt "${LAMBDA_TASK_ROOT}/autotrim_time.txt" 2>/dev/n
 cp /opt/auto_dep_trimmer/log/trim_*.log "${LAMBDA_TASK_ROOT}/" 2>/dev/null || true
 cp /opt/auto_dep_trimmer/log/trim_*.log /host_logs/ 2>/dev/null || true
 cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
-if [ "${status}" -ne 0 ]; then
+if [ "${status}" -eq 0 ]; then
+    if [ -f "${LAMBDA_TASK_ROOT}/lambda_function.py" ]; then
+        cp "${LAMBDA_TASK_ROOT}/lambda_function.py" "${LAMBDA_TASK_ROOT}/lambda.py"
+        rm -f "${LAMBDA_TASK_ROOT}/lambda_function.py"
+    fi
+    rm -rf "${LAMBDA_TASK_ROOT}"/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*/*.origbak            "${LAMBDA_TASK_ROOT}"/.autotrim_*            "${LAMBDA_TASK_ROOT}"/lambda_autotrim_entry.py            "${LAMBDA_TASK_ROOT}"/reachable_library_context.json            /opt/auto_dep_trimmer
+else
     echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to /host_logs."
 fi
 exit "${status}"
@@ -598,16 +609,99 @@ exit "${status}"
     print(f"[INFO] 实时瘦身日志目录: {live_log_dir}")
     ret = subprocess.run(cmd, check=False).returncode
 
-    try:
-        subprocess.run(
-            _docker_cmd(["docker", "cp", f"{container_name}:/var/task/.", output_dir]),
-            check=True,
-        )
-        print(f"[INFO] 瘦身后 /var/task 已提取到: {output_dir}")
-    finally:
-        subprocess.run(_docker_cmd(["docker", "rm", container_name]), capture_output=True)
+    return ret, live_log_dir, container_name
 
-    return ret, live_log_dir
+
+def commit_trimmed_container(container_name: str, image_tag: str) -> None:
+    """Commit the already-trimmed container as the final deployable image."""
+    print(f"[INFO] Commit 瘦身后容器为最终镜像: {container_name} -> {image_tag}")
+    subprocess.run(
+        _docker_cmd([
+            "docker", "commit",
+            "--change", 'ENTRYPOINT ["/lambda-entrypoint.sh"]',
+            "--change", 'CMD ["lambda.handler"]',
+            container_name,
+            image_tag,
+        ]),
+        check=True,
+    )
+    print(f"[INFO] 最终镜像已生成: {image_tag}")
+
+
+def copy_code_from_container(container_name: str, output_dir: str) -> None:
+    """Copy /var/task and trimmed site-packages from a kept trimmed container.
+
+    The trimmed Python libraries live under /var/lang/lib/python3.X/site-packages/
+    (per autotrim_library_manifest.json), NOT under /var/task/. Copying only
+    /var/task would miss every trimmed dependency — see recovery case for
+    ffmpeg-trimmed-20260704-154527.
+    """
+    print(f"[INFO] 从瘦身容器 {container_name} 回传 /var/task 到本地: {output_dir}")
+    os.makedirs(output_dir, exist_ok=True)
+    subprocess.run(
+        _docker_cmd(["docker", "cp", f"{container_name}:/var/task/.", output_dir]),
+        check=True,
+    )
+
+    # Reuse the manifest (already copied into output_dir from /var/task) to
+    # discover trimmed library paths inside the container's site-packages roots.
+    manifest_path = os.path.join(output_dir, "autotrim_library_manifest.json")
+    if not os.path.isfile(manifest_path):
+        print(f"[WARN] 未找到 autotrim_library_manifest.json，跳过 site-packages 回传")
+        print(f"[INFO] 代码已提取到: {output_dir}")
+        return
+
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except Exception as e:
+        print(f"[WARN] 读取 manifest 失败 ({e})，跳过 site-packages 回传")
+        print(f"[INFO] 代码已提取到: {output_dir}")
+        return
+
+    # copy_paths is the complete list (libraries + dist-info); fall back to
+    # library_paths ∪ dist_info_paths for older manifests.
+    copy_paths = manifest.get("copy_paths") or (
+        list(manifest.get("library_paths", []))
+        + list(manifest.get("dist_info_paths", []))
+    )
+    site_roots = [r.rstrip("/") for r in manifest.get("site_roots", []) if r]
+    if not copy_paths:
+        print(f"[INFO] manifest 无库路径，跳过 site-packages 回传")
+        print(f"[INFO] 代码已提取到: {output_dir}")
+        return
+
+    site_packages_dst = os.path.join(output_dir, "site-packages")
+    os.makedirs(site_packages_dst, exist_ok=True)
+    copied, missing = 0, 0
+    for lib_path in copy_paths:
+        lib_path = (lib_path or "").rstrip("/")
+        if not lib_path:
+            continue
+        # Map absolute container path → relative path under site-packages/.
+        rel = os.path.basename(lib_path)
+        for root in site_roots:
+            if lib_path.startswith(root + "/"):
+                rel = os.path.relpath(lib_path, root)
+                break
+        dst = os.path.join(site_packages_dst, rel)
+        os.makedirs(os.path.dirname(dst) or site_packages_dst, exist_ok=True)
+        try:
+            subprocess.run(
+                _docker_cmd(["docker", "cp", f"{container_name}:{lib_path}", dst]),
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            copied += 1
+            print(f"  [COPY] site-packages/{rel}")
+        except subprocess.CalledProcessError as e:
+            missing += 1
+            print(f"  [WARN] 复制失败 {lib_path}: {e.stderr.strip() if e.stderr else e}")
+
+    print(f"[INFO] site-packages 回传完成: 成功 {copied} 个, 失败 {missing} 个")
+    print(f"[INFO] 代码已提取到: {output_dir}")
 
 
 def read_trim_exit_code_from_image(image_tag: str) -> int | None:
@@ -896,6 +990,8 @@ def main():
         build_log_path = os.path.join(build_log_dir, f"{app_basename}_{deploy_ts}_docker_build.log")
 
     final_ctx_dir = None
+    trim_container_name = None
+    live_log_dir = None
     try:
         # 5. 检测系统依赖
         extra_run = detect_os_deps(app_dir)
@@ -906,71 +1002,43 @@ def main():
                                app_name=app_basename, no_cache=args.no_cache,
                                build_log_path=build_log_path)
         else:
-            # 6. trim 模式：先构建 runner，再用 docker run 执行瘦身并实时落本地日志。
-            runner_image_tag = image_tag_variant(image_tag, "runner")
-            final_dockerfile = os.path.join(DOCKER_DIR, "Dockerfile.trimmed_final")
-            final_build_log_path = None
-            if build_log_path:
-                final_build_log_path = build_log_path.replace("_docker_build.log", "_final_docker_build.log")
-
+            # 6. trim 模式：只构建一个镜像；容器内瘦身后 commit 回同一个 image_tag。
             try:
-                build_docker_image(ctx_dir, runner_image_tag, dockerfile, extra_run, trim_flags,
+                build_docker_image(ctx_dir, image_tag, dockerfile, extra_run, trim_flags,
                                    app_name=app_basename, no_cache=args.no_cache,
                                    build_log_path=build_log_path)
             except subprocess.CalledProcessError:
                 print("\n" + "=" * 60)
-                print("[ERROR] Docker runner 镜像构建失败，跳过部署。")
+                print("[ERROR] Docker 镜像构建失败，跳过部署。")
                 if build_log_path:
                     print(f"[ERROR] Docker build 日志已保存: {build_log_path}")
                 print("=" * 60)
                 raise
 
-            trim_exit_code, live_log_dir = run_trim_container(
-                runner_image_tag, output_dir, app_basename, deploy_ts, trim_flags
+            trim_exit_code, live_log_dir, trim_container_name = run_trim_container(
+                image_tag, output_dir, app_basename, deploy_ts, trim_flags
             )
-            fix_output_ownership(output_dir)
             fix_output_ownership(live_log_dir)
-            save_trim_logs(output_dir, app_basename, deploy_ts)
 
             if trim_exit_code != 0:
                 print("\n" + "=" * 60)
                 print(f"[ERROR] Docker run 瘦身失败 (exit={trim_exit_code})，已回传日志到本地。")
                 if build_log_path:
-                    print(f"[ERROR] Docker runner build 日志: {build_log_path}")
+                    print(f"[ERROR] Docker build 日志: {build_log_path}")
                 print(f"[ERROR] 实时瘦身日志目录: {live_log_dir}")
-                print(f"[ERROR] 调试输出目录: {output_dir}")
-                print("[ERROR] 已跳过最终镜像构建、ECR push 和 Lambda 部署。")
+                print("[ERROR] 已跳过 ECR push 和 Lambda 部署。")
                 print("=" * 60)
                 raise SystemExit(trim_exit_code)
 
-            final_ctx_dir = prepare_final_build_context(output_dir)
-            build_docker_image(final_ctx_dir, image_tag, final_dockerfile, extra_run, "",
-                               app_name=app_basename, no_cache=args.no_cache,
-                               build_log_path=final_build_log_path)
+            commit_trimmed_container(trim_container_name, image_tag)
 
-        # 7. 代码回传本地（从最终镜像中提取代码；trim 模式会覆盖 runner 拷出的中间结果）。
-        if not args.skip_local_copy:
-            copy_code_from_image(image_tag, output_dir)
-
-            # 7.1. 先修复所有权；后续 save/copy 会写 docker cp 提取出的 root-owned 文件。
-            fix_output_ownership(output_dir)
-
-            # 7.5. 保存瘦身日志
-            if not args.skip_trim:
-                save_trim_logs(output_dir, app_basename, deploy_ts)
-
-            # 7.6. 用 lambda_function.py 的内容替换 lambda.py
-            lambda_py = os.path.join(output_dir, "lambda.py")
-            lambda_fn_py = os.path.join(output_dir, "lambda_function.py")
-            if os.path.isfile(lambda_fn_py):
-                shutil.copy2(lambda_fn_py, lambda_py)
-                os.remove(lambda_fn_py)
-                print(f"[INFO] lambda_function.py -> lambda.py (内容已替换)")
-
-            # 8. 再修一次，确保本地生成/替换文件也归属当前用户。
-            fix_output_ownership(output_dir)
-        else:
-            print("[INFO] 跳过本地代码回传 (--skip-local-copy)")
+        # 7. baseline 可直接回传镜像内容；trim 模式延后到部署和冷启动 benchmark 后回传。
+        if args.skip_trim:
+            if not args.skip_local_copy:
+                copy_code_from_image(image_tag, output_dir)
+                fix_output_ownership(output_dir)
+            else:
+                print("[INFO] 跳过本地代码回传 (--skip-local-copy)")
 
         # 9. 获取 AWS 账号 ID 并推送 ECR
         aws_id = get_aws_id(args.region)
@@ -1007,6 +1075,13 @@ def main():
                 output_dir=args.coldstart_output_dir,
             )
 
+        if (not args.skip_trim) and (not args.skip_local_copy) and trim_container_name:
+            copy_code_from_container(trim_container_name, output_dir)
+            fix_output_ownership(output_dir)
+            save_trim_logs(output_dir, app_basename, deploy_ts)
+        elif (not args.skip_trim) and args.skip_local_copy:
+            print("[INFO] 跳过本地代码回传 (--skip-local-copy)")
+
         print("\n" + "=" * 60)
         print(f" 部署完成!")
         print(f" 函数名:  {function_name}")
@@ -1023,6 +1098,9 @@ def main():
             if final_ctx_dir:
                 print(f"[INFO] 清理 final build context: {final_ctx_dir}")
                 shutil.rmtree(final_ctx_dir, ignore_errors=True)
+            if trim_container_name:
+                print(f"[INFO] 清理瘦身容器: {trim_container_name}")
+                subprocess.run(_docker_cmd(["docker", "rm", trim_container_name]), capture_output=True)
 
 
 if __name__ == "__main__":

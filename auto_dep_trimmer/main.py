@@ -1,10 +1,18 @@
 import argparse
+import ast
+import importlib.metadata as importlib_metadata
+import importlib.util
+import json
 import sys
 import os
 import subprocess
 import logging
 import time
 from datetime import datetime
+try:
+    from packaging.requirements import Requirement as PackagingRequirement
+except Exception:  # pragma: no cover - packaging is normally available with pip
+    PackagingRequirement = None
 from utils.logger import setup_logger
 from utils.lambda_main import prepare_entry_script
 from pipeline.trim import run_trim_passes
@@ -134,40 +142,191 @@ def _requirement_satisfied(target_dir, req_name, entries=None):
 
 
 def _ensure_requirements_installed(target_dir):
-    """If requirements.txt exists and any dependency is missing, run pip install -r requirements.txt -t . in target_dir."""
+    """Dependencies are installed into the Docker Python environment by the Dockerfile."""
     req_names = _parse_requirement_names(target_dir)
-    if not req_names:
-        return
-    entries = sorted(os.listdir(target_dir))
-    missing = [n for n in req_names if not _requirement_satisfied(target_dir, n, entries)]
-    if not missing:
-        logger.info("Requirements already present in target dir; skipping pip install.")
-        return
-    req_file = os.path.join(target_dir, "requirements.txt")
-    logger.info("Installing dependencies from requirements.txt into target dir (missing: %s).", missing)
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-r", "requirements.txt", "-t", "."],
-            cwd=target_dir,
-            check=True,
-            capture_output=True,
-            timeout=300,
+    if req_names:
+        logger.info(
+            "Requirements are expected in Docker site-packages; skipping pip install -t target dir."
         )
-        logger.info("pip install -r requirements.txt -t . completed.")
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, Exception) as e:
-        err_msg = ""
-        if isinstance(e, subprocess.CalledProcessError) and e.stderr:
-            err_msg = e.stderr.decode("utf-8", errors="replace")[:500]
-        elif isinstance(e, subprocess.TimeoutExpired):
-            err_msg = "pip install timed out (300s)."
-        else:
-            err_msg = str(e)
-        logger.error("依赖安装失败: %s", err_msg)
-        logger.error(
-            "请手动将依赖安装到当前工程目录下，例如在工程目录下执行: pip install -r requirements.txt -t ."
-        )
-        raise SystemExit(1)
 
+
+def _stdlib_names():
+    names = set(getattr(sys, "stdlib_module_names", set()))
+    names.update(sys.builtin_module_names)
+    names.update({"__future__", "typing"})
+    return names
+
+
+def _top_level_imports_from_lambda(lambda_script):
+    try:
+        with open(lambda_script, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=lambda_script)
+    except (OSError, SyntaxError) as exc:
+        logger.warning("Failed to parse lambda imports from %s: %s", lambda_script, exc)
+        return []
+
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name:
+                    names.add(alias.name.split(".", 1)[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                names.add(node.module.split(".", 1)[0])
+    stdlib = _stdlib_names()
+    third_party = []
+    for name in sorted(names):
+        if name in stdlib:
+            continue
+        spec = importlib.util.find_spec(name)
+        if spec is None:
+            logger.info("Import %s is not resolvable in current environment; skip as library root.", name)
+            continue
+        origin = spec.origin or ""
+        if origin in {"built-in", "frozen"}:
+            continue
+        third_party.append(name)
+    logger.info("Third-party top-level imports from lambda.py: %s", third_party)
+    return third_party
+
+
+def _normalize_dist_name(name):
+    return name.lower().replace("-", "_").replace(".", "_")
+
+
+def _dist_name_from_requirement(requirement):
+    if PackagingRequirement is not None:
+        try:
+            req = PackagingRequirement(requirement)
+            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+                return ""
+            return req.name
+        except Exception:
+            pass
+    req = requirement.split(";", 1)[0].strip()
+    req = req.split("[", 1)[0].strip()
+    for sep in ("===", "==", ">=", "<=", "~=", "!=", ">", "<"):
+        if sep in req:
+            req = req.split(sep, 1)[0].strip()
+            break
+    return req.strip()
+
+
+def _installed_distributions_by_name():
+    out = {}
+    for dist in importlib_metadata.distributions():
+        name = dist.metadata.get("Name")
+        if name:
+            out[_normalize_dist_name(name)] = dist
+    return out
+
+
+def _expand_distribution_closure(seed_dist_names):
+    by_name = _installed_distributions_by_name()
+    queue = [_normalize_dist_name(n) for n in seed_dist_names]
+    seen = set()
+    result = []
+    while queue:
+        key = queue.pop(0)
+        if key in seen:
+            continue
+        seen.add(key)
+        dist = by_name.get(key)
+        if dist is None:
+            logger.info("Distribution %s is not installed; skip dependency expansion.", key)
+            continue
+        result.append(dist)
+        for req in dist.requires or []:
+            dep = _dist_name_from_requirement(req)
+            if dep:
+                dep_key = _normalize_dist_name(dep)
+                if dep_key not in seen:
+                    queue.append(dep_key)
+    return result
+
+
+def _top_levels_for_distribution(dist):
+    roots = set()
+    dist_infos = set()
+    try:
+        files = list(dist.files or [])
+    except Exception:
+        files = []
+    base = os.path.abspath(str(dist.locate_file("")))
+    for file in files:
+        rel = str(file).replace("\\", "/")
+        top = _record_path_top_level(rel)
+        if not top:
+            continue
+        full = os.path.abspath(str(dist.locate_file(top)))
+        low = top.lower()
+        if low.endswith((".dist-info", ".egg-info")):
+            if os.path.isdir(full):
+                dist_infos.add(full)
+            continue
+        if low in {"bin", "scripts", "__pycache__"}:
+            continue
+        if os.path.isdir(full) or (os.path.isfile(full) and top.endswith((".py", ".so", ".pyd"))):
+            roots.add(full)
+    return base, roots, dist_infos
+
+
+def _dist_names_for_imports(import_names):
+    packages = importlib_metadata.packages_distributions()
+    seed = set()
+    for name in import_names:
+        mapped = packages.get(name) or []
+        if mapped:
+            seed.update(mapped)
+            continue
+        seed.add(name)
+    return sorted(seed)
+
+
+def _collect_library_paths_from_site_packages(target_dir):
+    lambda_script = os.path.join(target_dir, "lambda.py")
+    import_names = _top_level_imports_from_lambda(lambda_script)
+    seed_dist_names = _dist_names_for_imports(import_names)
+    dists = _expand_distribution_closure(seed_dist_names)
+
+    copy_paths = set()
+    trim_roots = set()
+    dist_info_paths = set()
+    site_roots = set()
+    excluded_lower = {x.lower() for x in _SCOPE_EXCLUDED_TOP_LEVEL}
+
+    for dist in dists:
+        base, roots, dist_infos = _top_levels_for_distribution(dist)
+        if base:
+            site_roots.add(base)
+        copy_paths.update(roots)
+        copy_paths.update(dist_infos)
+        dist_info_paths.update(dist_infos)
+        for root in roots:
+            base_name = os.path.basename(root)
+            if base_name.lower() in excluded_lower:
+                continue
+            if os.path.isdir(root) or (os.path.isfile(root) and root.endswith((".py", ".so", ".pyd"))):
+                trim_roots.add(os.path.abspath(root))
+
+    library_paths = sorted(trim_roots)
+    manifest = {
+        "mode": "site-packages",
+        "lambda_imports": import_names,
+        "seed_distributions": seed_dist_names,
+        "distributions": sorted({dist.metadata.get("Name", "") for dist in dists if dist.metadata.get("Name")}),
+        "site_roots": sorted(site_roots),
+        "library_paths": library_paths,
+        "copy_paths": sorted(os.path.abspath(p) for p in copy_paths),
+        "dist_info_paths": sorted(os.path.abspath(p) for p in dist_info_paths),
+    }
+    manifest_path = os.path.join(target_dir, "autotrim_library_manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
+    logger.info("Site-packages library manifest written to %s", manifest_path)
+    logger.info("Detected site-packages libraries to trim: %s", library_paths)
+    return library_paths
 
 def _record_path_top_level(rel_path):
     """First path component of a RECORD entry (POSIX-style in wheels)."""
@@ -231,12 +390,12 @@ def _collect_library_paths_from_records(target_dir):
     return filtered
 
 
-def _collect_library_paths(target_dir):
+def _collect_library_paths_from_target_dir_fallback(target_dir):
     # 1) Primary: merge all *.dist-info/RECORD → top-level package dirs (robust vs missing top_level.txt)
     library_paths = _collect_library_paths_from_records(target_dir)
     if library_paths:
         logger.info(
-            "library_paths 由 *.dist-info/RECORD 自动聚合得到，共 %d 个根: %s",
+            "library_paths 由 target-dir *.dist-info/RECORD 自动聚合得到，共 %d 个根: %s",
             len(library_paths),
             library_paths,
         )
@@ -256,43 +415,6 @@ def _collect_library_paths(target_dir):
                             if os.path.isdir(pkg_path) or os.path.isfile(pkg_path + ".py"):
                                 library_paths.append(pkg_path if os.path.isdir(pkg_path) else (pkg_path + ".py"))
 
-    # 3) Fallback: parse requirements.txt and match directory/module names
-    if not library_paths:
-        req_file = os.path.join(target_dir, "requirements.txt")
-        if os.path.exists(req_file):
-            req_names = []
-            with open(req_file, "r") as f:
-                for raw in f:
-                    line = raw.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    req = line.split(";")[0].strip()
-                    for sep in ("==", ">=", "<=", "~=", "!=", ">", "<"):
-                        if sep in req:
-                            req = req.split(sep)[0].strip()
-                            break
-                    req_names.append(_normalize_req_name(req))
-
-            entries = sorted(os.listdir(target_dir))
-            for req_name in req_names:
-                for entry in entries:
-                    entry_norm = _normalize_req_name(entry)
-                    entry_path = os.path.join(target_dir, entry)
-                    if entry_norm == req_name and os.path.isdir(entry_path):
-                        library_paths.append(entry_path)
-                    if entry_norm == f"{req_name}.py" and os.path.isfile(entry_path):
-                        library_paths.append(entry_path)
-                # e.g. requirements "python-snappy" -> req_name "python_snappy"; match dir "snappy"
-                if req_name.startswith("python_"):
-                    alt_name = req_name[7:]
-                    for entry in entries:
-                        entry_norm = _normalize_req_name(entry)
-                        entry_path = os.path.join(target_dir, entry)
-                        if entry_norm == alt_name and os.path.isdir(entry_path):
-                            library_paths.append(entry_path)
-                        if entry_norm == f"{alt_name}.py" and os.path.isfile(entry_path):
-                            library_paths.append(entry_path)
-
     # Deduplicate and keep existing paths only
     uniq = []
     seen = set()
@@ -302,6 +424,14 @@ def _collect_library_paths(target_dir):
             seen.add(ab)
             uniq.append(ab)
     return uniq
+
+
+def _collect_library_paths(target_dir):
+    library_paths = _collect_library_paths_from_site_packages(target_dir)
+    if library_paths:
+        return library_paths
+    logger.warning("No site-packages libraries identified from lambda imports; falling back to target-dir scan.")
+    return _collect_library_paths_from_target_dir_fallback(target_dir)
 
 
 def main():
@@ -369,7 +499,7 @@ def _main_run(args, target_dir, lambda_script):
     _record_main_stage("PrepareEntryScript", stage_started)
     logger.info(f"Prepared auto-trim entry script (for tracer/oracle): {entry_script}")
 
-    # 4) If requirements.txt exists, ensure dependencies are installed into target dir (pip install -r requirements.txt -t .)
+    # 4) Dependencies are installed by Dockerfile into site-packages; do not install into /var/task
     stage_started = time.perf_counter()
     _ensure_requirements_installed(target_dir)
     _record_main_stage("DependencyInstall", stage_started)

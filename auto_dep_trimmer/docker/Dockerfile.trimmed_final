@@ -1,5 +1,7 @@
 FROM amazon/aws-lambda-python:3.10
 
+ENV PYTHONPATH=${LAMBDA_TASK_ROOT}/autotrim_site_packages
+
 ARG APPDIR
 ARG APPNAME=""
 ARG EXTRA_RUN=""
@@ -8,7 +10,7 @@ ARG EXTRA_RUN=""
 COPY ${APPDIR}/ ${LAMBDA_TASK_ROOT}/
 
 # 重新安装最终运行镜像需要的系统级依赖。Python 依赖已经在 runner
-# 的 /var/task 中完成安装和瘦身，这里不再 pip install requirements。
+# 的 site-packages 中完成瘦身，并复制进最终 app context。
 RUN /bin/sh -c "${EXTRA_RUN}"
 
 # 按应用名安装额外运行时数据/模型。
