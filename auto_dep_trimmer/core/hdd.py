@@ -1632,10 +1632,7 @@ class HDDController:
         # Fast path: first try collapsing non-covered modules to `pass`.
         if uncovered_files:
             self.logger.info(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
-            fast_pruned = []
-            for filepath in uncovered_files:
-                if self._fast_prune_file(filepath):
-                    fast_pruned.append(filepath)
+            fast_pruned, fast_failed = self._batch_fast_prune_files(uncovered_files)
             # Write summary (relative paths) instead of per-file log
             if fast_pruned:
                 if self._target_dir:
@@ -1651,6 +1648,10 @@ class HDDController:
                         self.logger.info(f"  Fast-pruned {len(fast_pruned)} files → {summary_path}")
                     except Exception:
                         self.logger.info(f"  Fast-pruned {len(fast_pruned)} files (summary write failed)")
+            else:
+                self.logger.info(f"  Fast-pruned 0 files (all {len(fast_failed)} candidates restored)")
+            if fast_failed:
+                self.logger.info(f"  Fast-prune kept {len(fast_failed)} files (oracle rejected)")
 
         n_protected = sum(1 for f in files_to_process if os.path.abspath(f) in self.protected_files)
         self.logger.info(f"HDD detailed pruning will process {len(files_to_process)} covered files (including {n_protected} protected).")
@@ -2477,50 +2478,100 @@ class HDDController:
             json.dump(dump_data, f, ensure_ascii=False, indent=2)
         self.logger.info(f"  [DA-HDD] Def-use graph dumped to {dump_path}")
 
-    def _fast_prune_file(self, filepath):
-        if not os.path.exists(filepath):
-            return False
-        if os.path.abspath(filepath) in self.protected_files:
-            return False
-        if self._strategy != "aggressive" and self._symbol_graph is not None:
-            try:
-                gk_module = self._resolve_current_module_name(filepath)
-                if gk_module and any(symbol[0] == gk_module for symbol in self._symbol_graph.static_gatekeeper_graph_symbols):
-                    return False
-            except Exception:
-                return False
-        try:
-            with open(filepath, "r") as f:
-                original = f.read()
-        except Exception:
-            return False
+    def _batch_fast_prune_files(self, candidates):
+        """Batch fast-prune uncovered files: collapse all eligible candidates to
+        `pass\n` at once, then bisect-recursively restore the files whose
+        deletion breaks the oracle. Returns (removed_list, failed_list).
 
-        if not original.strip():
-            return False
+        Reduces oracle calls from O(N) (one per file) to O(log N) in the
+        common case where most uncovered files are safe to delete together.
+        """
+        eligible, originals = self._eligible_fast_prune_files(candidates)
+        if not eligible:
+            return ([], [])
+        self._stmt_type_stats.setdefault("#99", {
+            "type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0
+        })
+        self._stmt_type_stats["#99"]["attempts"] += len(eligible)
+        removed, failed = self._batch_fast_prune_search(eligible, originals)
+        self._stmt_type_stats["#99"]["removed"] += len(removed)
+        self._stmt_type_stats["#99"]["failed"] += len(failed)
+        for fp in removed:
+            _append_stage_marker(fp)
+        self._bump_progress_version(
+            f"fast-prune batch removed={len(removed)} failed={len(failed)}"
+        )
+        self.logger.info(
+            "  Fast-prune batch: candidates=%d oracle_calls=%d removed=%d failed=%d",
+            len(eligible), self._oracle_stats["attempts"], len(removed), len(failed),
+        )
+        return (removed, failed)
 
-        try:
-            if not self._write_source(filepath, "pass\n"):
-                return False
-            if self._test():
-                _append_stage_marker(filepath)
-                self._invalidate_source_caches(filepath)
-                self._bump_progress_version(f"fast-prune {os.path.basename(filepath)}")
-                self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
-                self._stmt_type_stats["#99"]["attempts"] += 1
-                self._stmt_type_stats["#99"]["removed"] += 1
-                return True
-            else:
-                self._write_source(filepath, original)
-                self._stmt_type_stats.setdefault("#99", {"type": "FastPrune(file)", "attempts": 0, "removed": 0, "failed": 0})
-                self._stmt_type_stats["#99"]["attempts"] += 1
-                self._stmt_type_stats["#99"]["failed"] += 1
-                return False
-        except Exception:
+    def _eligible_fast_prune_files(self, files):
+        """Filter candidates down to those safe to fast-prune as a batch.
+        Returns (eligible_list, {path: original_source}).
+
+        Skips: missing, protected, gatekeeper (non-aggressive), unreadable,
+        and empty files. Only eligible files count toward #99.attempts.
+        """
+        eligible = []
+        originals = {}
+        for fp in files:
+            if not os.path.exists(fp):
+                continue
+            if os.path.abspath(fp) in self.protected_files:
+                continue
+            if self._strategy != "aggressive" and self._symbol_graph is not None:
+                try:
+                    gk_module = self._resolve_current_module_name(fp)
+                    if gk_module and any(
+                        symbol[0] == gk_module
+                        for symbol in self._symbol_graph.static_gatekeeper_graph_symbols
+                    ):
+                        continue
+                except Exception:
+                    continue
             try:
-                self._write_source(filepath, original)
+                with open(fp, "r") as f:
+                    original = f.read()
             except Exception:
-                pass
-            return False
+                continue
+            if not original.strip():
+                continue
+            eligible.append(fp)
+            originals[fp] = original
+        return eligible, originals
+
+    def _apply_fast_prune(self, files, originals):
+        """Write `pass\n` to each file in the group."""
+        for fp in files:
+            self._write_source(fp, "pass\n")
+
+    def _restore_fast_prune(self, files, originals):
+        """Restore original source for each file in the group."""
+        for fp in files:
+            self._write_source(fp, originals[fp])
+
+    def _batch_fast_prune_search(self, group, originals):
+        """Recursive bisection. Invariant: files that end up in `removed`
+        keep their `pass\n` state on disk; files in `failed` (and any
+        untried files in aborted branches) are restored to original.
+        """
+        if not group:
+            return ([], [])
+        self._apply_fast_prune(group, originals)
+        if self._test():
+            # Whole group passed: leave pass\n in place.
+            return (list(group), [])
+        self._restore_fast_prune(group, originals)
+        if len(group) == 1:
+            return ([], [group[0]])
+        mid = len(group) // 2
+        left = group[:mid]
+        right = group[mid:]
+        removed_l, failed_l = self._batch_fast_prune_search(left, originals)
+        removed_r, failed_r = self._batch_fast_prune_search(right, originals)
+        return (removed_l + removed_r, failed_l + failed_r)
 
     def _write_tree(self, tree, filepath):
         try:

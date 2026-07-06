@@ -419,14 +419,26 @@ def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
     print(f"[INFO] 镜像构建完成: {image_tag}")
 
 
-def push_to_ecr(image_tag: str, ecr_uri: str) -> None:
-    """Tag + push 镜像到 ECR"""
+def push_to_ecr(image_tag: str, ecr_uri: str, max_attempts: int = 3) -> None:
+    """Tag + push 镜像到 ECR（带重试，ECR manifest push 偶发 EOF）"""
     print(f"[INFO] Tag: {image_tag} -> {ecr_uri}")
     subprocess.run(_docker_cmd(["docker", "tag", image_tag, ecr_uri]), check=True)
 
     print(f"[INFO] Push: {ecr_uri}")
-    subprocess.run(_docker_cmd(["docker", "push", ecr_uri]), check=True)
-    print(f"[INFO] Push 完成")
+    last_err = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            subprocess.run(_docker_cmd(["docker", "push", ecr_uri]), check=True)
+            print(f"[INFO] Push 完成")
+            return
+        except subprocess.CalledProcessError as e:
+            last_err = e
+            if attempt >= max_attempts:
+                break
+            wait = 5 * attempt
+            print(f"[WARN] Push 失败（第 {attempt}/{max_attempts} 次），{wait}s 后重试: {e}")
+            time.sleep(wait)
+    raise last_err
 
 
 # ---------------------------------------------------------------------------
