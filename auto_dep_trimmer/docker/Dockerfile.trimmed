@@ -28,7 +28,7 @@ RUN case "${APPNAME}" in \
 
 # 5) 复制 Agent-Slicer 瘦身工具源码到容器内
 COPY auto_dep_trimmer/ /opt/auto_dep_trimmer/
-RUN pip install "coverage>=6.3"
+RUN pip install "coverage>=6.3" "packaging"
 
 # 6) Runner 镜像只准备 Docker 内瘦身环境；实际瘦身由部署脚本用
 #    docker run 执行，这样可以挂载本地日志目录并实时保存日志。
