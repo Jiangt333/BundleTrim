@@ -1930,16 +1930,9 @@ class HDDController:
             return False
         if len(bundle_names) > self.MAX_BATCH_HDD_BUNDLE_NAMES:
             return False
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
-            if len(def_names.get(sid, set())) != 1:
-                return False
-        elif isinstance(stmt, ast.Import):
-            if len(stmt.names) != 1:
-                return False
-        elif isinstance(stmt, ast.ImportFrom):
-            if any(alias.name == "*" for alias in stmt.names):
-                return False
-        else:
+        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
+            return False
+        if len(def_names.get(sid, set())) != 1:
             return False
         if sid in class_body_sids:
             return False

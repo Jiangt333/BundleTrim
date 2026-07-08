@@ -125,3 +125,145 @@ alias_d = drop_d
         assert f"alias_{name} = drop_{name}" not in text
     assert ctrl._stmt_type_stats["#4"]["removed"] == 4
     assert ctrl._oracle_stats["attempts"] <= 2
+
+
+def test_imports_do_not_enter_batch_but_still_prune_individually(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(
+        mod,
+        """
+import os
+import sys
+from math import sin
+from math import cos
+from math import tan
+from math import sqrt
+""".lstrip(),
+    )
+    ctrl = _make_controller(tmp_path, pkg)
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+
+    text = mod.read_text(encoding="utf-8")
+    assert "import os" not in text
+    assert "import sys" not in text
+    assert "from math import" not in text
+    assert ctrl._stmt_type_stats["#1"]["removed"] == 2
+    assert ctrl._stmt_type_stats["#2"]["removed"] == 4
+    assert ctrl._oracle_stats["attempts"] == 6
+
+
+def test_classdef_does_not_enter_batch_but_still_prunes_individually(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(
+        mod,
+        """
+class DropA:
+    pass
+
+class DropB:
+    pass
+
+class DropC:
+    pass
+
+class DropD:
+    pass
+""".lstrip(),
+    )
+    ctrl = _make_controller(tmp_path, pkg)
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+
+    text = mod.read_text(encoding="utf-8")
+    for name in ("DropA", "DropB", "DropC", "DropD"):
+        assert f"class {name}" not in text
+    assert ctrl._stmt_type_stats["#6"]["removed"] == 4
+    assert ctrl._oracle_stats["attempts"] == 4
+
+
+def test_class_body_methods_do_not_enter_batch_but_still_prune_individually(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(
+        mod,
+        """
+class Holder:
+    def drop_a(self):
+        return 'a'
+
+    def drop_b(self):
+        return 'b'
+
+    def drop_c(self):
+        return 'c'
+
+    def drop_d(self):
+        return 'd'
+""".lstrip(),
+    )
+    ctrl = _make_controller(tmp_path, pkg)
+    ctrl._allow_class_def_dd = lambda filepath: False
+    ctrl._allow_class_body_method_dd = lambda filepath: True
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+
+    text = mod.read_text(encoding="utf-8")
+    assert "class Holder" in text
+    for name in ("drop_a", "drop_b", "drop_c", "drop_d"):
+        assert f"def {name}" not in text
+    assert ctrl._stmt_type_stats["#4"]["removed"] == 4
+    assert ctrl._oracle_stats["attempts"] == 4
+
+
+def test_all_and_star_import_do_not_enter_batch(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(
+        mod,
+        """
+__all__ = ['a']
+from math import *
+def drop_a():
+    return 'a'
+def drop_b():
+    return 'b'
+def drop_c():
+    return 'c'
+def drop_d():
+    return 'd'
+""".lstrip(),
+    )
+    ctrl = _make_controller(tmp_path, pkg)
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+
+    text = mod.read_text(encoding="utf-8")
+    assert "__all__" in text
+    assert "from math import *" not in text
+    for name in ("drop_a", "drop_b", "drop_c", "drop_d"):
+        assert f"def {name}" not in text
+    assert ctrl._stmt_type_stats["#3"]["removed"] == 1
+    assert ctrl._stmt_type_stats["#4"]["removed"] == 4

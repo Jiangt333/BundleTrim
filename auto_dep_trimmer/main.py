@@ -301,15 +301,12 @@ def _main_run(args, target_dir, lambda_script):
         logger.error("No library paths identified. Aborting.")
         return
 
-    max_trim_passes = _env_int("AUTO_TRIMMER_MAX_TRIM_PASSES", 1)
-
     stage_started = time.perf_counter()
     success, _artifacts = run_trim_passes(
         lambda_script=lambda_script,
         entry_script=entry_script,
         library_paths=library_paths,
         logger=logger,
-        max_trim_passes=max_trim_passes,
     )
     _record_main_stage("TrimPipeline", stage_started)
     logger.info("==== 顶层阶段耗时汇总 ====")
