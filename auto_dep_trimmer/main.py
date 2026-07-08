@@ -24,8 +24,6 @@ from support.library_backup import (
 
 logger = setup_logger()
 
-# Directory for timestamped detailed logs (absolute path under auto_dep_trimmer).
-LOG_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log"))
 
 # Top-level names from RECORD to skip as trim roots (tests noise, tooling, common AWS SDK if desired).
 _SCOPE_EXCLUDED_TOP_LEVEL = frozenset(
@@ -263,7 +261,7 @@ def main():
             return
         _main_run(args, target_dir, lambda_script)
     except Exception:
-        logger.exception("Pipeline crashed — timestamped log is kept for debugging.")
+        logger.exception("Pipeline crashed.")
         raise
     finally:
         elapsed = time.perf_counter() - t0
@@ -279,22 +277,7 @@ def _main_run(args, target_dir, lambda_script):
         logger.info("[STAGE-TIME] %s: %.3f 秒 (%.2f 分钟)", name, elapsed, elapsed / 60.0)
 
     logger.info("流程计时起点: %s (monotonic 基准已记录)", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    # 1) Timestamped log under auto_dep_trimmer/log (attach first so all stages are captured)
-    os.makedirs(LOG_DIR, exist_ok=True)
-    case_name = os.path.basename(target_dir.rstrip(os.sep)) or "run"
-    safe_case = "".join(c if c.isalnum() or c in "._-" else "_" for c in case_name)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    detailed_log_path = os.path.abspath(os.path.join(LOG_DIR, f"trim_{safe_case}_{ts}.log"))
-    try:
-        detailed_handler = logging.FileHandler(detailed_log_path, mode="w", encoding="utf-8")
-        detailed_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-        logger.addHandler(detailed_handler)
-        logger.info(f"Log directory (timestamped): {LOG_DIR}")
-        logger.info(f"Timestamped run log: {detailed_log_path}")
-    except Exception as e:
-        logger.warning(f"Failed to attach timestamped log handler ({e}).")
-
-    # 2) File log in target_dir (always written)
+    # File log in target_dir (always written)
     log_path = os.path.join(target_dir, "auto_trimmer_steps.log")
     try:
         file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
@@ -303,7 +286,7 @@ def _main_run(args, target_dir, lambda_script):
     except Exception as e:
         logger.warning(f"Failed to attach file log handler ({e}); continuing with console-only.")
 
-    # 3) Prepare a runnable entry script for tracer/oracle (do NOT modify original lambda.py)
+    # Prepare a runnable entry script for tracer/oracle (do NOT modify original lambda.py)
     stage_started = time.perf_counter()
     entry_script = prepare_entry_script(lambda_script, handler_name="handler", test_file="data.json")
     _record_main_stage("PrepareEntryScript", stage_started)
@@ -335,10 +318,10 @@ def _main_run(args, target_dir, lambda_script):
     for stage_name, elapsed in main_stage_timings:
         logger.info("%-28s %12.3f %12.2f", stage_name, elapsed, elapsed / 60.0)
     if not success:
-        logger.error("Pipeline failed — timestamped log is kept for debugging: %s", detailed_log_path)
+        logger.error("Pipeline failed.")
         raise SystemExit(1)
     logger.info("Auto-Trimmer completed successfully.")
-    logger.info(f"Full log saved to: {detailed_log_path}")
+    logger.info("Full log saved to: %s", log_path)
 
 if __name__ == "__main__":
     main()

@@ -1883,6 +1883,248 @@ class HDDController:
         return top_level, nested
 
     MAX_BUNDLE_SIZE = 30
+    MIN_BATCH_HDD_CANDIDATES = 4
+    MAX_BATCH_HDD_BUNDLE_STMTS = 2
+    MAX_BATCH_HDD_BUNDLE_NAMES = 4
+
+    def _candidate_all_sids(self, candidate, def_names):
+        _symbol, _name, _sid, bundle_stmts, bundle_names, _stmt = candidate
+        all_sids = set(bundle_stmts)
+        for bundle_name in bundle_names:
+            for sid, defined in def_names.items():
+                if bundle_name in defined:
+                    all_sids.add(sid)
+        return all_sids
+
+    def _snapshot_candidate_sids(self, sids, stmt_location):
+        saved = {}
+        saved_names = {}
+        for sid in sids:
+            loc = stmt_location.get(sid)
+            if loc is None:
+                continue
+            parent_list, idx = loc
+            cur = parent_list[idx]
+            if isinstance(cur, (ast.Import, ast.ImportFrom)):
+                saved[sid] = (parent_list, idx, cur)
+                saved_names[sid] = list(cur.names)
+            else:
+                saved[sid] = (parent_list, idx, cur)
+        return saved, saved_names
+
+    def _restore_candidate_snapshot_for_tree(self, tree, saved, saved_names):
+        for sid, (parent_list, idx, original) in saved.items():
+            if sid in saved_names and isinstance(parent_list[idx], (ast.Import, ast.ImportFrom)):
+                parent_list[idx].names[:] = saved_names[sid]
+            else:
+                parent_list[idx] = original
+        ast.fix_missing_locations(tree)
+
+    def _is_batchable_hdd_candidate(
+        self, filepath, candidate, def_names, class_body_sids, round_num
+    ):
+        symbol, name, sid, bundle_stmts, bundle_names, stmt = candidate
+        if name in {"__all__", "*"}:
+            return False
+        if len(bundle_stmts) > self.MAX_BATCH_HDD_BUNDLE_STMTS:
+            return False
+        if len(bundle_names) > self.MAX_BATCH_HDD_BUNDLE_NAMES:
+            return False
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
+            if len(def_names.get(sid, set())) != 1:
+                return False
+        elif isinstance(stmt, ast.Import):
+            if len(stmt.names) != 1:
+                return False
+        elif isinstance(stmt, ast.ImportFrom):
+            if any(alias.name == "*" for alias in stmt.names):
+                return False
+        else:
+            return False
+        if sid in class_body_sids:
+            return False
+        if self._should_skip_candidate_name(filepath, symbol):
+            return False
+        cache_key = _failure_cache_key(filepath, stmt, symbol)
+        entry = self._failure_entries.get(cache_key)
+        if entry is not None:
+            if self._cached_failure_should_skip(
+                cache_key, entry, filepath, name, getattr(stmt, "lineno", "?"), round_num
+            ):
+                return False
+            # Let the precise single-candidate path handle previously failed
+            # entries whose blockers disappeared; it has richer logging/context.
+            return False
+        return True
+
+    def _select_batch_hdd_candidates(
+        self, filepath, candidates, def_names, stmt_location, class_body_sids, round_num
+    ):
+        selected = []
+        used_sids = set()
+        for candidate in candidates:
+            if not self._is_batchable_hdd_candidate(
+                filepath, candidate, def_names, class_body_sids, round_num
+            ):
+                continue
+            all_sids = self._candidate_all_sids(candidate, def_names)
+            if not all_sids:
+                continue
+            if any(sid in used_sids for sid in all_sids):
+                continue
+            if any(sid not in stmt_location for sid in all_sids):
+                continue
+            selected.append(candidate)
+            used_sids.update(all_sids)
+        return selected
+
+    def _apply_hdd_candidate_group(
+        self, tree, group, def_names, stmt_location, all_stmts, class_body_sids
+    ):
+        modified = []
+        for candidate in group:
+            symbol, _name, sid, bundle_stmts, bundle_names, _stmt = candidate
+            actually_modified = _apply_name_bundle_removal(
+                tree,
+                symbol,
+                bundle_stmts,
+                bundle_names,
+                def_names,
+                stmt_location,
+                all_stmts,
+                target_sid=sid,
+                class_body_sids=class_body_sids,
+                allow_class_body_non_import=False,
+            )
+            if actually_modified:
+                modified.append(candidate)
+        return modified
+
+    def _record_hdd_candidate_success(self, filepath, candidate):
+        symbol, name, _sid, bundle_stmts, bundle_names, stmt = candidate
+        stmt_desc = _import_desc(stmt, name)
+        file_loc = f"{os.path.basename(filepath)}:{getattr(stmt, 'lineno', '?')}"
+        code = self._stmt_type_code(stmt, name)
+        self.logger.info(
+            f"    [DA-HDD-BATCH {code}] Removed '{name}' from {stmt_desc} in {file_loc} "
+            f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
+        )
+        self._record_stmt_attempt(stmt, removed=True, name=name)
+
+    def _record_hdd_candidate_failure(
+        self, filepath, candidate, before_defs_for_wake, tree
+    ):
+        symbol, name, sid, bundle_stmts, bundle_names, stmt = candidate
+        blame_names, hint_narrowed = self._blame_names_for_failed_trial(
+            symbol,
+            before_defs_for_wake,
+            tree,
+            bundle_names,
+            self._last_oracle_error or "",
+            return_hint_narrowed=True,
+        )
+        direct_fallback_names = (set(blame_names) - {symbol}) if hint_narrowed else set()
+        blockers, blocker_origins = self._build_blockers_for_names(
+            blame_names,
+            filepath,
+            self._last_oracle_error or "",
+            primary_name=symbol,
+            direct_fallback_names=direct_fallback_names,
+            return_origins=True,
+        )
+        cache_key = _failure_cache_key(filepath, stmt, symbol)
+        self._cache_failure_entry(
+            cache_key,
+            blockers,
+            filepath,
+            blocker_origins=blocker_origins,
+        )
+        self.logger.info(
+            f"    [BLOCKER] '{name}' blocked by: {blockers if blockers else '(none)'}"
+        )
+        stmt_desc = _import_desc(stmt, name)
+        file_loc = f"{os.path.basename(filepath)}:{getattr(stmt, 'lineno', '?')}"
+        code = self._stmt_type_code(stmt, name)
+        self.logger.info(
+            f"    [DA-HDD-BATCH {code}] Failed to remove '{name}' from {stmt_desc} in {file_loc} "
+            f"(bundle: {len(bundle_stmts)} stmts, {len(bundle_names)} names)"
+        )
+        self._record_stmt_attempt(stmt, removed=False, name=name)
+
+    def _batch_hdd_candidate_search(
+        self,
+        filepath,
+        tree,
+        group,
+        def_names,
+        stmt_location,
+        all_stmts,
+        class_body_sids,
+    ):
+        if not group:
+            return [], []
+        before_defs_for_wake = self._defined_names_for_wake(tree)
+        affected_sids = set()
+        for candidate in group:
+            affected_sids.update(self._candidate_all_sids(candidate, def_names))
+        saved, saved_names = self._snapshot_candidate_sids(affected_sids, stmt_location)
+        modified = self._apply_hdd_candidate_group(
+            tree, group, def_names, stmt_location, all_stmts, class_body_sids
+        )
+        if not modified:
+            self._restore_candidate_snapshot_for_tree(tree, saved, saved_names)
+            return [], list(group)
+        wrote_trial = self._write_tree(tree, filepath)
+        if wrote_trial and self._test():
+            module = self._resolve_current_module_name(filepath)
+            for candidate in modified:
+                self._record_hdd_candidate_success(filepath, candidate)
+                _symbol, _name, _sid, _bundle_stmts, bundle_names, _stmt = candidate
+                self._wake_removed_defined_names(
+                    module,
+                    before_defs_for_wake,
+                    tree,
+                    candidate_names=bundle_names,
+                    current_filepath=filepath,
+                    context="DA-HDD-BATCH",
+                )
+            return list(modified), []
+
+        if len(group) == 1 and wrote_trial:
+            self._record_hdd_candidate_failure(
+                filepath, group[0], before_defs_for_wake, tree
+            )
+        self._restore_candidate_snapshot_for_tree(tree, saved, saved_names)
+        self._write_tree(tree, filepath)
+        if len(group) == 1:
+            return [], list(group)
+        mid = len(group) // 2
+        left_removed, left_failed = self._batch_hdd_candidate_search(
+            filepath, tree, group[:mid], def_names, stmt_location, all_stmts, class_body_sids
+        )
+        right_removed, right_failed = self._batch_hdd_candidate_search(
+            filepath, tree, group[mid:], def_names, stmt_location, all_stmts, class_body_sids
+        )
+        return left_removed + right_removed, left_failed + right_failed
+
+    def _batch_prune_low_risk_candidates(
+        self, filepath, tree, candidates, def_names, stmt_location, all_stmts, class_body_sids, round_num
+    ):
+        batch_candidates = self._select_batch_hdd_candidates(
+            filepath, candidates, def_names, stmt_location, class_body_sids, round_num
+        )
+        if len(batch_candidates) < self.MIN_BATCH_HDD_CANDIDATES:
+            return False
+        before_attempts = self._oracle_stats.get("attempts", 0)
+        removed, failed = self._batch_hdd_candidate_search(
+            filepath, tree, batch_candidates, def_names, stmt_location, all_stmts, class_body_sids
+        )
+        oracle_calls = self._oracle_stats.get("attempts", 0) - before_attempts
+        self.logger.info(
+            "    [DA-HDD-BATCH] candidates=%d oracle_calls=%d removed=%d failed=%d",
+            len(batch_candidates), oracle_calls, len(removed), len(failed),
+        )
+        return bool(removed)
 
     def _prune_file_retry_woke(self, filepath, woke_names):
         """Fast-path per-name retry for names whose blockers were resolved.
@@ -2211,6 +2453,20 @@ class HDDController:
 
             # Sort by bundle size ascending
             candidates.sort(key=lambda x: len(x[3]))
+
+            if self._batch_prune_low_risk_candidates(
+                filepath,
+                tree,
+                candidates,
+                def_names,
+                stmt_location,
+                all_stmts,
+                class_body_sids,
+                round_num,
+            ):
+                made_progress = True
+                self._bump_progress_version(f"{os.path.basename(filepath)} batch round {round_num}")
+                continue
 
             skipped_large = 0
             dirty_sids = set()                              # stmts fully replaced this round

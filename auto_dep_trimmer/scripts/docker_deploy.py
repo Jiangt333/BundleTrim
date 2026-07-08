@@ -505,11 +505,6 @@ echo "[AUTO_TRIMMER] live logs: /host_logs"
     tail -n +1 -F "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" > /host_logs/auto_trimmer_steps.live.log
 ) &
 steps_tail_pid=$!
-(
-    while ! ls /opt/auto_dep_trimmer/log/trim_*.log >/dev/null 2>&1; do sleep 1; done
-    tail -n +1 -F /opt/auto_dep_trimmer/log/trim_*.log > /host_logs/trim_detail.live.log
-) &
-detail_tail_pid=$!
 set +e
 wall_start_ns=$(date +%s%N)
 cat > /tmp/run_autotrim_with_timing.py <<'PY'
@@ -581,13 +576,11 @@ if [ -f "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" ]; then
     } >> "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log"
 fi
 set -e
-kill "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
-wait "${steps_tail_pid}" "${detail_tail_pid}" 2>/dev/null || true
+kill "${steps_tail_pid}" 2>/dev/null || true
+wait "${steps_tail_pid}" 2>/dev/null || true
 echo "${status}" > "${LAMBDA_TASK_ROOT}/autotrim_exit_code"
 echo "${status}" > /host_logs/autotrim_exit_code
 cp /host_logs/autotrim_time.txt "${LAMBDA_TASK_ROOT}/autotrim_time.txt" 2>/dev/null || true
-cp /opt/auto_dep_trimmer/log/trim_*.log "${LAMBDA_TASK_ROOT}/" 2>/dev/null || true
-cp /opt/auto_dep_trimmer/log/trim_*.log /host_logs/ 2>/dev/null || true
 cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
 if [ "${status}" -eq 0 ]; then
     if [ -f "${LAMBDA_TASK_ROOT}/lambda_function.py" ]; then
