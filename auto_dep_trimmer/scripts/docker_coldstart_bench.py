@@ -81,20 +81,25 @@ def resolve_function_name(app_or_fn: str, suffix: str, latest: bool = False,
 
 
 def resolve_app_dir_for_payload(app_or_fn: str):
-    """尝试从应用名找到 data.json，返回 (payload, app_dir_or_None)"""
-    # 如果已经是基准目录名（含下划线不含连字符）
-    if "-" not in app_or_fn:
-        app_dir = os.path.join(BENCHMARK_ROOT, app_or_fn)
+    """尝试从函数名或应用名定位 benchmark 目录中的 data.json。"""
+    candidates = [app_or_fn]
+
+    for marker in ("-trimmed-", "-baseline-"):
+        if marker in app_or_fn:
+            candidates.append(app_or_fn.split(marker, 1)[0])
+
+    for suffix in ("-trimmed", "-baseline"):
+        if app_or_fn.endswith(suffix):
+            candidates.append(app_or_fn[:-len(suffix)])
+
+    seen = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        app_dir = os.path.join(BENCHMARK_ROOT, candidate.replace("-", "_"))
         if os.path.isfile(os.path.join(app_dir, "data.json")):
             return app_dir
-
-    # 尝试去掉后缀匹配
-    for suffix in ["-trimmed", "-baseline"]:
-        if app_or_fn.endswith(suffix):
-            base = app_or_fn[:-len(suffix)].replace("-", "_")
-            app_dir = os.path.join(BENCHMARK_ROOT, base)
-            if os.path.isfile(os.path.join(app_dir, "data.json")):
-                return app_dir
 
     return None
 
@@ -185,15 +190,22 @@ def invoke_and_collect(client, function_name: str, payload: dict) -> dict | None
     # 解析返回 payload
     try:
         resp_payload = json.load(response["Payload"])
-        if isinstance(resp_payload, dict):
-            if "metrics" in resp_payload:
-                app_m = resp_payload["metrics"]
-                metrics["app_init_ms"] = app_m.get("InitInterval_ms")
-                metrics["app_handler_ms"] = app_m.get("FunctionInterval_ms")
-            if "import_time" in resp_payload:
-                metrics["app_import_time_s"] = resp_payload["import_time"]
     except Exception:
-        pass
+        resp_payload = None
+
+    if response.get("FunctionError"):
+        print(f"\n[WARN] 函数执行报错: {response.get('FunctionError')}")
+        if resp_payload is not None:
+            print(f"[WARN] 返回 payload: {json.dumps(resp_payload, ensure_ascii=False)}")
+        return None
+
+    if isinstance(resp_payload, dict):
+        if "metrics" in resp_payload:
+            app_m = resp_payload["metrics"]
+            metrics["app_init_ms"] = app_m.get("InitInterval_ms")
+            metrics["app_handler_ms"] = app_m.get("FunctionInterval_ms")
+        if "import_time" in resp_payload:
+            metrics["app_import_time_s"] = resp_payload["import_time"]
 
     metrics["e2e_latency_ms"] = e2e_latency_ms
     return metrics

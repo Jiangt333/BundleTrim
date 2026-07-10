@@ -978,3 +978,31 @@ def test_deploy_runtime_summary_uses_stable_python_timing():
     assert "Timing detail: /host_logs/autotrim_time.txt" in deploy_text
     assert "/usr/bin/time -v" not in deploy_text
     assert "GNU time elapsed" not in deploy_text
+
+
+
+def test_spacy_model_install_prefers_local_wheel_and_retries_remote():
+    root = os.path.dirname(__file__)
+    trimmed = os.path.join(root, "docker", "Dockerfile.trimmed")
+    trimmed_final = os.path.join(root, "docker", "Dockerfile.trimmed_final")
+    deploy_script = os.path.join(root, "scripts", "docker_deploy.py")
+
+    with open(trimmed) as f:
+        trimmed_text = f.read()
+    with open(trimmed_final) as f:
+        trimmed_final_text = f.read()
+    with open(deploy_script) as f:
+        deploy_text = f.read()
+
+    expected_dir = "[ -d ${LAMBDA_TASK_ROOT}/en_core_web_sm ]"
+    expected_local = "[ -f ${LAMBDA_TASK_ROOT}/en_core_web_sm-3.7.1-py3-none-any.whl ]"
+    expected_retry = "for i in 1 2 3 4 5; do pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl"
+    assert expected_dir in trimmed_text
+    assert expected_local in trimmed_text
+    assert expected_retry in trimmed_text
+    assert expected_dir in trimmed_final_text
+    assert expected_local in trimmed_final_text
+    assert expected_retry in trimmed_final_text
+    assert '"en_core_web_sm-3.7.1-py3-none-any.whl"' in deploy_text
+    assert 'def _copy_local_spacy_model_into_context' in deploy_text
+    assert 'def _candidate_local_spacy_model_paths' in deploy_text

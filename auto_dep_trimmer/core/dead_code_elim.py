@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import logging
 import os
+from core.startup_protection import is_startup_critical_file
 from typing import Any, List, Set, Tuple, Union
 
 from support.stage_marker import append_stage_marker_to_source, strip_markers, reapply_markers
@@ -572,6 +573,8 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
     dce_removed_lines = 0
     dce_written_files = 0
     for filepath in files:
+        if is_startup_critical_file(filepath):
+            continue
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 source = f.read()

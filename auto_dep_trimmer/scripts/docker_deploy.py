@@ -11,6 +11,7 @@ Docker 镜像方式部署 AWS Lambda（支持 Docker 内瘦身 + 代码回传本
 
 import argparse
 import base64
+import binascii
 import json
 import os
 import re
@@ -157,6 +158,57 @@ def require_real_s3_env(app_basename: str, region: str | None = None) -> None:
         print(f"[ERROR] 请在 shell 环境或 {os.path.join(TOOL_DIR, '.env')} 中设置真实凭证；临时凭证还需要 AWS_SESSION_TOKEN。")
         sys.exit(1)
     print(f"[INFO] {app_basename} 将使用真实 AWS/S3 环境变量（只透传，不打印、不写入镜像）")
+
+
+def _image_resize_seed_jpeg() -> bytes:
+    # 1x1 JPEG, small but valid enough for Wand/ImageMagick to read and resize.
+    return binascii.unhexlify(
+        "ffd8ffe000104a46494600010101006000600000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffdb00430103040405040509050509140d0b0d141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414ffc00011080001000103012200021101031101ffc4001400010000000000000000000000000000000000000008ffc4001410010000000000000000000000000000000000000000ffda000c03010002110311003f00b2c001ffd9"
+    )
+
+
+def prepare_real_s3_inputs_for_app(app_basename: str, app_dir: str, region: str) -> None:
+    if app_basename != "image-resize":
+        return
+    data_path = os.path.join(app_dir, "data.json")
+    try:
+        with open(data_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:
+        print(f"[WARN] image-resize S3 输入准备跳过：无法读取 data.json: {exc}")
+        return
+
+    keys: set[str] = set()
+    tests = data.get("tests") if isinstance(data, dict) else None
+    if isinstance(tests, list):
+        for item in tests:
+            event = item.get("event", item) if isinstance(item, dict) else None
+            if isinstance(event, dict):
+                key = event.get("key_path", "happyFace.jpg")
+                if isinstance(key, str) and key:
+                    keys.add(key)
+    elif isinstance(data, dict):
+        key = data.get("key_path", "happyFace.jpg")
+        if isinstance(key, str) and key:
+            keys.add(key)
+    if not keys:
+        keys.add("happyFace.jpg")
+
+    bucket = "serverless-torch-xl"
+    client = boto3.client("s3", region_name=region)
+    body = _image_resize_seed_jpeg()
+    for key in sorted(keys):
+        try:
+            client.head_object(Bucket=bucket, Key=key)
+            print(f"[INFO] image-resize 真实 S3 输入已存在: s3://{bucket}/{key}")
+            continue
+        except Exception as exc:
+            code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+            if code not in {"404", "NoSuchKey", "NotFound"}:
+                print(f"[ERROR] 检查 image-resize S3 输入失败: s3://{bucket}/{key}: {exc}")
+                raise
+        client.put_object(Bucket=bucket, Key=key, Body=body, ContentType="image/jpeg")
+        print(f"[INFO] image-resize 已准备真实 S3 输入: s3://{bucket}/{key}")
 
 
 def resolve_app_dir(app_name: str) -> str:
@@ -322,15 +374,27 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
         "pima-indians-diabetes.csv",    # lightgbm 数据
         "watermark.png",                # ffmpeg 资源
         "hi_chitanda_eru.mp4",          # ffmpeg 资源
+        "gene1.txt",                    # dna-visualization 输入
+        "gene2.txt",                    # dna-visualization 输入
     }
 
     # 需要保留的目录（非 pip 包）
     _keep_dir_prefixes = set()
-    if os.path.basename(app_dir.rstrip(os.sep)) == "ffmpeg":
+    app_base = os.path.basename(app_dir.rstrip(os.sep))
+    if app_base == "ffmpeg":
         # Python dependencies are installed into Docker site-packages now, so
         # the L-TRIM bundled ffmpeg/ binary directory no longer conflicts with
         # a /var/task/ffmpeg Python package.
         _keep_dir_prefixes.add("ffmpeg")
+    if app_base == "textblob":
+        _keep_dir_prefixes.add("nltk_data")
+    if app_base == "spacy":
+        _keep_patterns.update({
+            "en_core_web_sm-3.7.1-py3-none-any.whl",
+            "en_core_web_sm.whl",
+            "en_core_web_sm",
+            "en_core_web_sm-3.7.1.dist-info",
+        })
 
     app_dst = os.path.join(ctx_dir, "app")
     os.makedirs(app_dst, exist_ok=True)
@@ -356,6 +420,11 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
             # pip 包复制进 context；显式需要保留的目录放入 _keep_dir_prefixes。
             pass
 
+    if app_base == "spacy":
+        copied_model = _copy_local_spacy_model_into_context(app_dst, app_dir)
+        if copied_model:
+            print(f"  [COPY] {os.path.basename(copied_model)}")
+
     print(f"[INFO] 应用源文件已复制到 {app_dst}")
 
     # 复制瘦身工具（仅 trimmed 模式需要）
@@ -370,6 +439,39 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
                         ))
 
     return ctx_dir
+
+
+def _candidate_local_spacy_model_paths(app_dir: str) -> list[str]:
+    direct_candidates = [
+        os.path.join(app_dir, "en_core_web_sm-3.7.1-py3-none-any.whl"),
+        os.path.join(app_dir, "en_core_web_sm.whl"),
+    ]
+    candidates = [p for p in direct_candidates if os.path.isfile(p)]
+
+    search_roots = [
+        os.path.join(os.path.expanduser("~"), ".cache", "pip"),
+        BENCHMARK_ROOT,
+    ]
+    seen = set(candidates)
+    for root in search_roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            for fname in filenames:
+                if fname == "en_core_web_sm-3.7.1-py3-none-any.whl":
+                    candidate = os.path.join(dirpath, fname)
+                    if candidate not in seen:
+                        candidates.append(candidate)
+                        seen.add(candidate)
+    return candidates
+
+
+def _copy_local_spacy_model_into_context(app_dst: str, app_dir: str) -> str | None:
+    for src in _candidate_local_spacy_model_paths(app_dir):
+        dst = os.path.join(app_dst, "en_core_web_sm-3.7.1-py3-none-any.whl")
+        shutil.copy2(src, dst)
+        return dst
+    return None
 
 
 def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
@@ -971,6 +1073,7 @@ def main():
     app_dir = resolve_app_dir(args.app_name)
     app_basename = os.path.basename(app_dir.rstrip("/"))
     require_real_s3_env(app_basename, args.region)
+    prepare_real_s3_inputs_for_app(app_basename, app_dir, args.region)
 
     # 2. 确定 Lambda 函数名和镜像标签（含部署时间戳）
     deploy_ts = time.strftime("%Y%m%d-%H%M%S")

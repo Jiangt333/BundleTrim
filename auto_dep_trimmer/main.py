@@ -15,12 +15,6 @@ except Exception:  # packaging may not be importable as top-level (pip vendors i
 from utils.logger import setup_logger
 from utils.lambda_main import prepare_entry_script
 from pipeline.trim import run_trim_passes
-from support.library_backup import (
-    original_backup_path as _original_backup_path,
-    backup_original_libraries as _backup_original_libraries,
-    restore_original_libraries as _restore_original_libraries,
-    cleanup_original_backups as _cleanup_original_backups,
-)
 
 logger = setup_logger()
 
@@ -41,16 +35,6 @@ _SCOPE_EXCLUDED_TOP_LEVEL = frozenset(
         "jmespath",
     }
 )
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
-
 
 def _stdlib_names():
     names = set(getattr(sys, "stdlib_module_names", set()))

@@ -1,5 +1,4 @@
 import ast
-import importlib.util
 import os
 from dataclasses import dataclass, field
 
@@ -31,27 +30,15 @@ class ModuleInfo:
     symbols: dict[str, SymbolRecord] = field(default_factory=dict)
     providers: dict[str, Provider] = field(default_factory=dict)
     star_imports: list[str] = field(default_factory=list)
-    literal_assignments: dict[str, ast.AST] = field(default_factory=dict)
     all_exports: set[str] | None = None
     all_exports_exact: bool = True
-    loaded_names: set[str] = field(default_factory=set)
     covered_stmt_scoped_refs: set[tuple[str, str]] = field(default_factory=set)
     module_aliases: dict[str, str] = field(default_factory=dict)
     module_alias_imports: dict[str, set[str]] = field(default_factory=dict)
     annotation_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
     class_members: dict[str, set[str]] = field(default_factory=dict)
-    class_member_nodes: dict[str, dict[str, ast.AST]] = field(default_factory=dict)
     scoped_symbol_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
     cross_imports: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
-
-
-def _collect_load_names(node):
-    """Collect all Name ids used in Load context (iterative, no recursion)."""
-    loads = set()
-    for n in ast.walk(node):
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
-            loads.add(n.id)
-    return loads
 
 
 def collect_module_aliases(tree, resolve_imported_module=None):
@@ -175,10 +162,7 @@ def _module_name_available(module_name, known_modules=None, imported_modules=Non
         return True
     if known_modules and module_name in known_modules:
         return True
-    try:
-        return importlib.util.find_spec(module_name) is not None
-    except (ImportError, AttributeError, ValueError, ModuleNotFoundError):
-        return False
+    return False
 
 
 def _resolve_module_attr_chain(base_name, attrs, aliases, alias_imports=None, known_modules=None):
@@ -519,23 +503,9 @@ def _names_defined_by_module_stmt(node):
     return names
 
 
-def _class_member_names(class_node):
-    members = set()
-    for stmt in class_node.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            members.add(stmt.name)
-        elif isinstance(stmt, ast.Assign):
-            for target in stmt.targets:
-                members.update(_names_defined_by_target(target))
-        elif isinstance(stmt, ast.AnnAssign):
-            members.update(_names_defined_by_target(stmt.target))
-    return members
-
-
 def collect_class_members(tree):
-    """Return class member indexes keyed by full class scope labels."""
+    """Return class member names keyed by full class scope labels."""
     members_by_class = {}
-    nodes_by_class = {}
 
     def collect(stmt_list, scope_parts=()):
         for stmt in stmt_list:
@@ -543,74 +513,16 @@ def collect_class_members(tree):
                 class_parts = scope_parts + (stmt.name,)
                 class_scope = _scope_label(class_parts)
                 members = set()
-                member_nodes = {}
                 for child in stmt.body:
-                    for name in _names_defined_by_module_stmt(child):
-                        members.add(name)
-                        member_nodes[name] = child
+                    members.update(_names_defined_by_module_stmt(child))
                 members_by_class[class_scope] = members
-                nodes_by_class[class_scope] = member_nodes
                 collect(stmt.body, class_parts)
                 continue
             for child_list in _import_executing_child_lists(stmt):
                 collect(child_list, scope_parts)
 
     collect(getattr(tree, "body", []) or [])
-    return members_by_class, nodes_by_class
-
-
-def _decorator_name(decorator):
-    if isinstance(decorator, ast.Name):
-        return decorator.id
-    if isinstance(decorator, ast.Attribute):
-        return decorator.attr
-    if isinstance(decorator, ast.Call):
-        return _decorator_name(decorator.func)
-    return ""
-
-
-def _method_receiver_names(method_node):
-    decorators = {_decorator_name(item) for item in getattr(method_node, "decorator_list", [])}
-    if "staticmethod" in decorators:
-        return set()
-    if not getattr(method_node, "args", None) or not method_node.args.args:
-        return set()
-    return {method_node.args.args[0].arg}
-
-
-def _collect_receiver_member_refs(method_node, member_names):
-    receivers = _method_receiver_names(method_node)
-    if not receivers:
-        return set()
-    refs = set()
-
-    class Visitor(ast.NodeVisitor):
-        def visit_Attribute(self, child):
-            if (
-                isinstance(child.value, ast.Name)
-                and child.value.id in receivers
-                and child.attr in member_names
-                and isinstance(child.ctx, ast.Load)
-            ):
-                refs.add(child.attr)
-            self.generic_visit(child)
-
-        def visit_FunctionDef(self, child):
-            return
-
-        def visit_AsyncFunctionDef(self, child):
-            return
-
-        def visit_ClassDef(self, child):
-            return
-
-        def visit_Lambda(self, child):
-            return
-
-    visitor = Visitor()
-    for stmt in method_node.body:
-        visitor.visit(stmt)
-    return refs
+    return members_by_class
 
 
 def _has_future_annotations(tree):
@@ -920,11 +832,10 @@ class LibrarySymbolGraph:
             resolve_imported_module=resolve_imported_module,
         )
         info.annotation_refs = collect_future_annotation_refs(tree)
-        info.class_members, info.class_member_nodes = collect_class_members(tree)
+        info.class_members = collect_class_members(tree)
         _def_names, _use_stmts, refs_by_sid, scoped_symbol_refs = _build_scoped_def_use(tree)
         info.scoped_symbol_refs = scoped_symbol_refs
         is_package = os.path.basename(filepath) == "__init__.py"
-        info.loaded_names = _collect_load_names(tree)
         covered_lines = self.covered_lines_map.get(filepath, set())
 
         def scoped_refs_for(node):
@@ -973,12 +884,6 @@ class LibrarySymbolGraph:
                     )
                     info.symbols[name] = record
                     info.providers[name] = provider
-                    try:
-                        ast.literal_eval(node.value)
-                    except Exception:
-                        pass
-                    else:
-                        info.literal_assignments[name] = node.value
                 continue
 
             if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
@@ -1116,32 +1021,6 @@ class LibrarySymbolGraph:
 
     def resolve_root_export(self, library_name, symbol_name):
         return self.resolve_symbol(library_name, symbol_name)
-
-    def import_render_for_root(self, library_name, symbol_name):
-        info = self.module_infos.get(library_name)
-        if not info:
-            return None
-
-        provider = info.providers.get(symbol_name)
-        if provider and provider.kind == "local_symbol":
-            literal_node = info.literal_assignments.get(symbol_name)
-            if literal_node is not None:
-                return ("literal", ast.unparse(literal_node))
-            return None
-
-        resolved = self.resolve_root_export(library_name, symbol_name)
-        if not resolved:
-            return None
-
-        provider_module, provider_symbol = resolved
-        if provider_module == library_name:
-            literal_node = info.literal_assignments.get(provider_symbol)
-            if literal_node is not None:
-                return ("literal", ast.unparse(literal_node))
-            return None
-
-        relative_module = provider_module[len(library_name) + 1 :] if provider_module.startswith(f"{library_name}.") else provider_module
-        return ("import", relative_module, provider_symbol, symbol_name)
 
     def module_live_graph_symbols(self, module_name):
         return {symbol for symbol in self.live_graph_symbols if symbol[0] == module_name}
@@ -1342,20 +1221,3 @@ class LibrarySymbolGraph:
     def is_gatekeeper_symbol(self, module_name, symbol_name, scope=""):
         """True if symbol is in the scoped static gatekeeper set."""
         return _graph_symbol(module_name, scope, symbol_name) in self.static_gatekeeper_graph_symbols
-
-    def names_needed_from_star(self, module_name, star_module):
-        info = self.module_infos.get(module_name)
-        if not info:
-            return set()
-
-        local_names = set(info.providers)
-        used_names = {name for scope, name in info.covered_stmt_scoped_refs if not scope}
-        for _mod, scope, symbol_name in sorted(self.module_live_graph_symbols(module_name)):
-            if scope:
-                continue
-            record = info.symbols.get(symbol_name)
-            if record:
-                used_names.update(name for ref_scope, name in record.scoped_refs if not ref_scope)
-
-        export_names = self.export_names(star_module)
-        return {name for name in used_names if name not in local_names and name in export_names}

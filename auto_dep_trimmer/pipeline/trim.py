@@ -177,9 +177,11 @@ def run_trim_passes(
     from core.rewriter import PreSlimRewriter
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
+    from core.startup_protection import is_startup_critical_file
 
     stage_timings = _StageTimings(logger)
     stage_timer = stage_timings.start("InitialLibraryBackup")
+    # 备份原始库
     _cleanup_original_backups(library_paths)
     _backup_original_libraries(library_paths)
     stage_timings.stop(stage_timer)
@@ -187,7 +189,6 @@ def run_trim_passes(
     last_covered: Dict[str, Any] = {}
     last_target_usage: Dict[str, Any] = {}
     last_hint: Dict[str, Any] = {}
-    last_branch_summary: Dict[str, Any] = {}
     oracle_stats_total: Dict[str, int] = {
         "attempts": 0,
         "pass_strict": 0,
@@ -200,13 +201,13 @@ def run_trim_passes(
 
     pass_idx = 1
     logger.info("=== Trim pass 1/1 ===")
-
+    
+    # Tracer
     logger.info("==== Tracer ====")
     logger.info("[Tracer] 阶段开始")
     stage_timer = stage_timings.start(f"pass{pass_idx}.Tracer")
     tracer = Tracer(entry_script, library_paths)
     covered_lines_map = tracer.run_trace() or {}
-    last_branch_summary = getattr(tracer, "branch_summary", None) or {}
     _log_tracer_coverage_detail(logger, covered_lines_map)
     last_covered = covered_lines_map
     if not covered_lines_map:
@@ -219,6 +220,7 @@ def run_trim_passes(
     logger.info("[Tracer] 阶段结束")
     stage_timings.stop(stage_timer)
 
+    # Usage
     logger.info("==== Usage ====")
     logger.info("[Usage] 阶段开始")
     stage_timer = stage_timings.start(f"pass{pass_idx}.Usage")
@@ -228,6 +230,7 @@ def run_trim_passes(
     logger.info("[Usage] 阶段结束")
     stage_timings.stop(stage_timer)
 
+    # 通过遍历文件系统补全：磁盘上存在但可能未被导入的文件
     logger.info("==== 补全 covered_lines_map ====")
     logger.info("[补全 covered_lines_map] 阶段开始")
     stage_timer = stage_timings.start(f"pass{pass_idx}.CompleteCoverageMap")
@@ -388,6 +391,11 @@ def run_trim_passes(
             for info in attempt_symbol_graph.module_infos.values()
             if attempt_symbol_graph.module_live_graph_symbols(info.module_name)
         }
+        protected_files.update(
+            info.filepath
+            for info in attempt_symbol_graph.module_infos.values()
+            if is_startup_critical_file(info.filepath)
+        )
         hdd = HDDController(
             entry_script,
             library_paths,
@@ -489,7 +497,6 @@ def run_trim_passes(
         return False, {
             "pass_idx": pass_idx,
             "pass_covered": last_covered,
-            "branch_summary": last_branch_summary,
             "coverage_hint": _compute_coverage_hint(last_covered, library_paths),
             "oracle_stats": dict(oracle_stats_total),
             "failure_reason": final_attempt_meta.get("failure_reason", ""),
@@ -514,9 +521,11 @@ def run_trim_passes(
     return True, {
         "last_target_usage": last_target_usage,
         "coverage_hint": last_hint,
-        "branch_summary": last_branch_summary,
         "pass_covered": last_covered,
         "oracle_stats": dict(oracle_stats_total),
         "trim_strategy_profiles": strategy_profiles,
         "stage_timings": stage_timings.to_jsonable(),
     }
+
+
+

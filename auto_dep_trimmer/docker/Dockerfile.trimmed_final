@@ -17,7 +17,7 @@ RUN /bin/sh -c "${EXTRA_RUN}"
 # 注意：textblob 的 nltk_data 已在 runner 阶段下载并包含在 COPY 中，
 # 无需再运行 install.py（瘦身后 nltk.download 已被删除）。
 RUN case "${APPNAME}" in \
-        spacy*)      pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl ;; \
+        spacy*)      if [ -d ${LAMBDA_TASK_ROOT}/en_core_web_sm ]; then echo "using bundled en_core_web_sm package"; elif [ -f ${LAMBDA_TASK_ROOT}/en_core_web_sm-3.7.1-py3-none-any.whl ]; then pip install ${LAMBDA_TASK_ROOT}/en_core_web_sm-3.7.1-py3-none-any.whl; else ok=0; for i in 1 2 3 4 5; do pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl && { ok=1; break; }; sleep $((i * 5)); done; [ "$ok" -eq 1 ]; fi ;; \
         textblob*)   echo "nltk_data already copied from runner stage" ;; \
         chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
     esac

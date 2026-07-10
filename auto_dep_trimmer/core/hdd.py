@@ -31,6 +31,7 @@ from core.blocker_ids import (
     make_oracle_name_blocker,
     parse_blocker_id,
 )
+from core.startup_protection import is_startup_critical_file
 from core.oracle_attribution import parse_oracle_failure
 
 
@@ -1679,6 +1680,8 @@ class HDDController:
             if not os.path.exists(filepath):
                 continue
             self._resolve_current_module_name(filepath)
+            if is_startup_critical_file(filepath):
+                continue
             # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
             try:
                 woke_names = self._woke_names.pop(filepath, None)
@@ -2767,6 +2770,8 @@ class HDDController:
         originals = {}
         for fp in files:
             if not os.path.exists(fp):
+                continue
+            if is_startup_critical_file(fp):
                 continue
             if os.path.abspath(fp) in self.protected_files:
                 continue
