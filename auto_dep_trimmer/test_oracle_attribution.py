@@ -24,7 +24,7 @@ def _make_controller(tmp_path, packages, target_source="def handler(event, conte
         roots.append(str(root))
     target = tmp_path / "lambda.py"
     _write(target, target_source)
-    ctrl = HDDController(str(target), roots, symbol_graph=None, strategy="aggressive")
+    ctrl = HDDController(str(target), roots, symbol_graph=None)
     ctrl.logger.setLevel(logging.DEBUG)
     return ctrl, target
 

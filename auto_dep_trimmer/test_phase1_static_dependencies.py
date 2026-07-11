@@ -281,8 +281,7 @@ def test_hdd_attributes_failed_provider_removal_to_dependent_symbol(tmp_path):
         str(target),
         [str(provider), str(consumer)],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -340,8 +339,7 @@ def side():
         str(target),
         [str(provider), str(consumer)],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         before_defs = {"primary", "side"}
@@ -432,8 +430,7 @@ def side():
         str(target),
         [str(provider)],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         before_defs = {"primary", "side"}
@@ -507,8 +504,7 @@ class Series:
         str(target),
         [str(pandas)],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -563,7 +559,7 @@ class OpsMixin:
     _write(target, "def handler(event, context):\n    return 'ok'\n")
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
-    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph)
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -611,7 +607,7 @@ class Categorical:
     _write(target, "def handler(event, context):\n    return 'ok'\n")
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
-    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph)
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -644,7 +640,7 @@ def make_frame(mgr):
     _write(target, "def handler(event, context):\n    return 'ok'\n")
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
-    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph)
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -683,7 +679,7 @@ def test_relative_init_reexport_uses_package_aware_import_resolution(tmp_path):
     _write(target, "def handler(event, context):\n    return 'ok'\n")
 
     graph = LibrarySymbolGraph([str(numpy)], covered_lines_map={}, target_usage={})
-    ctrl = HDDController(str(target), [str(numpy)], symbol_graph=graph, strategy="aggressive")
+    ctrl = HDDController(str(target), [str(numpy)], symbol_graph=graph)
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -718,7 +714,7 @@ class Model:
     _write(target, "def handler(event, context):\n    return 'ok'\n")
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
-    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph, strategy="aggressive")
+    ctrl = HDDController(str(target), [str(pkg)], symbol_graph=graph)
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         blockers = ctrl._build_blockers(
@@ -846,8 +842,7 @@ class B:
         str(target),
         [str(provider)],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     try:
         ctrl._build_cross_imports(ctrl._iter_current_library_py_files())
         a_blockers = ctrl._current_dep_blocker_ids_for_subject(

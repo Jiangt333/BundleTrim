@@ -172,13 +172,9 @@ def _resolve_module_attr_chain(base_name, attrs, aliases, alias_imports=None, kn
     imported_modules = set((alias_imports or {}).get(base_name, set()))
     imported_modules.add(base_module)
 
-    for split_idx in range(len(attrs) - 1, -1, -1):
-        module_parts = [base_module] + attrs[:split_idx]
-        module_name = ".".join(part for part in module_parts if part)
-        attr_name = attrs[split_idx]
-        if _module_name_available(module_name, known_modules, imported_modules):
-            return module_name, attr_name
-    return base_module, attrs[0]
+    if len(attrs) == 1:
+        return base_module, attrs[0]
+    return ".".join([base_module] + attrs[:-1]), attrs[-1]
 
 
 def collect_direct_module_attr_refs(node, module_aliases, module_alias_imports=None, known_modules=None):
@@ -594,8 +590,11 @@ class LibrarySymbolGraph:
             library_name = self._library_name_from_path(library_path)
             self.library_roots[library_name] = library_path
 
+        # 构建符号图
         self._build()
+        # 种子来源：target_usage(Usage阶段的分析结果)
         self.static_gatekeeper_graph_symbols = self._compute_static_gatekeeper_graph_symbols()
+        # 种子来源：target_usage + covered_lines
         self.live_graph_symbols = self._compute_live_graph_symbols()
 
     def _library_name_from_path(self, library_path):
@@ -649,6 +648,7 @@ class LibrarySymbolGraph:
         return None
 
     def _build(self):
+        # 遍历所有 library_paths，收集所有 .py 文件
         module_paths = []
         for library_path in self.library_paths:
             if os.path.isdir(library_path):
@@ -667,12 +667,15 @@ class LibrarySymbolGraph:
                 self.path_to_module[library_path] = library_name
                 module_paths.append((library_name, library_path))
 
+        # 逐个解析每个模块，得到module_infos
         self.known_modules = {module_name for module_name, _ in module_paths}
         for module_name, filepath in sorted(module_paths):
             info = self._parse_module(module_name, filepath)
             if info:
                 self.module_infos[module_name] = info
+        # 分析每个符号的 AST，找出对导入类的成员引用
         self._populate_imported_class_member_refs()
+        # 跨文件导入关系
         self.cross_imports = self._build_cross_imports()
 
     def _has_class_member(self, module_name, class_name, member_name):
@@ -823,30 +826,36 @@ class LibrarySymbolGraph:
         resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
             module_name, filepath, stmt, alias_name
         )
+        # 收集模块别名
         info.module_aliases = collect_module_aliases(
             tree,
             resolve_imported_module=resolve_imported_module,
         )
+        # 收集模块别名对应的完整导入名
         info.module_alias_imports = collect_module_alias_imports(
             tree,
             resolve_imported_module=resolve_imported_module,
         )
+        # 收集 from __future__ import annotations 的影响
         info.annotation_refs = collect_future_annotation_refs(tree)
+        # 收集类成员
         info.class_members = collect_class_members(tree)
+        # 构建作用域内的定义-使用关系
         _def_names, _use_stmts, refs_by_sid, scoped_symbol_refs = _build_scoped_def_use(tree)
         info.scoped_symbol_refs = scoped_symbol_refs
+
         is_package = os.path.basename(filepath) == "__init__.py"
         covered_lines = self.covered_lines_map.get(filepath, set())
 
         def scoped_refs_for(node):
             return set(refs_by_sid.get(id(node), set()))
-
+        
+        # 遍历模块顶层的每个语句，建立 SymbolRecord
         for node in _iter_module_binding_stmts(tree.body):
             node_lines = _node_lines(node)
             if covered_lines and node_lines.intersection(covered_lines):
                 scoped_refs = scoped_refs_for(node)
                 info.covered_stmt_scoped_refs.update(scoped_refs)
-
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 provider = Provider(kind="local_symbol", module_name=module_name, symbol_name=node.name, node=node)
                 record = SymbolRecord(

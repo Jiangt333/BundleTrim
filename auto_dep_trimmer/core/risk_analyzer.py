@@ -65,6 +65,7 @@ class RiskProfile:
             "mode": self.mode,
             "global_score": self.global_score,
             "allow_aggressive": self.allow_aggressive,
+            "allow_fine_grained": self.allow_aggressive,
             "reasons": self.reasons,
             "runtime_profile": self.runtime_profile,
             "modules": {

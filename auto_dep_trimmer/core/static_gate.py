@@ -121,8 +121,12 @@ def build_static_gate(
         active = True
         reason = "strategy-conservative"
     else:
-        active = bool(risk_profile is not None and not getattr(risk_profile, "allow_aggressive", True))
-        reason = "risk-high" if active else "risk-low"
+        if risk_profile is None:
+            active = True
+            reason = "risk-profile-missing"
+        else:
+            active = not bool(getattr(risk_profile, "allow_aggressive", True))
+            reason = "risk-high" if active else "risk-low"
 
     gate = StaticGateProfile(
         active=active,

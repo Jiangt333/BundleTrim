@@ -698,8 +698,6 @@ exit "${status}"
 
     require_real_s3_env(app_basename)
     env_args = ["-e", "PYTHONHASHSEED=0", "-e", f"TRIM_FLAGS={trim_flags}"]
-    if app_basename in REAL_S3_APPS:
-        env_args += ["-e", "AUTOTRIM_REAL_S3_UPLOAD_ONCE=1"]
     env_args += aws_env_args_for_docker()
 
     cmd = _docker_cmd([

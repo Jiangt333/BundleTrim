@@ -267,7 +267,7 @@ class PreSlimRewriter:
             "funcs_stubbed=%d classes_stubbed=%d methods_stubbed=%d "
             "candidate_bytes_before=%d candidate_bytes_after=%d "
             "accepted_bytes_before=%d accepted_bytes_after=%d "
-            "oracle_calls=%d oracle_time_sec=%.3f imports_touched=%d exports_touched=%d",
+            "oracle_calls=%d oracle_time_sec=%.3f external_wait_sec=%.3f imports_touched=%d exports_touched=%d",
             stats["files_seen"],
             stats["files_considered"],
             stats["files_changed"],
@@ -283,6 +283,7 @@ class PreSlimRewriter:
             stats["accepted_bytes_after"],
             stats["oracle_calls"],
             stats["oracle_time_sec"],
+            stats["external_wait_seconds"],
             stats["imports_touched"],
             stats["exports_touched"],
         )
@@ -293,6 +294,8 @@ class PreSlimRewriter:
         if self.validate_callback:
             stats["oracle_calls"] += 1
             stats["oracle_time_sec"] += time.time() - start
+            if isinstance(detail, dict):
+                stats["external_wait_seconds"] += float(detail.get("external_wait_seconds", 0.0) or 0.0)
         return ok, detail
 
     def _rollback_all(self, rewrites):
@@ -318,6 +321,7 @@ class PreSlimRewriter:
             "accepted_bytes_after": 0,
             "oracle_calls": 0,
             "oracle_time_sec": 0.0,
+            "external_wait_seconds": 0.0,
             "imports_touched": 0,
             "exports_touched": 0,
         }
@@ -401,7 +405,41 @@ class PreSlimRewriter:
             }, ensure_ascii=False),
         )
 
-        for item in rewrites:
+        fallback_limit_raw = os.environ.get("AUTO_TRIMMER_PRESLIM_FALLBACK_ORACLE_LIMIT", "0")
+        try:
+            fallback_limit = int(fallback_limit_raw.strip() or "0")
+        except ValueError:
+            fallback_limit = 0
+        if fallback_limit <= 0:
+            stats["files_rollback"] = len(rewrites)
+            logger.warning(
+                "PreSlimRewriter per-file fallback skipped after batch rollback: "
+                "files=%d limit=%d. Set AUTO_TRIMMER_PRESLIM_FALLBACK_ORACLE_LIMIT "
+                "to a positive value to enable bounded fallback.",
+                len(rewrites),
+                fallback_limit,
+            )
+            self._log_summary(logger, stats)
+            return stats
+
+        fallback_items = rewrites[:fallback_limit]
+        skipped_items = rewrites[fallback_limit:]
+        if skipped_items:
+            stats["files_rollback"] += len(skipped_items)
+            logger.warning(
+                "PreSlimRewriter per-file fallback capped: total=%d limit=%d skipped=%d",
+                len(rewrites),
+                fallback_limit,
+                len(skipped_items),
+            )
+
+        for idx, item in enumerate(fallback_items, 1):
+            logger.info(
+                "PreSlimRewriter per-file fallback oracle %d/%d: %s",
+                idx,
+                len(fallback_items),
+                item["filename"],
+            )
             with open(item["filename"], "w") as f:
                 f.write(item["new_source"])
             ok, detail = self._run_oracle(stats)
@@ -432,4 +470,4 @@ class PreSlimRewriter:
 
 
 class ASTRewriter(PreSlimRewriter):
-    """Backward-compatible name for the conservative pre-slimming pass."""
+    """Backward-compatible name for the pre-slimming pass."""

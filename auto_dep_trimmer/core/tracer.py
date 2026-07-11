@@ -8,6 +8,14 @@ from typing import Any, Dict, List
 
 import coverage
 
+try:
+    from core.oracle_external import parse_external_wait_seconds
+except ModuleNotFoundError:
+    _tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _tool_root not in sys.path:
+        sys.path.insert(0, _tool_root)
+    from core.oracle_external import parse_external_wait_seconds
+
 
 class Tracer:
     # Coverage instrumentation can be very slow (e.g. chdb under coverage). Use env to override.
@@ -17,6 +25,7 @@ class Tracer:
         self.target_script = os.path.abspath(target_script_path)
         self.library_paths = [os.path.abspath(p) for p in library_paths]
         self.covered_lines = {}
+        self.external_wait_seconds = 0.0
 
     def run_trace(self):
         script_dir = os.path.dirname(self.target_script)
@@ -32,13 +41,17 @@ class Tracer:
         ]
 
         try:
+            env = os.environ.copy()
+            tool_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            old_pythonpath = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = tool_root if not old_pythonpath else tool_root + os.pathsep + old_pythonpath
             proc = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 cwd=script_dir,
-                env=os.environ.copy(),
+                env=env,
             )
             try:
                 stdout_text, _ = proc.communicate(timeout=self.TRACE_TIMEOUT_SECONDS)
@@ -65,6 +78,7 @@ class Tracer:
         return self.covered_lines
 
     def _parse_subprocess_output(self, stdout):
+        self.external_wait_seconds += parse_external_wait_seconds(stdout)
         marker = "__AUTOTRIMMER_COVERAGE__="
         coverage_payload = None
         passthrough_lines = []

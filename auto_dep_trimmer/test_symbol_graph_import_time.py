@@ -349,15 +349,13 @@ value = A.same
         [str(tmp_path / "lib.py")],
         graph,
         risk_profile=None,
-        strategy="conservative",
-    )
+            )
     hdd = HDDController(
         str(tmp_path / "entry.py"),
         [str(tmp_path / "lib.py")],
         symbol_graph=graph,
         static_gate=gate,
-        strategy="conservative",
-    )
+            )
     filepath = str(tmp_path / "lib.py")
 
     assert hdd._should_skip_candidate_name(filepath, ("A", "same"))
@@ -556,8 +554,7 @@ value = Outer.Inner.Leaf.run
         str(tmp_path / "entry.py"),
         [str(tmp_path / "lib.py")],
         symbol_graph=graph,
-        strategy="aggressive",
-    )
+            )
     hdd._package_roots = {"lib": str(tmp_path / "lib.py")}
     hdd._module_to_filepath = lambda module: str(tmp_path / "lib.py") if module == "lib" else None
     hdd._resolve_current_module_name = lambda path: "lib" if str(path) == str(tmp_path / "lib.py") else None

@@ -706,7 +706,12 @@ class Other:
 """.lstrip(),
     )
     ctrl._package_roots = {"pkg": os.path.join(ctrl._tmpdir, "pkg")}
-    ctrl._strategy = "aggressive"
+
+    class _RiskProfile:
+        def allow_method_dd_for_file(self, filepath, path_to_module=None):
+            return True
+
+    ctrl._risk_profile = _RiskProfile()
     ctrl._test = lambda: True
 
     ctrl._prune_file_retry_woke(target, {("Outer.Inner.Leaf", "run")})
@@ -1006,3 +1011,35 @@ def test_spacy_model_install_prefers_local_wheel_and_retries_remote():
     assert '"en_core_web_sm-3.7.1-py3-none-any.whl"' in deploy_text
     assert 'def _copy_local_spacy_model_into_context' in deploy_text
     assert 'def _candidate_local_spacy_model_paths' in deploy_text
+
+
+
+def test_dockerfiles_use_resilient_pip_requirement_installs():
+    root = os.path.dirname(__file__)
+    for name in ("Dockerfile.trimmed", "Dockerfile.baseline"):
+        dockerfile = os.path.join(root, "docker", name)
+        with open(dockerfile) as f:
+            docker_text = f.read()
+        assert "pip install --retries 10 --timeout 120 -r ${LAMBDA_TASK_ROOT}/requirements.txt" in docker_text
+
+def test_oracle_does_not_patch_s3_side_effects():
+    root = os.path.dirname(__file__)
+    files = [
+        os.path.join(root, "utils", "lambda_main.py"),
+        os.path.join(root, "scripts", "docker_deploy.py"),
+    ]
+    forbidden = (
+        "AUTOTRIM_REAL_S3_UPLOAD_ONCE",
+        ".autotrim_real_s3_validated",
+        "_patch_validated_s3_side_effects",
+        "_mark_real_s3_validated",
+        "_s3_upload_once_enabled",
+        "S3_VALIDATED_MARKER",
+        "uploadToS3",
+    )
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        for token in forbidden:
+            assert token not in text
+

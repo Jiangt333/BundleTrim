@@ -33,6 +33,7 @@ from core.blocker_ids import (
 )
 from core.startup_protection import is_startup_critical_file
 from core.oracle_attribution import parse_oracle_failure
+from core.oracle_external import parse_external_wait_seconds
 
 
 # ---------------------------------------------------------------------------
@@ -982,6 +983,7 @@ class HDDController:
             "fail_nonzero": 0,
             "timeouts": 0,
             "nonblocking_failures": 0,
+            "external_wait_seconds": 0.0,
         }
         # Per-statement-type statistics for HDD pruning.
         # Keys are type codes (#N): {"#1": {"type": "Import", "attempts": N, "removed": N, "failed": N}, ...}
@@ -1043,14 +1045,6 @@ class HDDController:
                 reason = "static-gate-error"
             if reason:
                 return reason
-        if self._strategy != "aggressive" and self._symbol_graph is not None:
-            try:
-                module = self._resolve_current_module_name(filepath)
-                if module and self._symbol_graph.is_gatekeeper_symbol(module, name, scope):
-                    suffix = _symbol_display(symbol)
-                    return f"static-gate:{module}.{suffix}"
-            except Exception:
-                return "static-gate-error"
         return ""
 
     def _is_conservative_strategy(self):
@@ -1130,6 +1124,7 @@ class HDDController:
             "fail_nonzero": 0,
             "timeouts": 0,
             "nonblocking_failures": 0,
+            "external_wait_seconds": 0.0,
         }
 
     def get_oracle_stats(self) -> dict:
@@ -1508,6 +1503,9 @@ class HDDController:
             out = (ret.stdout or b"").decode("utf-8", errors="replace")
             err = (ret.stderr or b"").decode("utf-8", errors="replace")
             snippet = (out + "\n" + err).strip()
+            external_wait_seconds = parse_external_wait_seconds(snippet)
+            if external_wait_seconds:
+                self._oracle_stats["external_wait_seconds"] += external_wait_seconds
 
             # Surface the testcase list once per HDDController run (helps auditing).
             # Markers are on stderr; also check stdout for backwards compat.
@@ -1573,6 +1571,9 @@ class HDDController:
             except Exception:
                 partial = ""
             if partial.strip():
+                external_wait_seconds = parse_external_wait_seconds(partial)
+                if external_wait_seconds:
+                    self._oracle_stats["external_wait_seconds"] += external_wait_seconds
                 self.logger.warning(
                     "HDD oracle timed out with partial output (last completed case timings may appear below)."
                 )
@@ -2420,8 +2421,7 @@ class HDDController:
                     if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
                         continue
                     # Class-body methods are high-risk for dynamic libraries.
-                    # RiskProfile allows them only for low-risk modules or when
-                    # AUTO_TRIMMER_RISK_MODE=aggressive.
+                    # RiskProfile allows them only for modules classified as low risk.
                     if (
                         sid in class_body_sids
                         and not isinstance(stmt, (ast.Import, ast.ImportFrom))
@@ -2775,12 +2775,12 @@ class HDDController:
                 continue
             if os.path.abspath(fp) in self.protected_files:
                 continue
-            if self._strategy != "aggressive" and self._symbol_graph is not None:
+            if self._static_gate is not None and getattr(self._static_gate, "active", False):
                 try:
                     gk_module = self._resolve_current_module_name(fp)
                     if gk_module and any(
-                        symbol[0] == gk_module
-                        for symbol in self._symbol_graph.static_gatekeeper_graph_symbols
+                        module == gk_module
+                        for module in getattr(self._static_gate, "protected_symbols", {})
                     ):
                         continue
                 except Exception:
@@ -4541,7 +4541,7 @@ class HDDController:
 
             if not blockers:
                 # blocker=0: isolated entries are skipped during normal rounds,
-                # but still get one conservative final-sweep retry.
+                # but still get one risk-based final-sweep retry.
                 swept_keys = getattr(self, "_zero_final_swept_keys", set())
                 if cache_key in swept_keys:
                     skipped_alive += 1

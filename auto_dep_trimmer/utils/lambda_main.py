@@ -50,38 +50,68 @@ import sys
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
 HANDLER_NAME = {handler_name!r}
-S3_VALIDATED_MARKER = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_real_s3_validated")
+_EXTERNAL_WAIT_TOTALS = {{"s3": 0.0}}
 
-def _s3_upload_once_enabled():
-    return os.environ.get("AUTOTRIM_REAL_S3_UPLOAD_ONCE") == "1"
 
-def _mark_real_s3_validated():
-    if not _s3_upload_once_enabled():
+def _record_external_wait(service, operation, seconds):
+    try:
+        seconds = float(seconds or 0.0)
+    except Exception:
+        seconds = 0.0
+    _EXTERNAL_WAIT_TOTALS[service] = _EXTERNAL_WAIT_TOTALS.get(service, 0.0) + seconds
+    print(
+        "[AUTO_TRIM][EXTERNAL_WAIT] "
+        + json.dumps(
+            {{"service": service, "operation": operation, "seconds": round(seconds, 6)}},
+            ensure_ascii=False,
+        ),
+        file=sys.stderr,
+    )
+
+
+def _external_wait_snapshot():
+    return dict(_EXTERNAL_WAIT_TOTALS)
+
+
+def _external_wait_delta(before, after):
+    keys = set(before) | set(after)
+    return {{key: max(0.0, float(after.get(key, 0.0)) - float(before.get(key, 0.0))) for key in keys}}
+
+
+def _install_external_wait_instrumentation():
+    try:
+        import botocore.client
+    except Exception:
         return
-    with open(S3_VALIDATED_MARKER, "w", encoding="utf-8") as f:
-        f.write("ok\\n")
-
-def _patch_validated_s3_side_effects(mod):
-    if not _s3_upload_once_enabled() or not os.path.exists(S3_VALIDATED_MARKER):
+    base_client = getattr(botocore.client, "BaseClient", None)
+    if base_client is None:
         return
-    upload = getattr(mod, "uploadToS3", None)
-    if not callable(upload):
+    original = getattr(base_client, "_make_api_call", None)
+    if original is None or getattr(original, "_autotrim_external_wait_wrapped", False):
         return
 
-    def _validated_upload_to_s3(strFolder, strFile, awsCred):
-        if awsCred.get("accessKeyId", "") != "":
-            print("Uploading " + strFile + " to bucket " + awsCred["bucket"] + "/" + strFolder)
-        else:
-            print("Empty credentials, cannot upload")
+    def _autotrim_make_api_call(self, operation_name, api_params):
+        service = ""
+        try:
+            service = self.meta.service_model.service_name
+        except Exception:
+            service = ""
+        if service != "s3":
+            return original(self, operation_name, api_params)
+        _t0 = time.perf_counter()
+        try:
+            return original(self, operation_name, api_params)
+        finally:
+            _record_external_wait("s3", str(operation_name), time.perf_counter() - _t0)
 
-    mod.uploadToS3 = _validated_upload_to_s3
+    _autotrim_make_api_call._autotrim_external_wait_wrapped = True
+    base_client._make_api_call = _autotrim_make_api_call
 
 def _load_lambda_module():
     spec = importlib.util.spec_from_file_location(MODULE_NAME, LAMBDA_PATH)
     mod = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
     spec.loader.exec_module(mod)
-    _patch_validated_s3_side_effects(mod)
     return mod
 
 def _iter_tests(data):
@@ -118,6 +148,7 @@ def _iter_tests(data):
             yield 0, "<single>", data, {{}}, bool(getattr(data, "expect_failure", False))
 
 def main():
+    _install_external_wait_instrumentation()
     mod = _load_lambda_module()
     handler = getattr(mod, HANDLER_NAME)
     test_path = os.path.join(os.path.dirname(LAMBDA_PATH), {test_file!r})
@@ -143,6 +174,7 @@ def main():
     try:
         for idx, case_name, event, context, expect_failure in _iter_tests(data):
             print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False), file=sys.stderr)
+            _external_before = _external_wait_snapshot()
             _t0 = time.perf_counter()
             try:
                 # Like ltrim's driver: call handler directly, print return to stdout.
@@ -152,7 +184,6 @@ def main():
                 except TypeError:
                     _handler_result = handler(event)
                 print(_handler_result)
-                _mark_real_s3_validated()
                 # Write golden to disk on first run (debugging only;
                 # actual comparison is done by parent process in HDD._test()).
                 _golden_dir = os.path.join(os.path.dirname(LAMBDA_PATH), ".autotrim_golden")
@@ -166,15 +197,27 @@ def main():
             except Exception as _e:
                 if expect_failure:
                     _elapsed = time.perf_counter() - _t0
+                    _external_delta = _external_wait_delta(_external_before, _external_wait_snapshot())
+                    print(
+                        "[AUTO_TRIM][ORACLE_EXTERNAL_SUMMARY] "
+                        + json.dumps({{"idx": idx, "name": case_name, "seconds_by_service": _external_delta}}, ensure_ascii=False),
+                        file=sys.stderr,
+                    )
                     print(
                         "[AUTO_TRIM][TIME] "
                         + json.dumps(
-                            {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "expect_failure_ok"}},
+                            {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "expect_failure_ok", "external_wait_seconds": round(sum(_external_delta.values()), 6)}},
                             ensure_ascii=False,
                         ),
                         file=sys.stderr,
                     )
                     continue
+                _external_delta = _external_wait_delta(_external_before, _external_wait_snapshot())
+                print(
+                    "[AUTO_TRIM][ORACLE_EXTERNAL_SUMMARY] "
+                    + json.dumps({{"idx": idx, "name": case_name, "seconds_by_service": _external_delta}}, ensure_ascii=False),
+                    file=sys.stderr,
+                )
                 print(
                     "[AUTO_TRIM][FAIL] "
                     + json.dumps(
@@ -184,6 +227,7 @@ def main():
                             "exc_type": type(_e).__name__,
                             "exc_msg": str(_e)[:500],
                             "seconds": round(time.perf_counter() - _t0, 6),
+                            "external_wait_seconds": round(sum(_external_delta.values()), 6),
                         }},
                         ensure_ascii=False,
                     ),
@@ -191,10 +235,16 @@ def main():
                 )
                 raise
             _elapsed = time.perf_counter() - _t0
+            _external_delta = _external_wait_delta(_external_before, _external_wait_snapshot())
+            print(
+                "[AUTO_TRIM][ORACLE_EXTERNAL_SUMMARY] "
+                + json.dumps({{"idx": idx, "name": case_name, "seconds_by_service": _external_delta}}, ensure_ascii=False),
+                file=sys.stderr,
+            )
             print(
                 "[AUTO_TRIM][TIME] "
                 + json.dumps(
-                    {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "ok"}},
+                    {{"idx": idx, "name": case_name, "seconds": round(_elapsed, 6), "status": "ok", "external_wait_seconds": round(sum(_external_delta.values()), 6)}},
                     ensure_ascii=False,
                 ),
                 file=sys.stderr,

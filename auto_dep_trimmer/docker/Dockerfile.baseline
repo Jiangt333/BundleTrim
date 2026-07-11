@@ -13,7 +13,7 @@ RUN /bin/sh -c "${EXTRA_RUN}"
 
 # 安装 Python 依赖
 RUN if [ -f ${LAMBDA_TASK_ROOT}/requirements.txt ]; then \
-        pip install -r ${LAMBDA_TASK_ROOT}/requirements.txt; \
+        pip install --retries 10 --timeout 120 -r ${LAMBDA_TASK_ROOT}/requirements.txt; \
     fi
 
 # 按应用名安装额外的运行时数据/模型（前缀匹配，忽略日期后缀）

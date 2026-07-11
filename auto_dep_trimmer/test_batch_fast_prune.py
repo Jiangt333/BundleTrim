@@ -18,8 +18,7 @@ def _make_controller(tmp_path, protected_files=None):
         library_paths=[str(pkg)],
         output_dir=str(tmp_path),
         protected_files={str(p) for p in (protected_files or set())},
-        strategy="aggressive",
-    )
+            )
 
 
 def test_batch_fast_prune_all_candidates_pass_once(tmp_path):

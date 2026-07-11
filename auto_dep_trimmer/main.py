@@ -293,6 +293,17 @@ def _main_run(args, target_dir, lambda_script):
         logger=logger,
     )
     _record_main_stage("TrimPipeline", stage_started)
+    external_wait_seconds = 0.0
+    try:
+        external_wait_seconds = float((_artifacts or {}).get("oracle_stats", {}).get("external_wait_seconds", 0.0) or 0.0)
+    except Exception:
+        external_wait_seconds = 0.0
+    if external_wait_seconds:
+        top_elapsed = sum(elapsed for _name, elapsed in main_stage_timings)
+        adjusted = max(0.0, top_elapsed - external_wait_seconds)
+        logger.info("==== 外部服务等待时间汇总 ====")
+        logger.info("Measured external service wait: %.3f 秒 (%.2f 分钟)", external_wait_seconds, external_wait_seconds / 60.0)
+        logger.info("Adjusted top-level time: %.3f 秒 (%.2f 分钟)", adjusted, adjusted / 60.0)
     logger.info("==== 顶层阶段耗时汇总 ====")
     logger.info("%-28s %12s %12s", "Stage", "Seconds", "Minutes")
     logger.info("-" * 56)

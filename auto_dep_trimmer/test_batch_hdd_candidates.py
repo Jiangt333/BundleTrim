@@ -15,8 +15,7 @@ def _make_controller(tmp_path, pkg):
         target_script=str(target),
         library_paths=[str(pkg)],
         output_dir=str(tmp_path),
-        strategy="aggressive",
-    )
+            )
 
 
 def test_low_risk_covered_candidates_batch_bisects_and_keeps_only_failing_function(tmp_path):

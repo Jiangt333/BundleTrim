@@ -17,10 +17,16 @@ from typing import Any, Dict, List, Tuple
 
 from core.risk_analyzer import analyze_risk
 from core.static_gate import build_static_gate
+from core.oracle_external import adjusted_seconds, parse_external_wait_seconds
 
 
 STRATEGY_ENV = "AUTO_TRIMMER_STRATEGY"
 VALID_STRATEGIES = {"auto", "aggressive", "conservative"}
+
+
+def _normalize_strategy(value: str | None) -> str:
+    strategy = (value or "auto").strip().lower()
+    return strategy if strategy in VALID_STRATEGIES else "auto"
 
 
 class _StageTimings:
@@ -67,11 +73,6 @@ class _StageTimings:
             "pipeline_total_sec": self.elapsed(),
             "stages": [dict(record) for record in self.records],
         }
-
-
-def _normalize_strategy(value: str | None) -> str:
-    strategy = (value or "auto").strip().lower()
-    return strategy if strategy in VALID_STRATEGIES else "auto"
 
 
 def _log_tracer_coverage_detail(
@@ -137,10 +138,12 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
         exc = m_exc.group(1) if m_exc else "unknown"
         m_frame = re.search(r'File "([^"]+)", line (\d+)', snippet)
         frame = f"{m_frame.group(1)}:{m_frame.group(2)}" if m_frame else ""
+        external_wait_seconds = parse_external_wait_seconds(snippet)
         detail = {
             "exception_type": exc,
             "traceback_first_frame": frame,
             "reason_snippet": snippet[:2000],
+            "external_wait_seconds": external_wait_seconds,
         }
         return (ret.returncode == 0, detail)
     except subprocess.TimeoutExpired:
@@ -150,6 +153,7 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
                 "exception_type": "TimeoutExpired",
                 "traceback_first_frame": "",
                 "reason_snippet": "oracle timeout",
+                "external_wait_seconds": 0.0,
             },
         )
 
@@ -195,6 +199,7 @@ def run_trim_passes(
         "fail_nonzero": 0,
         "timeouts": 0,
         "nonblocking_failures": 0,
+        "external_wait_seconds": 0.0,
     }
     strategy_profiles: List[Dict[str, Any]] = []
     requested_strategy = _normalize_strategy(os.environ.get(STRATEGY_ENV))
@@ -208,6 +213,10 @@ def run_trim_passes(
     stage_timer = stage_timings.start(f"pass{pass_idx}.Tracer")
     tracer = Tracer(entry_script, library_paths)
     covered_lines_map = tracer.run_trace() or {}
+    tracer_external_wait_seconds = float(getattr(tracer, "external_wait_seconds", 0.0) or 0.0)
+    if tracer_external_wait_seconds:
+        oracle_stats_total["external_wait_seconds"] += tracer_external_wait_seconds
+        logger.info("[ExternalWait] Tracer external service wait: %.3f seconds", tracer_external_wait_seconds)
     _log_tracer_coverage_detail(logger, covered_lines_map)
     last_covered = covered_lines_map
     if not covered_lines_map:
@@ -366,6 +375,9 @@ def run_trim_passes(
                 validate_callback=_preslim_oracle_test,
                 static_gate=attempt_static_gate,
             ).rewrite()
+            oracle_stats_total["external_wait_seconds"] += float(
+                pre_slim_stats.get("external_wait_seconds", 0.0) or 0.0
+            )
             if pre_slim_stats.get("files_accepted", 0) > 0:
                 logger.info("[PreSlimRewriter] Rebuilding SymbolGraph after accepted pre-slim changes")
                 attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
@@ -423,7 +435,10 @@ def run_trim_passes(
         except Exception as _e:
             logger.warning(f"[HDD] Failed to write stmt_type_stats.json: {_e}")
         for k in oracle_stats_total:
-            oracle_stats_total[k] += int(st.get(k, 0))
+            if k == "external_wait_seconds":
+                oracle_stats_total[k] += float(st.get(k, 0.0) or 0.0)
+            else:
+                oracle_stats_total[k] += int(st.get(k, 0) or 0)
         logger.info("[HDD] 阶段结束")
         stage_timings.stop(stage_timer)
 
@@ -478,6 +493,7 @@ def run_trim_passes(
         logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
         stage_timer = stage_timings.start(f"pass{pass_idx}.FinalOracle")
         final_ok, final_detail = run_entry_script_oracle(entry_script)
+        oracle_stats_total["external_wait_seconds"] += float(final_detail.get("external_wait_seconds", 0.0) or 0.0)
         if not final_ok:
             logger.warning(
                 "[Final Oracle] DCE may have broken correctness: %s",
@@ -494,6 +510,10 @@ def run_trim_passes(
         _write_strategy_profile()
         logger.error("Trimming failed or broke the script. Check logs.")
         stage_timings.log_summary()
+        _external_wait = float(oracle_stats_total.get("external_wait_seconds", 0.0) or 0.0)
+        _adjusted = adjusted_seconds(stage_timings.elapsed(), _external_wait)
+        logger.info("[ExternalWait] measured external service wait: %.3f 秒 (%.2f 分钟)", _external_wait, _external_wait / 60.0)
+        logger.info("[ExternalWait] adjusted trim pipeline time: %.3f 秒 (%.2f 分钟)", _adjusted, _adjusted / 60.0)
         return False, {
             "pass_idx": pass_idx,
             "pass_covered": last_covered,
@@ -518,6 +538,10 @@ def run_trim_passes(
     _cleanup_original_backups(library_paths)
     stage_timings.stop(stage_timer)
     stage_timings.log_summary()
+    _external_wait = float(oracle_stats_total.get("external_wait_seconds", 0.0) or 0.0)
+    _adjusted = adjusted_seconds(stage_timings.elapsed(), _external_wait)
+    logger.info("[ExternalWait] measured external service wait: %.3f 秒 (%.2f 分钟)", _external_wait, _external_wait / 60.0)
+    logger.info("[ExternalWait] adjusted trim pipeline time: %.3f 秒 (%.2f 分钟)", _adjusted, _adjusted / 60.0)
     return True, {
         "last_target_usage": last_target_usage,
         "coverage_hint": last_hint,
