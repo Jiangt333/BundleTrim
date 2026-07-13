@@ -499,6 +499,9 @@ def run_trim_passes(
                 "[Final Oracle] DCE may have broken correctness: %s",
                 final_detail.get("reason_snippet", "")[:500],
             )
+            success = False
+            final_attempt_meta["failure_reason"] = final_detail.get("reason_snippet", "final oracle failed")
+            final_attempt_meta["failure_class"] = "final_oracle_failed"
         else:
             logger.info("[Final Oracle] correctness verified, .pyc regenerated")
         stage_timings.stop(stage_timer)

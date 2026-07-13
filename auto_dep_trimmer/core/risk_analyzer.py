@@ -195,6 +195,7 @@ def analyze_risk(
     top_reasons = _top_global_reasons(modules)
 
     runtime_profile = _profile_baseline(entry_script, library_paths, log)
+    
     depth_limit = int((os.environ.get(MAX_DEPTH_ENV) or "700").strip() or "700")
     ratio_limit = float((os.environ.get(MAX_DEPTH_RATIO_ENV) or "0.70").strip() or "0.70")
     recursion_limit = int(runtime_profile.get("recursion_limit") or 1000)

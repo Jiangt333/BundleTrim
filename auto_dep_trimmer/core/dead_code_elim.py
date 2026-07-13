@@ -27,15 +27,6 @@ def _ensure_nonempty_body(stmts: List[ast.stmt]) -> List[ast.stmt]:
     return stmts if stmts else [ast.Pass()]
 
 
-def _env_skip_dce() -> bool:
-    return os.environ.get("AUTO_TRIMMER_SKIP_DCE", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
-
-
 def _static_truthy(node: ast.AST) -> Any:
     """Return True / False / _MISSING for compile-time truth tests."""
     if isinstance(node, ast.Constant):
@@ -564,10 +555,6 @@ def run_function_dead_code_elimination(library_paths: List[str], logger: logging
     """
     After HDD: for each library .py file, run one round of function-local DCE and log per function.
     """
-    if _env_skip_dce():
-        logger.info("[DCE] 已跳过（AUTO_TRIMMER_SKIP_DCE=1）")
-        return
-
     logger.info("[DCE] 阶段开始（函数内死代码清除）")
     files = _iter_library_py_files(library_paths)
     dce_removed_lines = 0

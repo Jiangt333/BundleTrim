@@ -689,6 +689,31 @@ if [ "${status}" -eq 0 ]; then
         cp "${LAMBDA_TASK_ROOT}/lambda_function.py" "${LAMBDA_TASK_ROOT}/lambda.py"
         rm -f "${LAMBDA_TASK_ROOT}/lambda_function.py"
     fi
+    python - <<'PY'
+import json, os
+root = os.environ.get("LAMBDA_TASK_ROOT", "/var/task")
+data_path = os.path.join(root, "data.json")
+try:
+    with open(data_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+except Exception:
+    data = {}
+for case in data.get("tests", []) if isinstance(data, dict) else []:
+    event = case.get("event", {}) if isinstance(case, dict) else {}
+    if not isinstance(event, dict):
+        continue
+    local_path = event.get("local_path", "")
+    if local_path not in ("", ".", "./"):
+        continue
+    for key, value in event.items():
+        if key.endswith("_name") and isinstance(value, str) and value:
+            path = os.path.abspath(os.path.join(root, value))
+            if os.path.dirname(path) == root and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+PY
     rm -rf "${LAMBDA_TASK_ROOT}"/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*/*.origbak            "${LAMBDA_TASK_ROOT}"/.autotrim_*            "${LAMBDA_TASK_ROOT}"/lambda_autotrim_entry.py            "${LAMBDA_TASK_ROOT}"/reachable_library_context.json            /opt/auto_dep_trimmer
 else
     echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to /host_logs."
@@ -699,6 +724,9 @@ exit "${status}"
     require_real_s3_env(app_basename)
     env_args = ["-e", "PYTHONHASHSEED=0", "-e", f"TRIM_FLAGS={trim_flags}"]
     env_args += aws_env_args_for_docker()
+    for key in sorted(os.environ):
+        if key.startswith("AUTO_TRIMMER_"):
+            env_args += ["-e", key]
 
     cmd = _docker_cmd([
         "docker", "run",
