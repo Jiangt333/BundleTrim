@@ -204,13 +204,12 @@ def run_trim_passes(
     strategy_profiles: List[Dict[str, Any]] = []
     requested_strategy = _normalize_strategy(os.environ.get(STRATEGY_ENV))
 
-    pass_idx = 1
     logger.info("=== Trim pass 1/1 ===")
     
     # Tracer
     logger.info("==== Tracer ====")
     logger.info("[Tracer] 阶段开始")
-    stage_timer = stage_timings.start(f"pass{pass_idx}.Tracer")
+    stage_timer = stage_timings.start("pass1.Tracer")
     tracer = Tracer(entry_script, library_paths)
     covered_lines_map = tracer.run_trace() or {}
     tracer_external_wait_seconds = float(getattr(tracer, "external_wait_seconds", 0.0) or 0.0)
@@ -232,7 +231,7 @@ def run_trim_passes(
     # Usage
     logger.info("==== Usage ====")
     logger.info("[Usage] 阶段开始")
-    stage_timer = stage_timings.start(f"pass{pass_idx}.Usage")
+    stage_timer = stage_timings.start("pass1.Usage")
     target_usage = analyze_target_usage(lambda_script, library_paths)
     last_target_usage = target_usage
     logger.info(f"Detected target package usage: {target_usage}")
@@ -242,7 +241,7 @@ def run_trim_passes(
     # 通过遍历文件系统补全：磁盘上存在但可能未被导入的文件
     logger.info("==== 补全 covered_lines_map ====")
     logger.info("[补全 covered_lines_map] 阶段开始")
-    stage_timer = stage_timings.start(f"pass{pass_idx}.CompleteCoverageMap")
+    stage_timer = stage_timings.start("pass1.CompleteCoverageMap")
     for lp in library_paths:
         if os.path.isdir(lp):
             for root, dirs, files in os.walk(lp):
@@ -260,14 +259,14 @@ def run_trim_passes(
 
     logger.info("==== SymbolGraph(完整) ====")
     logger.info("[SymbolGraph(完整)] 阶段开始")
-    stage_timer = stage_timings.start(f"pass{pass_idx}.SymbolGraph(full)")
+    stage_timer = stage_timings.start("pass1.SymbolGraph(full)")
     symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
     logger.info("[SymbolGraph(完整)] 阶段结束")
     stage_timings.stop(stage_timer)
 
     logger.info("==== RiskAnalyzer ====")
     logger.info("[RiskAnalyzer] 阶段开始")
-    stage_timer = stage_timings.start(f"pass{pass_idx}.RiskAnalyzer")
+    stage_timer = stage_timings.start("pass1.RiskAnalyzer")
     risk_profile = analyze_risk(library_paths, entry_script, symbol_graph, logger)
     try:
         risk_path = os.path.join(os.path.dirname(entry_script), "risk_profile.json")
@@ -280,7 +279,6 @@ def run_trim_passes(
     stage_timings.stop(stage_timer)
 
     strategy_profile: Dict[str, Any] = {
-        "pass_idx": pass_idx,
         "requested_strategy": requested_strategy,
         "initial_strategy": "",
         "fallback": False,
@@ -328,11 +326,15 @@ def run_trim_passes(
             "failed_exception_type": "",
             "failed_trace_file_line": "",
         }
-        timing_prefix = f"pass{pass_idx}.attempt{attempt_idx}.{strategy}"
+        timing_prefix = f"pass1.attempt{attempt_idx}.{strategy}"
 
         logger.info("==== SymbolGraph(%s) ====", strategy)
         stage_timer = stage_timings.start(f"{timing_prefix}.SymbolGraph")
-        attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
+        if attempt_idx == 1:
+            logger.info("[SymbolGraph] Reusing full graph for first strategy attempt")
+            attempt_symbol_graph = symbol_graph
+        else:
+            attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         stage_timings.stop(stage_timer)
 
         logger.info("==== StaticGate(%s) ====", strategy)
@@ -465,7 +467,7 @@ def run_trim_passes(
             logger.warning(
                 "[Strategy] Falling back from aggressive to conservative; restoring original libraries before retry."
             )
-            stage_timer = stage_timings.start(f"pass{pass_idx}.attempt{attempt_idx}.RestoreOriginal")
+            stage_timer = stage_timings.start(f"pass1.attempt{attempt_idx}.RestoreOriginal")
             _restore_original_libraries(library_paths)
             stage_timings.stop(stage_timer)
             strategy_profile["fallback"] = True
@@ -486,12 +488,12 @@ def run_trim_passes(
 
     if success:
         logger.info("==== DCE (function-local) ====")
-        stage_timer = stage_timings.start(f"pass{pass_idx}.DCE")
+        stage_timer = stage_timings.start("pass1.DCE")
         run_function_dead_code_elimination(library_paths, logger)
         stage_timings.stop(stage_timer)
 
         logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
-        stage_timer = stage_timings.start(f"pass{pass_idx}.FinalOracle")
+        stage_timer = stage_timings.start("pass1.FinalOracle")
         final_ok, final_detail = run_entry_script_oracle(entry_script)
         oracle_stats_total["external_wait_seconds"] += float(final_detail.get("external_wait_seconds", 0.0) or 0.0)
         if not final_ok:
@@ -518,7 +520,6 @@ def run_trim_passes(
         logger.info("[ExternalWait] measured external service wait: %.3f 秒 (%.2f 分钟)", _external_wait, _external_wait / 60.0)
         logger.info("[ExternalWait] adjusted trim pipeline time: %.3f 秒 (%.2f 分钟)", _adjusted, _adjusted / 60.0)
         return False, {
-            "pass_idx": pass_idx,
             "pass_covered": last_covered,
             "coverage_hint": _compute_coverage_hint(last_covered, library_paths),
             "oracle_stats": dict(oracle_stats_total),

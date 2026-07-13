@@ -133,18 +133,45 @@ def populate_aws_env_from_default_credentials(region: str) -> bool:
 
 def lambda_aws_env_for_app(app_basename: str) -> dict[str, str]:
     # Do not set AWS_* keys in Lambda configuration: they are reserved there.
-    # Lambda injects execution-role credentials at runtime; Docker oracle uses
-    # aws_env_args_for_docker() instead.
+    # Lambda injects execution-role credentials at runtime; Docker oracle receives
+    # host credentials through a temporary env-file.
     return {}
 
 
-def aws_env_args_for_docker() -> list[str]:
-    """Use Docker's pass-through form (-e KEY) so secrets are not embedded in argv."""
-    args = []
+def docker_env_for_trim(trim_flags: str) -> dict[str, str]:
+    env = {
+        "PYTHONHASHSEED": "0",
+        "TRIM_FLAGS": trim_flags,
+    }
     for key in AWS_ENV_KEYS:
-        if os.environ.get(key):
-            args.extend(["-e", key])
-    return args
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
+    for key, value in os.environ.items():
+        if key.startswith("AUTO_TRIMMER_") and value:
+            env[key] = value
+    return env
+
+
+def write_docker_env_file(env: dict[str, str], directory: str) -> str:
+    fd, path = tempfile.mkstemp(prefix="autotrim_env_", suffix=".env", dir=directory, text=True)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for key in sorted(env):
+            value = env[key]
+            if "\n" in value or "\r" in value:
+                continue
+            f.write(f"{key}={value}\n")
+    os.chmod(path, 0o600)
+    return path
+
+
+def final_image_env_cleanup_keys() -> list[str]:
+    keys = set(AWS_ENV_KEYS)
+    keys.add("TRIM_FLAGS")
+    for key in os.environ:
+        if key.startswith("AUTO_TRIMMER_"):
+            keys.add(key)
+    return sorted(keys)
 
 
 def require_real_s3_env(app_basename: str, region: str | None = None) -> None:
@@ -722,17 +749,12 @@ exit "${status}"
 """.strip()
 
     require_real_s3_env(app_basename)
-    env_args = ["-e", "PYTHONHASHSEED=0", "-e", f"TRIM_FLAGS={trim_flags}"]
-    env_args += aws_env_args_for_docker()
-    for key in sorted(os.environ):
-        if key.startswith("AUTO_TRIMMER_"):
-            env_args += ["-e", key]
-
+    env_file = write_docker_env_file(docker_env_for_trim(trim_flags), live_log_dir)
     cmd = _docker_cmd([
         "docker", "run",
         "--name", container_name,
         "--entrypoint", "/bin/bash",
-        *env_args,
+        "--env-file", env_file,
         "-v", f"{live_log_dir}:/host_logs",
         runner_image_tag,
         "-lc", trim_script,
@@ -740,7 +762,13 @@ exit "${status}"
 
     print(f"[INFO] Docker run 瘦身: {runner_image_tag}")
     print(f"[INFO] 实时瘦身日志目录: {live_log_dir}")
-    ret = subprocess.run(cmd, check=False).returncode
+    try:
+        ret = subprocess.run(cmd, check=False).returncode
+    finally:
+        try:
+            os.remove(env_file)
+        except OSError:
+            pass
 
     return ret, live_log_dir, container_name
 
@@ -748,11 +776,16 @@ exit "${status}"
 def commit_trimmed_container(container_name: str, image_tag: str) -> None:
     """Commit the already-trimmed container as the final deployable image."""
     print(f"[INFO] Commit 瘦身后容器为最终镜像: {container_name} -> {image_tag}")
+    changes = [
+        "--change", 'ENTRYPOINT ["/lambda-entrypoint.sh"]',
+        "--change", 'CMD ["lambda.handler"]',
+    ]
+    for key in final_image_env_cleanup_keys():
+        changes.extend(["--change", f"ENV {key}="])
     subprocess.run(
         _docker_cmd([
             "docker", "commit",
-            "--change", 'ENTRYPOINT ["/lambda-entrypoint.sh"]',
-            "--change", 'CMD ["lambda.handler"]',
+            *changes,
             container_name,
             image_tag,
         ]),

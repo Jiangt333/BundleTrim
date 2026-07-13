@@ -962,7 +962,9 @@ def test_deploy_sets_parent_python_hash_seed():
         deploy_text = f.read()
 
     assert "ENV PYTHONHASHSEED=0" in docker_text
-    assert '"-e", "PYTHONHASHSEED=0"' in deploy_text
+    assert '"PYTHONHASHSEED": "0"' in deploy_text
+    assert '"--env-file", env_file' in deploy_text
+    assert 'env_args += ["-e", key]' not in deploy_text
     assert "PYTHONHASHSEED=0 python -u /tmp/run_autotrim_with_timing.py" in deploy_text
     assert 'cmd = ["python", "-u", "main.py", "--target-dir"' in deploy_text
 
