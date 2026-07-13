@@ -358,15 +358,8 @@ def run_trim_passes(
         logger.info("==== PreSlimRewriter(%s) ====", strategy)
         logger.info("[PreSlimRewriter] 阶段开始")
         stage_timer = stage_timings.start(f"{timing_prefix}.PreSlimRewriter")
-        _skip_preslim = os.environ.get("AUTO_TRIMMER_SKIP_PRESLIM", "").strip().lower() in (
-            "1", "true", "yes", "on",
-        ) or os.environ.get("AUTO_TRIMMER_SKIP_ASTREWRITER", "").strip().lower() in (
-            "1", "true", "yes", "on",
-        )
         pre_slim_stats = {}
-        if _skip_preslim:
-            logger.info("[PreSlimRewriter] Skipped (AUTO_TRIMMER_SKIP_PRESLIM=1)")
-        elif any(covered_lines_map.values()) or attempt_symbol_graph.live_graph_symbols:
+        if any(covered_lines_map.values()) or attempt_symbol_graph.live_graph_symbols:
             def _preslim_oracle_test() -> tuple[bool, dict]:
                 return run_entry_script_oracle(entry_script)
 

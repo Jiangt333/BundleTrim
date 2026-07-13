@@ -1,6 +1,7 @@
 
 import json
 import textwrap
+from pathlib import Path
 
 from core.oracle_external import adjusted_seconds, parse_external_wait_seconds
 from pipeline.trim import run_entry_script_oracle
@@ -59,3 +60,85 @@ def test_tracer_subprocess_keeps_tool_pythonpath_and_counts_external_wait(tmp_pa
     covered = tracer.run_trace()
     assert str(lib / "__init__.py") in covered
     assert abs(tracer.external_wait_seconds - 0.125) < 1e-9
+
+
+def test_generated_entry_records_urllib3_external_wait(tmp_path, monkeypatch):
+    from utils.lambda_main import prepare_entry_script
+
+    lambda_py = tmp_path / "lambda.py"
+    lambda_py.write_text(
+        "import urllib3\n"
+        "def handler(event, context=None):\n"
+        "    urllib3.connectionpool.HTTPConnectionPool.urlopen(pool, 'GET', '/')\n"
+        "    return 'ok'\n"
+    )
+    (tmp_path / "data.json").write_text('{"event": {}}')
+    entry = prepare_entry_script(str(lambda_py))
+
+    class Pool:
+        pass
+
+    def fake_urlopen(self, method, url, *args, **kwargs):
+        return b"ok"
+
+    import urllib3.connectionpool
+    monkeypatch.setattr(urllib3.connectionpool.HTTPConnectionPool, "urlopen", fake_urlopen)
+    ns = {"__name__": "entry_under_test", "pool": Pool()}
+    exec(Path(entry).read_text(), ns)
+    ns["_install_urllib3_wait_instrumentation"]()
+    before = ns["_external_wait_snapshot"]()
+    urllib3.connectionpool.HTTPConnectionPool.urlopen(Pool(), "GET", "/")
+    after = ns["_external_wait_snapshot"]()
+    assert after.get("http", 0.0) > before.get("http", 0.0)
+
+
+def test_generated_entry_records_requests_external_wait_and_does_not_override_explicit_timeout(tmp_path, monkeypatch):
+    from utils.lambda_main import prepare_entry_script
+
+    lambda_py = tmp_path / "lambda.py"
+    lambda_py.write_text("def handler(event, context=None):\n    return 'ok'\n")
+    (tmp_path / "data.json").write_text('{"event": {}}')
+    entry = prepare_entry_script(str(lambda_py))
+
+    seen = {}
+
+    def fake_request(self, method, url, **kwargs):
+        seen.update(kwargs)
+        return object()
+
+    import requests.sessions
+    monkeypatch.setattr(requests.sessions.Session, "request", fake_request)
+    ns = {"__name__": "entry_under_test"}
+    exec(Path(entry).read_text(), ns)
+    ns["_install_requests_wait_instrumentation"]()
+    before = ns["_external_wait_snapshot"]()
+    requests.sessions.Session().request("GET", "https://example.com", timeout=7)
+    after = ns["_external_wait_snapshot"]()
+    assert seen["timeout"] == 7
+    assert after.get("http", 0.0) > before.get("http", 0.0)
+
+
+def test_generated_entry_records_urllib_request_external_wait(tmp_path, monkeypatch):
+    from utils.lambda_main import prepare_entry_script
+
+    lambda_py = tmp_path / "lambda.py"
+    lambda_py.write_text("def handler(event, context=None):\n    return 'ok'\n")
+    (tmp_path / "data.json").write_text('{"event": {}}')
+    entry = prepare_entry_script(str(lambda_py))
+
+    seen = {}
+
+    def fake_urlopen(url, data=None, timeout=None, *args, **kwargs):
+        seen["timeout"] = timeout
+        return object()
+
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    ns = {"__name__": "entry_under_test"}
+    exec(Path(entry).read_text(), ns)
+    ns["_install_urllib_request_wait_instrumentation"]()
+    before = ns["_external_wait_snapshot"]()
+    urllib.request.urlopen("https://example.com")
+    after = ns["_external_wait_snapshot"]()
+    assert seen["timeout"] == 30.0
+    assert after.get("http", 0.0) > before.get("http", 0.0)

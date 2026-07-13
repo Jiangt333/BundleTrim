@@ -46,11 +46,13 @@ import os
 import time
 import importlib.util
 import sys
+import threading
 
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
 HANDLER_NAME = {handler_name!r}
 _EXTERNAL_WAIT_TOTALS = {{"s3": 0.0}}
+_EXTERNAL_WAIT_STATE = threading.local()
 
 
 def _record_external_wait(service, operation, seconds):
@@ -107,6 +109,101 @@ def _install_external_wait_instrumentation():
     _autotrim_make_api_call._autotrim_external_wait_wrapped = True
     base_client._make_api_call = _autotrim_make_api_call
 
+
+def _external_wait_enabled():
+    return int(getattr(_EXTERNAL_WAIT_STATE, "depth", 0) or 0) == 0
+
+
+def _external_wait_call(service, operation, func, *args, **kwargs):
+    if not _external_wait_enabled():
+        return func(*args, **kwargs)
+    _EXTERNAL_WAIT_STATE.depth = int(getattr(_EXTERNAL_WAIT_STATE, "depth", 0) or 0) + 1
+    _t0 = time.perf_counter()
+    try:
+        return func(*args, **kwargs)
+    finally:
+        try:
+            _record_external_wait(service, operation, time.perf_counter() - _t0)
+        finally:
+            _EXTERNAL_WAIT_STATE.depth = max(0, int(getattr(_EXTERNAL_WAIT_STATE, "depth", 1) or 1) - 1)
+
+
+def _default_http_timeout():
+    raw = os.environ.get("AUTO_TRIMMER_EXTERNAL_HTTP_TIMEOUT", "30").strip()
+    try:
+        value = float(raw)
+    except Exception:
+        value = 30.0
+    return value if value > 0 else None
+
+
+def _install_urllib3_wait_instrumentation():
+    try:
+        import urllib3.connectionpool
+    except Exception:
+        return
+    pool_cls = getattr(urllib3.connectionpool, "HTTPConnectionPool", None)
+    if pool_cls is None:
+        return
+    original = getattr(pool_cls, "urlopen", None)
+    if original is None or getattr(original, "_autotrim_external_wait_wrapped", False):
+        return
+
+    def _autotrim_urlopen(self, method, url, *args, **kwargs):
+        if kwargs.get("timeout") is None:
+            timeout = _default_http_timeout()
+            if timeout is not None:
+                kwargs["timeout"] = timeout
+        operation = "urllib3." + str(method or "REQUEST")
+        return _external_wait_call("http", operation, original, self, method, url, *args, **kwargs)
+
+    _autotrim_urlopen._autotrim_external_wait_wrapped = True
+    pool_cls.urlopen = _autotrim_urlopen
+
+
+def _install_requests_wait_instrumentation():
+    try:
+        import requests.sessions
+    except Exception:
+        return
+    session_cls = getattr(requests.sessions, "Session", None)
+    if session_cls is None:
+        return
+    original = getattr(session_cls, "request", None)
+    if original is None or getattr(original, "_autotrim_external_wait_wrapped", False):
+        return
+
+    def _autotrim_request(self, method, url, **kwargs):
+        if kwargs.get("timeout") is None:
+            timeout = _default_http_timeout()
+            if timeout is not None:
+                kwargs["timeout"] = timeout
+        operation = "requests." + str(method or "REQUEST").upper()
+        return _external_wait_call("http", operation, original, self, method, url, **kwargs)
+
+    _autotrim_request._autotrim_external_wait_wrapped = True
+    session_cls.request = _autotrim_request
+
+
+def _install_urllib_request_wait_instrumentation():
+    try:
+        import urllib.request
+    except Exception:
+        return
+    original = getattr(urllib.request, "urlopen", None)
+    if original is None or getattr(original, "_autotrim_external_wait_wrapped", False):
+        return
+
+    def _autotrim_urlopen(url, data=None, timeout=None, *args, **kwargs):
+        if timeout is None:
+            default_timeout = _default_http_timeout()
+            if default_timeout is not None:
+                timeout = default_timeout
+        return _external_wait_call("http", "urllib.request.urlopen", original, url, data=data, timeout=timeout, *args, **kwargs)
+
+    _autotrim_urlopen._autotrim_external_wait_wrapped = True
+    urllib.request.urlopen = _autotrim_urlopen
+
 def _load_lambda_module():
     spec = importlib.util.spec_from_file_location(MODULE_NAME, LAMBDA_PATH)
     mod = importlib.util.module_from_spec(spec)
@@ -149,6 +246,9 @@ def _iter_tests(data):
 
 def main():
     _install_external_wait_instrumentation()
+    _install_urllib3_wait_instrumentation()
+    _install_requests_wait_instrumentation()
+    _install_urllib_request_wait_instrumentation()
     mod = _load_lambda_module()
     handler = getattr(mod, HANDLER_NAME)
     test_path = os.path.join(os.path.dirname(LAMBDA_PATH), {test_file!r})
