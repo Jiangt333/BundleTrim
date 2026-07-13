@@ -19,22 +19,6 @@ from pipeline.trim import run_trim_passes
 logger = setup_logger()
 
 
-# Top-level names from RECORD to skip as trim roots (tests noise, tooling, common AWS SDK if desired).
-_SCOPE_EXCLUDED_TOP_LEVEL = frozenset(
-    {
-        "tests",
-        "testing",
-        "test",
-        "bin",
-        "Scripts",
-        "boto3",
-        "botocore",
-        "s3transfer",
-        "urllib3",
-        "dateutil",
-        "jmespath",
-    }
-)
 
 def _stdlib_names():
     names = set(getattr(sys, "stdlib_module_names", set()))
@@ -158,11 +142,54 @@ def _top_levels_for_distribution(dist):
     return base, roots, dist_infos
 
 
+def _distribution_import_names_from_records(dist):
+    names = set()
+    try:
+        files = list(dist.files or [])
+    except Exception:
+        files = []
+    for file in files:
+        rel = str(file).replace("\\", "/")
+        top = _record_path_top_level(rel)
+        if not top:
+            continue
+        low = top.lower()
+        if low.endswith((".dist-info", ".egg-info")):
+            continue
+        if low in {"bin", "scripts", "__pycache__"}:
+            continue
+        if top.endswith((".so", ".pyd", ".dll", ".dylib")):
+            continue
+        if top.endswith(".py"):
+            top = top[:-3]
+        if top and top.isidentifier():
+            names.add(top)
+    return names
+
+
+def _record_import_to_distributions():
+    mapping = {}
+    for dist in importlib_metadata.distributions():
+        dist_name = dist.metadata.get("Name")
+        if not dist_name:
+            continue
+        for import_name in _distribution_import_names_from_records(dist):
+            mapping.setdefault(import_name, set()).add(dist_name)
+    return mapping
+
+
 def _dist_names_for_imports(import_names):
     packages = importlib_metadata.packages_distributions()
+    record_packages = None
     seed = set()
     for name in import_names:
         mapped = packages.get(name) or []
+        if not mapped:
+            if record_packages is None:
+                record_packages = _record_import_to_distributions()
+            mapped = sorted(record_packages.get(name) or [])
+            if mapped:
+                logger.info("Resolved import %s to distributions via RECORD fallback: %s", name, mapped)
         if mapped:
             seed.update(mapped)
             continue
@@ -180,8 +207,6 @@ def _collect_library_paths_from_site_packages(target_dir):
     trim_roots = set()
     dist_info_paths = set()
     site_roots = set()
-    excluded_lower = {x.lower() for x in _SCOPE_EXCLUDED_TOP_LEVEL}
-
     for dist in dists:
         base, roots, dist_infos = _top_levels_for_distribution(dist)
         if base:
@@ -190,9 +215,6 @@ def _collect_library_paths_from_site_packages(target_dir):
         copy_paths.update(dist_infos)
         dist_info_paths.update(dist_infos)
         for root in roots:
-            base_name = os.path.basename(root)
-            if base_name.lower() in excluded_lower:
-                continue
             if os.path.isdir(root) or (os.path.isfile(root) and root.endswith((".py", ".so", ".pyd"))):
                 trim_roots.add(os.path.abspath(root))
 

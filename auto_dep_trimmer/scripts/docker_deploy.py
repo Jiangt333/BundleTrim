@@ -52,6 +52,7 @@ OS_DEPS_BY_APP = {
     "image-resize": "yum install -y ImageMagick-devel",
     "ffmpeg": "install -m 755 /var/task/ffmpeg/ffmpeg /usr/local/bin/ffmpeg && install -m 755 /var/task/ffmpeg/ffprobe /usr/local/bin/ffprobe",
     "dna-visualization": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel tcl-devel tk-devel",
+    "skimage": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel openjpeg2-devel libtiff-devel",
 }
 
 
