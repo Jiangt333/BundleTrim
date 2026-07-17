@@ -398,6 +398,7 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
         "lambda.py", "lambda_function.py",
         "data.json", "requirements.txt",
         "install.py",
+        "model.joblib",                 # scikit 模型文件
         "model.txt",                    # lightgbm 模型文件
         "pima-indians-diabetes.csv",    # lightgbm 数据
         "watermark.png",                # ffmpeg 资源

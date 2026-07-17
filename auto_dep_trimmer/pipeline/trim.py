@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -158,6 +159,59 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
         )
 
 
+def _snapshot_library_state(library_paths: List[str], snapshot_dir: str) -> None:
+    """Copy current library roots into a private snapshot directory."""
+    if os.path.isdir(snapshot_dir):
+        shutil.rmtree(snapshot_dir)
+    os.makedirs(snapshot_dir, exist_ok=True)
+    manifest = []
+    for idx, path in enumerate(library_paths):
+        abs_path = os.path.abspath(path)
+        rel_name = f"item_{idx}"
+        snap_path = os.path.join(snapshot_dir, rel_name)
+        entry = {
+            "path": abs_path,
+            "snapshot": rel_name,
+            "kind": "missing",
+        }
+        if os.path.isdir(abs_path):
+            shutil.copytree(abs_path, snap_path, symlinks=True)
+            entry["kind"] = "dir"
+        elif os.path.isfile(abs_path):
+            shutil.copy2(abs_path, snap_path)
+            entry["kind"] = "file"
+        manifest.append(entry)
+    with open(os.path.join(snapshot_dir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+
+def _restore_library_snapshot(snapshot_dir: str) -> bool:
+    manifest_path = os.path.join(snapshot_dir, "manifest.json")
+    if not os.path.isfile(manifest_path):
+        return False
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    for entry in manifest:
+        abs_path = os.path.abspath(entry["path"])
+        kind = entry.get("kind")
+        snap_path = os.path.join(snapshot_dir, entry.get("snapshot", ""))
+        if os.path.isdir(abs_path):
+            shutil.rmtree(abs_path)
+        elif os.path.exists(abs_path):
+            os.remove(abs_path)
+        if kind == "dir":
+            shutil.copytree(snap_path, abs_path, symlinks=True)
+        elif kind == "file":
+            os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+            shutil.copy2(snap_path, abs_path)
+    return True
+
+
+def _cleanup_snapshot(snapshot_dir: str) -> None:
+    if os.path.isdir(snapshot_dir):
+        shutil.rmtree(snapshot_dir)
+
+
 def run_trim_passes(
     lambda_script: str,
     entry_script: str,
@@ -182,12 +236,14 @@ def run_trim_passes(
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
     from core.startup_protection import is_startup_critical_file
+    from core.library_filter import apply_support_only_high_risk_filter
 
+    all_library_paths = list(library_paths)
     stage_timings = _StageTimings(logger)
     stage_timer = stage_timings.start("InitialLibraryBackup")
     # 备份原始库
-    _cleanup_original_backups(library_paths)
-    _backup_original_libraries(library_paths)
+    _cleanup_original_backups(all_library_paths)
+    _backup_original_libraries(all_library_paths)
     stage_timings.stop(stage_timer)
 
     last_covered: Dict[str, Any] = {}
@@ -236,6 +292,31 @@ def run_trim_passes(
     last_target_usage = target_usage
     logger.info(f"Detected target package usage: {target_usage}")
     logger.info("[Usage] 阶段结束")
+    stage_timings.stop(stage_timer)
+
+    logger.info("==== LibraryFilter ====")
+    logger.info("[LibraryFilter] 阶段开始")
+    stage_timer = stage_timings.start("pass1.LibraryFilter")
+    library_paths, library_filter_profile = apply_support_only_high_risk_filter(
+        library_paths,
+        target_usage,
+        lambda_script,
+        logger,
+    )
+    if not library_paths:
+        logger.error("[LibraryFilter] all trim roots were filtered out; aborting to avoid empty trim target.")
+        stage_timings.stop(stage_timer)
+        _cleanup_original_backups(all_library_paths)
+        return False, {
+            "pass_covered": last_covered,
+            "coverage_hint": {},
+            "oracle_stats": dict(oracle_stats_total),
+            "failure_reason": "library filter removed all trim roots",
+            "failure_class": "library_filter_empty",
+            "library_filter_profile": library_filter_profile,
+            "stage_timings": stage_timings.to_jsonable(),
+        }
+    logger.info("[LibraryFilter] 阶段结束")
     stage_timings.stop(stage_timer)
 
     # 通过遍历文件系统补全：磁盘上存在但可能未被导入的文件
@@ -480,6 +561,14 @@ def run_trim_passes(
         break
 
     if success:
+        post_hdd_snapshot_dir = os.path.join(os.path.dirname(entry_script), ".autotrim_post_hdd_snapshot")
+        try:
+            _snapshot_library_state(library_paths, post_hdd_snapshot_dir)
+            logger.info("[DCE] post-HDD snapshot saved: %s", post_hdd_snapshot_dir)
+        except Exception as exc:
+            logger.warning("[DCE] failed to save post-HDD snapshot; DCE rollback unavailable: %s", exc)
+            post_hdd_snapshot_dir = ""
+
         logger.info("==== DCE (function-local) ====")
         stage_timer = stage_timings.start("pass1.DCE")
         run_function_dead_code_elimination(library_paths, logger)
@@ -494,16 +583,47 @@ def run_trim_passes(
                 "[Final Oracle] DCE may have broken correctness: %s",
                 final_detail.get("reason_snippet", "")[:500],
             )
-            success = False
-            final_attempt_meta["failure_reason"] = final_detail.get("reason_snippet", "final oracle failed")
-            final_attempt_meta["failure_class"] = "final_oracle_failed"
+            restored = False
+            if post_hdd_snapshot_dir:
+                try:
+                    restored = _restore_library_snapshot(post_hdd_snapshot_dir)
+                except Exception as exc:
+                    logger.warning("[DCE] failed to restore post-HDD snapshot: %s", exc)
+                    restored = False
+            if restored:
+                logger.warning("[DCE] rolled back DCE changes to post-HDD state; validating restored state.")
+                restore_ok, restore_detail = run_entry_script_oracle(entry_script)
+                oracle_stats_total["external_wait_seconds"] += float(
+                    restore_detail.get("external_wait_seconds", 0.0) or 0.0
+                )
+                if restore_ok:
+                    logger.info("[DCE] post-HDD rollback verified; keeping HDD result and skipping DCE changes.")
+                    final_attempt_meta["dce_rolled_back"] = True
+                    success = True
+                else:
+                    logger.warning(
+                        "[DCE] post-HDD rollback did not restore correctness: %s",
+                        restore_detail.get("reason_snippet", "")[:500],
+                    )
+                    success = False
+                    final_attempt_meta["failure_reason"] = restore_detail.get("reason_snippet", "post-HDD rollback failed")
+                    final_attempt_meta["failure_class"] = "post_hdd_rollback_failed"
+            else:
+                success = False
+                final_attempt_meta["failure_reason"] = final_detail.get("reason_snippet", "final oracle failed")
+                final_attempt_meta["failure_class"] = "final_oracle_failed"
         else:
             logger.info("[Final Oracle] correctness verified, .pyc regenerated")
+        if post_hdd_snapshot_dir:
+            try:
+                _cleanup_snapshot(post_hdd_snapshot_dir)
+            except Exception as exc:
+                logger.warning("[DCE] failed to cleanup post-HDD snapshot: %s", exc)
         stage_timings.stop(stage_timer)
 
     if not success:
         _restore_original_libraries(library_paths)
-        _cleanup_original_backups(library_paths)
+        _cleanup_original_backups(all_library_paths)
         strategy_profiles.append(strategy_profile)
         _write_strategy_profile()
         logger.error("Trimming failed or broke the script. Check logs.")
@@ -532,7 +652,7 @@ def run_trim_passes(
     last_hint = _compute_coverage_hint(covered_lines_map, library_paths)
 
     stage_timer = stage_timings.start("FinalBackupCleanup")
-    _cleanup_original_backups(library_paths)
+    _cleanup_original_backups(all_library_paths)
     stage_timings.stop(stage_timer)
     stage_timings.log_summary()
     _external_wait = float(oracle_stats_total.get("external_wait_seconds", 0.0) or 0.0)
@@ -547,6 +667,3 @@ def run_trim_passes(
         "trim_strategy_profiles": strategy_profiles,
         "stage_timings": stage_timings.to_jsonable(),
     }
-
-
-

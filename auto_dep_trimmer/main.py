@@ -19,6 +19,12 @@ from pipeline.trim import run_trim_passes
 logger = setup_logger()
 
 
+_SCOPE_EXCLUDED_TOP_LEVEL = frozenset({
+    "tests", "testing", "test", "bin", "Scripts",
+    "boto3", "botocore", "s3transfer", "urllib3",
+    "dateutil", "jmespath",
+})
+
 
 def _stdlib_names():
     names = set(getattr(sys, "stdlib_module_names", set()))
@@ -197,16 +203,55 @@ def _dist_names_for_imports(import_names):
     return sorted(seed)
 
 
+def _requirements_distribution_names(target_dir):
+    req_file = os.path.join(target_dir, "requirements.txt")
+    if not os.path.isfile(req_file):
+        return []
+
+    names = set()
+    try:
+        with open(req_file, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith((
+                    "-r ",
+                    "--requirement",
+                    "-c ",
+                    "--constraint",
+                    "--index-url",
+                    "--extra-index-url",
+                    "--find-links",
+                    "--trusted-host",
+                    "--no-index",
+                    "-f ",
+                )):
+                    continue
+                name = _dist_name_from_requirement(line)
+                if name:
+                    names.add(name)
+    except OSError as exc:
+        logger.warning("Failed to read requirements.txt for library discovery: %s", exc)
+        return []
+    result = sorted(names)
+    logger.info("Third-party distributions from requirements.txt: %s", result)
+    return result
+
+
 def _collect_library_paths_from_site_packages(target_dir):
     lambda_script = os.path.join(target_dir, "lambda.py")
     import_names = _top_level_imports_from_lambda(lambda_script)
-    seed_dist_names = _dist_names_for_imports(import_names)
+    import_seed_dist_names = _dist_names_for_imports(import_names)
+    requirements_seed_dist_names = _requirements_distribution_names(target_dir)
+    seed_dist_names = sorted(set(import_seed_dist_names) | set(requirements_seed_dist_names))
     dists = _expand_distribution_closure(seed_dist_names)
 
     copy_paths = set()
     trim_roots = set()
     dist_info_paths = set()
     site_roots = set()
+    excluded_lower = {name.lower() for name in _SCOPE_EXCLUDED_TOP_LEVEL}
     for dist in dists:
         base, roots, dist_infos = _top_levels_for_distribution(dist)
         if base:
@@ -215,6 +260,8 @@ def _collect_library_paths_from_site_packages(target_dir):
         copy_paths.update(dist_infos)
         dist_info_paths.update(dist_infos)
         for root in roots:
+            if os.path.basename(root).lower() in excluded_lower:
+                continue
             if os.path.isdir(root) or (os.path.isfile(root) and root.endswith((".py", ".so", ".pyd"))):
                 trim_roots.add(os.path.abspath(root))
 
@@ -222,6 +269,8 @@ def _collect_library_paths_from_site_packages(target_dir):
     manifest = {
         "mode": "site-packages",
         "lambda_imports": import_names,
+        "import_seed_distributions": import_seed_dist_names,
+        "requirements_seed_distributions": requirements_seed_dist_names,
         "seed_distributions": seed_dist_names,
         "distributions": sorted({dist.metadata.get("Name", "") for dist in dists if dist.metadata.get("Name")}),
         "site_roots": sorted(site_roots),
