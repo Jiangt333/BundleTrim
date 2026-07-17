@@ -294,31 +294,6 @@ def run_trim_passes(
     logger.info("[Usage] 阶段结束")
     stage_timings.stop(stage_timer)
 
-    logger.info("==== LibraryFilter ====")
-    logger.info("[LibraryFilter] 阶段开始")
-    stage_timer = stage_timings.start("pass1.LibraryFilter")
-    library_paths, library_filter_profile = apply_support_only_high_risk_filter(
-        library_paths,
-        target_usage,
-        lambda_script,
-        logger,
-    )
-    if not library_paths:
-        logger.error("[LibraryFilter] all trim roots were filtered out; aborting to avoid empty trim target.")
-        stage_timings.stop(stage_timer)
-        _cleanup_original_backups(all_library_paths)
-        return False, {
-            "pass_covered": last_covered,
-            "coverage_hint": {},
-            "oracle_stats": dict(oracle_stats_total),
-            "failure_reason": "library filter removed all trim roots",
-            "failure_class": "library_filter_empty",
-            "library_filter_profile": library_filter_profile,
-            "stage_timings": stage_timings.to_jsonable(),
-        }
-    logger.info("[LibraryFilter] 阶段结束")
-    stage_timings.stop(stage_timer)
-
     # 通过遍历文件系统补全：磁盘上存在但可能未被导入的文件
     logger.info("==== 补全 covered_lines_map ====")
     logger.info("[补全 covered_lines_map] 阶段开始")
@@ -357,6 +332,31 @@ def run_trim_passes(
     except Exception as e:
         logger.warning("[RiskAnalyzer] failed to write profile: %s", e)
     logger.info("[RiskAnalyzer] 阶段结束")
+    stage_timings.stop(stage_timer)
+
+    logger.info("==== LibraryFilter ====")
+    logger.info("[LibraryFilter] 阶段开始")
+    stage_timer = stage_timings.start("pass1.LibraryFilter")
+    library_paths, library_filter_profile = apply_support_only_high_risk_filter(
+        library_paths,
+        target_usage,
+        lambda_script,
+        logger,
+    )
+    if not library_paths:
+        logger.error("[LibraryFilter] all trim roots were filtered out; aborting to avoid empty trim target.")
+        stage_timings.stop(stage_timer)
+        _cleanup_original_backups(all_library_paths)
+        return False, {
+            "pass_covered": last_covered,
+            "coverage_hint": {},
+            "oracle_stats": dict(oracle_stats_total),
+            "failure_reason": "library filter removed all trim roots",
+            "failure_class": "library_filter_empty",
+            "library_filter_profile": library_filter_profile,
+            "stage_timings": stage_timings.to_jsonable(),
+        }
+    logger.info("[LibraryFilter] 阶段结束")
     stage_timings.stop(stage_timer)
 
     strategy_profile: Dict[str, Any] = {
