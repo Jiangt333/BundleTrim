@@ -14,8 +14,7 @@ from support.stage_marker import append_stage_marker_to_file, strip_markers, rea
 from core.symbol_graph import (
     collect_direct_module_attr_refs,
     collect_future_annotation_refs,
-    collect_module_aliases,
-    collect_module_alias_imports,
+    collect_scoped_alias_bindings,
 )
 from core.blocker_ids import (
     blocker_kind,
@@ -804,6 +803,28 @@ def build_name_dependents_from_symbol_graph(symbol_graph):
                             dependent_node,
                             "module-attr",
                         )
+
+        # Scoped module-alias attribute references cover class-body aliases,
+        # e.g. ``class A: import numpy as np; x = np.array(...)``.
+        for dependent_symbol, refs in sorted(getattr(info, "scoped_external_refs", {}).items()):
+            dependent_scope, dependent_name = _coerce_scoped_name(dependent_symbol)
+            dependent_node = _graph_symbol(mod_name, dependent_scope, dependent_name)
+            for provider_mod, provider_name in sorted(refs):
+                provider_nodes = _graph_nodes_for_name(
+                    provider_mod,
+                    scoped_by_module.get(provider_mod, {}),
+                    provider_name,
+                    module_attr_only=True,
+                )
+                for provider_node in provider_nodes:
+                    _add_name_dep_edge(
+                        dependents,
+                        edge_types,
+                        nodes,
+                        provider_node,
+                        dependent_node,
+                        "module-attr",
+                    )
 
         # Imported class member references, e.g. ``from shapes import Circle``
         # followed by ``Circle.area()`` in this module.
@@ -3905,11 +3926,7 @@ class HDDController:
         resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
             stmt, filepath, alias_name
         )
-        aliases = collect_module_aliases(
-            tree,
-            resolve_imported_module=resolve_imported_module,
-        )
-        alias_imports = collect_module_alias_imports(
+        alias_bindings = collect_scoped_alias_bindings(
             tree,
             resolve_imported_module=resolve_imported_module,
         )
@@ -3923,11 +3940,16 @@ class HDDController:
             stmt = all_stmts.get(sid)
             if stmt is None:
                 continue
-            refs = collect_direct_module_attr_refs(stmt, aliases, alias_imports, known_modules)
-            if not refs:
-                continue
             for symbol in symbols:
                 scope, name = _coerce_scoped_name(symbol)
+                refs = collect_direct_module_attr_refs(
+                    stmt,
+                    alias_bindings,
+                    known_modules,
+                    scope=scope,
+                )
+                if not refs:
+                    continue
                 refs_by_symbol.setdefault((scope or "", name), set()).update(refs)
         self._module_attr_ref_cache[cache_key] = refs_by_symbol
         return refs_by_symbol

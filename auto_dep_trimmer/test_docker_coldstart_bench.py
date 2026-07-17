@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 
+from scripts import docker_deploy
 from scripts import docker_coldstart_bench as bench
 
 
@@ -49,3 +50,30 @@ def test_invoke_and_collect_discards_function_error():
         "Payload": _Payload({"errorMessage": "boom"}),
     })
     assert bench.invoke_and_collect(client, "demo", {"x": 1}) is None
+
+
+def test_deploy_coldstart_benchmark_defaults_to_project_output_dir(tmp_path, monkeypatch):
+    app_dir = tmp_path / "demo"
+    app_dir.mkdir()
+    data_path = app_dir / "data.json"
+    data_path.write_text(json.dumps({"tests": [{"event": {"x": 1}}]}))
+    output_dir = tmp_path / "demo-trimmed-20260717-120000"
+    calls = []
+
+    def fake_run(cmd, check):
+        calls.append((cmd, check))
+
+    monkeypatch.setattr(docker_deploy.subprocess, "run", fake_run)
+
+    returned = docker_deploy.run_coldstart_benchmark(
+        function_name="demo-trimmed-20260717-120000",
+        app_dir=str(app_dir),
+        region="us-east-1",
+        iterations=100,
+        output_dir=str(output_dir),
+    )
+
+    assert returned == str(output_dir)
+    cmd = calls[0][0]
+    assert "--output-dir" in cmd
+    assert cmd[cmd.index("--output-dir") + 1] == str(output_dir)

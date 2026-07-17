@@ -1,6 +1,10 @@
 import ast
 
-from core.symbol_graph import _module_name_available, collect_direct_module_attr_refs
+from core.symbol_graph import (
+    AliasBinding,
+    _module_name_available,
+    collect_direct_module_attr_refs,
+)
 
 
 def test_module_name_available_is_purely_static():
@@ -13,8 +17,12 @@ def test_collect_direct_module_attr_refs_avoids_runtime_module_probe():
     node = ast.parse("import pkg as p\np.x.y.attr\n")
     refs = collect_direct_module_attr_refs(
         node,
-        module_aliases={"p": "pkg"},
-        module_alias_imports={"p": {"pkg", "pkg.x", "pkg.x.y"}},
+        alias_bindings={
+            ("", "p"): AliasBinding(
+                primary="pkg",
+                imported={"pkg", "pkg.x", "pkg.x.y"},
+            ),
+        },
         known_modules={"pkg", "pkg.x", "pkg.x.y"},
     )
     assert ("pkg.x.y", "attr") in refs

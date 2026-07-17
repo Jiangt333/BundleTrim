@@ -1046,7 +1046,7 @@ def run_coldstart_benchmark(
         raise FileNotFoundError(f"冷启动测试用例不存在: {data_path}")
 
     if output_dir is None:
-        output_dir = os.path.join(TOOL_DIR, "test_log")
+        output_dir = app_dir
 
     cmd = [
         sys.executable,
@@ -1108,7 +1108,7 @@ def main():
     parser.add_argument("--coldstart-data", default=None,
                         help="部署后冷启动 benchmark 使用的 data.json 路径 (default: 应用目录/data.json)")
     parser.add_argument("--coldstart-output-dir", default=None,
-                        help="部署后冷启动 benchmark 结果输出目录 (default: 当前工具目录/test_log)")
+                        help="部署后冷启动 benchmark 结果输出目录 (default: 本次部署输出目录)")
 
     args = parser.parse_args()
 
@@ -1241,7 +1241,7 @@ def main():
                 region=args.region,
                 iterations=args.coldstart_iterations,
                 data_path=args.coldstart_data,
-                output_dir=args.coldstart_output_dir,
+                output_dir=args.coldstart_output_dir or output_dir,
             )
 
         if (not args.skip_trim) and (not args.skip_local_copy) and trim_container_name:

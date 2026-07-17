@@ -6,7 +6,7 @@ from core.hdd import HDDController, _filter_all_strings, build_unified_name_depe
 from core.symbol_graph import (
     LibrarySymbolGraph,
     collect_direct_module_attr_refs,
-    collect_module_aliases,
+    collect_scoped_alias_bindings,
 )
 
 
@@ -60,8 +60,9 @@ def shadowed(np):
     return np.asarray(data)
 """
     )
-    aliases = collect_module_aliases(tree)
-    assert aliases == {"np": "numpy"}
+    aliases = collect_scoped_alias_bindings(tree)
+    assert aliases[("", "np")].primary == "numpy"
+    assert aliases[("", "np")].imported == {"numpy"}
 
     records = {node.name: node for node in tree.body if hasattr(node, "name")}
     version_assign = tree.body[1]
@@ -98,13 +99,13 @@ def shadowed(com):
             "function": "pandas.compat.numpy.function",
         }.get(alias_name)
 
-    aliases = collect_module_aliases(
+    aliases = collect_scoped_alias_bindings(
         tree, resolve_imported_module=resolve_imported_module
     )
-    assert aliases == {
-        "com": "pandas.core.common",
-        "nv": "pandas.compat.numpy.function",
-    }
+    assert aliases[("", "com")].primary == "pandas.core.common"
+    assert aliases[("", "com")].imported == {"pandas.core.common"}
+    assert aliases[("", "nv")].primary == "pandas.compat.numpy.function"
+    assert aliases[("", "nv")].imported == {"pandas.compat.numpy.function"}
 
     records = {node.name: node for node in tree.body if hasattr(node, "name")}
     assert collect_direct_module_attr_refs(records["build"], aliases) == {
@@ -112,6 +113,56 @@ def shadowed(com):
         ("pandas.compat.numpy.function", "validate_func"),
     }
     assert collect_direct_module_attr_refs(records["shadowed"], aliases) == set()
+
+
+def test_scoped_alias_bindings_resolve_class_body_alias():
+    tree = ast.parse(
+        """
+class A:
+    import numpy as np
+    x = np.array([1])
+"""
+    )
+    aliases = collect_scoped_alias_bindings(tree)
+    assert aliases[("A", "np")].primary == "numpy"
+    assert aliases[("A", "np")].imported == {"numpy"}
+    assert collect_direct_module_attr_refs(tree.body[0], aliases) == {
+        ("numpy", "array")
+    }
+
+
+def test_scoped_alias_bindings_prefer_inner_class_alias_over_module_alias():
+    tree = ast.parse(
+        """
+import pandas as np
+
+class A:
+    import numpy as np
+    x = np.array([1])
+"""
+    )
+    aliases = collect_scoped_alias_bindings(tree)
+    assert aliases[("", "np")].primary == "pandas"
+    assert aliases[("A", "np")].primary == "numpy"
+    assert collect_direct_module_attr_refs(tree.body[1], aliases) == {
+        ("numpy", "array")
+    }
+
+
+def test_scoped_alias_bindings_resolve_nested_class_alias():
+    tree = ast.parse(
+        """
+class A:
+    class B:
+        import scipy as sp
+        x = sp.linalg
+"""
+    )
+    aliases = collect_scoped_alias_bindings(tree)
+    assert aliases[("A.B", "sp")].primary == "scipy"
+    assert collect_direct_module_attr_refs(tree.body[0], aliases) == {
+        ("scipy", "linalg")
+    }
 
 
 def test_symbol_graph_adds_module_attribute_dependents(tmp_path):
@@ -155,7 +206,8 @@ class Wrapper:
     assert info.symbols["convert"].external_refs == {
         ("provider", "asarray")
     }
-    assert info.symbols["Wrapper"].external_refs == {
+    assert info.symbols["Wrapper"].external_refs == set()
+    assert info.scoped_external_refs[("Wrapper", "convert")] == {
         ("provider", "asarray")
     }
 
@@ -164,6 +216,9 @@ class Wrapper:
         ("provider", "", "__version__")
     ]
     assert ("consumer", "", "convert") in dependents[("provider", "", "asarray")]
+    assert ("consumer", "Wrapper", "convert") in dependents[
+        ("provider", "", "asarray")
+    ]
     assert edge_types[
         (("provider", "", "__version__"), ("consumer", "", "provider_version"))
     ] == {"module-attr"}
@@ -206,26 +261,25 @@ class Series:
 
     graph = LibrarySymbolGraph([str(pandas)], covered_lines_map={}, target_usage={})
     info = graph.module_infos["pandas.core.series"]
-    assert info.module_aliases == {
-        "com": "pandas.core.common",
-        "nv": "pandas.compat.numpy.function",
-    }
-    assert info.symbols["Series"].external_refs == {
+    assert info.alias_bindings[("", "com")].primary == "pandas.core.common"
+    assert info.alias_bindings[("", "nv")].primary == "pandas.compat.numpy.function"
+    assert info.symbols["Series"].external_refs == set()
+    assert info.scoped_external_refs[("Series", "__init__")] == {
         ("pandas.core.common", "require_length_match"),
         ("pandas.compat.numpy.function", "validate_func"),
     }
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
-    assert ("pandas.core.series", "", "Series") in dependents[
+    assert ("pandas.core.series", "Series", "__init__") in dependents[
         ("pandas.core.common", "", "require_length_match")
     ]
-    assert ("pandas.core.series", "", "Series") in dependents[
+    assert ("pandas.core.series", "Series", "__init__") in dependents[
         ("pandas.compat.numpy.function", "", "validate_func")
     ]
     assert edge_types[
         (
             ("pandas.core.common", "", "require_length_match"),
-            ("pandas.core.series", "", "Series"),
+            ("pandas.core.series", "Series", "__init__"),
         )
     ] == {"module-attr"}
 
@@ -513,12 +567,13 @@ class Series:
             "AttributeError: module pandas.core.common has no attribute require_length_match",
         )
 
-        assert blockers == {"<dep>:pandas.core.series.Series"}
+        assert blockers == {"<dep>:pandas.core.series:Series.__init__"}
         assert ctrl._module_attr_edge_alive(
             "pandas.core.common",
             "require_length_match",
             "pandas.core.series",
-            "Series",
+            "__init__",
+            dependent_scope="Series",
         )
 
         _write(
@@ -534,7 +589,8 @@ class Series:
             "pandas.core.common",
             "require_length_match",
             "pandas.core.series",
-            "Series",
+            "__init__",
+            dependent_scope="Series",
         )
     finally:
         ctrl.cleanup()

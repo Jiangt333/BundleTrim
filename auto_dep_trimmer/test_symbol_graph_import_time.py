@@ -601,8 +601,8 @@ y = os.path.join('/tmp', 'file')
 
     assert info.providers["os"].kind == "import_module"
     assert info.providers["os"].module_name == "os"
-    assert info.module_aliases == {"os": "os"}
-    assert "os.path" in info.module_alias_imports["os"]
+    assert info.alias_bindings[("", "os")].primary == "os"
+    assert "os.path" in info.alias_bindings[("", "os")].imported
     assert info.symbols["y"].external_refs == {("os.path", "join")}
 
     dependents, edge_types, _nodes = build_unified_name_dependents(graph)
@@ -645,7 +645,7 @@ msg = email.mime.text.MIMEText('hello')
 
     assert info.providers["email"].kind == "import_module"
     assert info.providers["email"].module_name == "email"
-    assert "email.mime" in info.module_alias_imports["email"]
+    assert "email.mime" in info.alias_bindings[("", "email")].imported
     assert info.symbols["msg"].external_refs == {("email.mime.text", "MIMEText")}
 
 

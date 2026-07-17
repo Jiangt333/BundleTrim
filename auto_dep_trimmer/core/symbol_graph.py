@@ -23,6 +23,12 @@ class SymbolRecord:
 
 
 @dataclass
+class AliasBinding:
+    primary: str
+    imported: set[str] = field(default_factory=set)
+
+
+@dataclass
 class ModuleInfo:
     module_name: str
     filepath: str
@@ -33,65 +39,89 @@ class ModuleInfo:
     all_exports: set[str] | None = None
     all_exports_exact: bool = True
     covered_stmt_scoped_refs: set[tuple[str, str]] = field(default_factory=set)
-    module_aliases: dict[str, str] = field(default_factory=dict)
-    module_alias_imports: dict[str, set[str]] = field(default_factory=dict)
+    alias_bindings: dict[tuple[str, str], AliasBinding] = field(default_factory=dict)
     annotation_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
     class_members: dict[str, set[str]] = field(default_factory=dict)
     scoped_symbol_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
+    scoped_external_refs: dict[tuple[str, str], set[tuple[str, str]]] = field(default_factory=dict)
     cross_imports: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
 
 
-def collect_module_aliases(tree, resolve_imported_module=None):
-    """Return aliases that are statically known to reference imported modules.
+def _scope_prefixes(scope):
+    parts = [part for part in (scope or "").split(".") if part]
+    for idx in range(len(parts), -1, -1):
+        yield ".".join(parts[:idx])
 
-    Direct imports are always module aliases. For ``from X import y as z``, the
-    caller must prove that ``X.y`` is a module before we treat ``z`` as one;
-    otherwise regular objects such as ``from pandas import DataFrame`` would be
-    misclassified.
+
+def _alias_key(scope, name):
+    return (scope or "", name)
+
+
+def _merge_alias_binding(bindings, scope, local_name, primary, imported):
+    key = _alias_key(scope, local_name)
+    imported = set(imported or set())
+    if primary:
+        imported.add(primary)
+    existing = bindings.get(key)
+    if existing is None:
+        bindings[key] = AliasBinding(primary=primary, imported=imported)
+        return
+    if not existing.primary and primary:
+        existing.primary = primary
+    existing.imported.update(imported)
+
+
+def collect_scoped_alias_bindings(tree, resolve_imported_module=None):
+    """Return scope-aware import alias bindings for import-time scopes.
+
+    A single table stores both the old one-to-one alias target (`primary`) and
+    the old one-to-many imported-module set (`imported`). Top-level aliases use
+    scope="" and class-body aliases use their full class scope label.
     """
-    aliases = {}
-    for node in _iter_module_binding_stmts(getattr(tree, "body", [])):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    aliases[alias.asname] = alias.name
-                else:
-                    root = alias.name.split(".", 1)[0]
-                    aliases[root] = root
-            continue
+    bindings = {}
 
-        if not isinstance(node, ast.ImportFrom) or resolve_imported_module is None:
-            continue
-        for alias in node.names:
-            if alias.name == "*":
-                continue
-            imported_module = resolve_imported_module(node, alias.name)
-            if imported_module:
-                aliases[alias.asname or alias.name] = imported_module
-    return aliases
+    def collect(stmt_list, scope_parts=()):
+        scope = _scope_label(scope_parts)
+        for node in stmt_list:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        local_name = alias.asname
+                        primary = alias.name
+                        imported = {alias.name}
+                    else:
+                        local_name = alias.name.split(".", 1)[0]
+                        primary = local_name
+                        imported = {alias.name, local_name}
+                    _merge_alias_binding(bindings, scope, local_name, primary, imported)
+            elif isinstance(node, ast.ImportFrom) and resolve_imported_module is not None:
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    imported_module = resolve_imported_module(node, alias.name)
+                    if imported_module:
+                        _merge_alias_binding(
+                            bindings,
+                            scope,
+                            alias.asname or alias.name,
+                            imported_module,
+                            {imported_module},
+                        )
+
+            for child_list in _import_executing_child_lists(node):
+                child_parts = scope_parts + (node.name,) if isinstance(node, ast.ClassDef) and child_list is node.body else scope_parts
+                collect(child_list, child_parts)
+
+    collect(getattr(tree, "body", []))
+    return bindings
 
 
-def collect_module_alias_imports(tree, resolve_imported_module=None):
-    """Return local module aliases to the full module names proven imported."""
-    imports = {}
-    for node in _iter_module_binding_stmts(getattr(tree, "body", [])):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                local_name = alias.asname or alias.name.split(".", 1)[0]
-                imports.setdefault(local_name, set()).add(alias.name)
-                if not alias.asname:
-                    imports[local_name].add(alias.name.split(".", 1)[0])
-            continue
-
-        if not isinstance(node, ast.ImportFrom) or resolve_imported_module is None:
-            continue
-        for alias in node.names:
-            if alias.name == "*":
-                continue
-            imported_module = resolve_imported_module(node, alias.name)
-            if imported_module:
-                imports.setdefault(alias.asname or alias.name, set()).add(imported_module)
-    return imports
+def lookup_alias_binding(scope, alias, alias_bindings):
+    for candidate_scope in _scope_prefixes(scope):
+        binding = (alias_bindings or {}).get(_alias_key(candidate_scope, alias))
+        if binding:
+            return binding
+    return None
 
 
 def _function_local_bindings(node):
@@ -165,79 +195,90 @@ def _module_name_available(module_name, known_modules=None, imported_modules=Non
     return False
 
 
-def _resolve_module_attr_chain(base_name, attrs, aliases, alias_imports=None, known_modules=None):
-    if base_name not in aliases or not attrs:
+def _resolve_module_attr_chain(base_name, attrs, alias_bindings, scope="", known_modules=None):
+    if not base_name or not attrs:
         return None
-    base_module = aliases[base_name]
-    imported_modules = set((alias_imports or {}).get(base_name, set()))
-    imported_modules.add(base_module)
+    binding = lookup_alias_binding(scope, base_name, alias_bindings)
+    if not binding or not binding.primary:
+        return None
+    base_module = binding.primary
 
     if len(attrs) == 1:
         return base_module, attrs[0]
     return ".".join([base_module] + attrs[:-1]), attrs[-1]
 
 
-def collect_direct_module_attr_refs(node, module_aliases, module_alias_imports=None, known_modules=None):
+def collect_direct_module_attr_refs(node, alias_bindings, known_modules=None, scope=""):
     """Collect proven module_alias[.submodule...].attr references from an AST node."""
 
     refs = set()
 
-    def visit(child, aliases, alias_imports):
+    def visit_function_header(child, current_scope, hidden_aliases):
+        for decorator in child.decorator_list:
+            visit(decorator, current_scope, hidden_aliases)
+        for default in list(child.args.defaults) + [
+            item for item in child.args.kw_defaults if item is not None
+        ]:
+            visit(default, current_scope, hidden_aliases)
+        if child.returns is not None:
+            visit(child.returns, current_scope, hidden_aliases)
+        for arg in (
+            list(child.args.posonlyargs)
+            + list(child.args.args)
+            + list(child.args.kwonlyargs)
+        ):
+            if arg.annotation is not None:
+                visit(arg.annotation, current_scope, hidden_aliases)
+
+    def visit(child, current_scope, hidden_aliases):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # Decorators/defaults/annotations execute in the enclosing scope.
-            for decorator in child.decorator_list:
-                visit(decorator, aliases, alias_imports)
-            for default in list(child.args.defaults) + [
-                item for item in child.args.kw_defaults if item is not None
-            ]:
-                visit(default, aliases, alias_imports)
-            if child.returns is not None:
-                visit(child.returns, aliases, alias_imports)
-            for arg in (
-                list(child.args.posonlyargs)
-                + list(child.args.args)
-                + list(child.args.kwonlyargs)
-            ):
-                if arg.annotation is not None:
-                    visit(arg.annotation, aliases, alias_imports)
+            visit_function_header(child, current_scope, hidden_aliases)
 
             local_bindings = _function_local_bindings(child)
-            body_aliases = {
-                name: module
-                for name, module in aliases.items()
-                if name not in local_bindings
-            }
             for stmt in child.body:
-                visit(stmt, body_aliases, alias_imports)
+                visit(stmt, current_scope, hidden_aliases | local_bindings)
+            return
+
+        if isinstance(child, ast.ClassDef):
+            class_scope = f"{current_scope}.{child.name}" if current_scope else child.name
+            for decorator in child.decorator_list:
+                visit(decorator, current_scope, hidden_aliases)
+            for base in child.bases:
+                visit(base, current_scope, hidden_aliases)
+            for keyword in child.keywords:
+                visit(keyword, current_scope, hidden_aliases)
+            for stmt in child.body:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    visit_function_header(stmt, class_scope, set())
+                    continue
+                visit(stmt, class_scope, set())
             return
 
         if isinstance(child, ast.Lambda):
             local_names = {arg.arg for arg in child.args.args}
-            lambda_aliases = {
-                name: module
-                for name, module in aliases.items()
-                if name not in local_names
-            }
-            visit(child.body, lambda_aliases, alias_imports)
+            visit(child.body, current_scope, hidden_aliases | local_names)
             return
 
         if isinstance(child, ast.Attribute):
             base_name, attrs = _attribute_chain(child)
-            resolved = _resolve_module_attr_chain(
-                base_name,
-                attrs,
-                aliases,
-                alias_imports,
-                known_modules,
-            )
+            resolved = None
+            if base_name not in hidden_aliases:
+                resolved = _resolve_module_attr_chain(
+                    base_name,
+                    attrs,
+                    alias_bindings,
+                    current_scope,
+                    known_modules,
+                )
             if resolved:
                 refs.add(resolved)
                 return
 
         for grandchild in ast.iter_child_nodes(child):
-            visit(grandchild, aliases, alias_imports)
+            visit(grandchild, current_scope, hidden_aliases)
 
-    visit(node, dict(module_aliases), dict(module_alias_imports or {}))
+    visit(node, scope or "", set())
     return refs
 
 
@@ -469,6 +510,32 @@ def _build_scoped_def_use(tree):
                 if defined_symbol[1] and defined_symbol[1] != "*":
                     symbol_refs.setdefault(defined_symbol, set()).add(dependency_symbol)
     return def_names, use_stmts, refs_by_sid, symbol_refs
+
+
+def collect_scoped_external_refs(tree, alias_bindings, known_modules=None):
+    """Collect module-attribute refs for every import-time scoped definition."""
+    refs_by_symbol = {}
+
+    def collect(stmt_list, scope_parts=()):
+        scope = _scope_label(scope_parts)
+        for stmt in stmt_list:
+            raw_names = _names_defined_by_scoped_stmt(stmt)
+            if raw_names:
+                refs = collect_direct_module_attr_refs(
+                    stmt,
+                    alias_bindings,
+                    known_modules,
+                    scope=scope,
+                )
+                if refs:
+                    for name in raw_names:
+                        refs_by_symbol.setdefault((scope, name), set()).update(refs)
+            for child_list in _import_executing_child_lists(stmt):
+                child_parts = scope_parts + (stmt.name,) if isinstance(stmt, ast.ClassDef) and child_list is stmt.body else scope_parts
+                collect(child_list, child_parts)
+
+    collect(getattr(tree, "body", []))
+    return refs_by_symbol
 
 
 def _names_defined_by_target(target):
@@ -826,13 +893,8 @@ class LibrarySymbolGraph:
         resolve_imported_module = lambda stmt, alias_name: self._resolve_imported_module_alias(
             module_name, filepath, stmt, alias_name
         )
-        # 收集模块别名
-        info.module_aliases = collect_module_aliases(
-            tree,
-            resolve_imported_module=resolve_imported_module,
-        )
-        # 收集模块别名对应的完整导入名
-        info.module_alias_imports = collect_module_alias_imports(
+        # 收集作用域感知的导入别名；顶层 scope=""，类体使用完整类作用域。
+        info.alias_bindings = collect_scoped_alias_bindings(
             tree,
             resolve_imported_module=resolve_imported_module,
         )
@@ -843,12 +905,32 @@ class LibrarySymbolGraph:
         # 构建作用域内的定义-使用关系
         _def_names, _use_stmts, refs_by_sid, scoped_symbol_refs = _build_scoped_def_use(tree)
         info.scoped_symbol_refs = scoped_symbol_refs
+        info.scoped_external_refs = collect_scoped_external_refs(
+            tree,
+            info.alias_bindings,
+            self.known_modules,
+        )
 
         is_package = os.path.basename(filepath) == "__init__.py"
         covered_lines = self.covered_lines_map.get(filepath, set())
 
         def scoped_refs_for(node):
             return set(refs_by_sid.get(id(node), set()))
+
+        def stmt_scope(node):
+            for sid, stmt in _def_names.items():
+                if sid == id(node) and stmt:
+                    return next(iter(stmt))[0]
+            return ""
+
+        def external_refs_for(node, value_node=None):
+            target = value_node if value_node is not None else node
+            return collect_direct_module_attr_refs(
+                target,
+                info.alias_bindings,
+                self.known_modules,
+                scope=stmt_scope(node),
+            )
         
         # 遍历模块顶层的每个语句，建立 SymbolRecord
         for node in _iter_module_binding_stmts(tree.body):
@@ -862,7 +944,7 @@ class LibrarySymbolGraph:
                     name=node.name,
                     node=node,
                     scoped_refs=scoped_refs_for(node),
-                    external_refs=collect_direct_module_attr_refs(node, info.module_aliases, info.module_alias_imports, self.known_modules),
+                    external_refs=external_refs_for(node),
                     lines=node_lines,
                     provider=provider,
                 )
@@ -887,7 +969,7 @@ class LibrarySymbolGraph:
                         name=name,
                         node=node,
                         scoped_refs=scoped_refs_for(node),
-                        external_refs=collect_direct_module_attr_refs(node.value, info.module_aliases, info.module_alias_imports, self.known_modules),
+                        external_refs=external_refs_for(node, node.value),
                         lines=node_lines,
                         provider=provider,
                     )
@@ -908,7 +990,7 @@ class LibrarySymbolGraph:
                     node=node,
                     scoped_refs=scoped_refs,
                     external_refs=(
-                        collect_direct_module_attr_refs(node.value, info.module_aliases, info.module_alias_imports, self.known_modules)
+                        external_refs_for(node, node.value)
                         if node.value is not None
                         else set()
                     ),
@@ -1115,6 +1197,19 @@ class LibrarySymbolGraph:
 
             for ref_scope, ref_name in sorted(info.scoped_symbol_refs.get((scope or "", symbol_name), set())):
                 enqueue(self._resolve_graph_ref(module_name, ref_scope, ref_name))
+
+            binding = lookup_alias_binding(scope or "", symbol_name, info.alias_bindings)
+            if binding and binding.primary in self.module_infos:
+                module_target = self.module_infos[binding.primary]
+                for exported_name in sorted(self.export_names(module_target.module_name)):
+                    resolved = self.resolve_symbol(module_target.module_name, exported_name)
+                    target_mod, target_name = resolved or (module_target.module_name, exported_name)
+                    enqueue(_graph_symbol(target_mod, "", target_name))
+
+            for provider_mod, provider_name in sorted(
+                info.scoped_external_refs.get((scope or "", symbol_name), set())
+            ):
+                enqueue(_graph_symbol(provider_mod, "", provider_name))
 
             if record:
                 for provider_mod, provider_name in sorted(getattr(record, "external_refs", set())):
