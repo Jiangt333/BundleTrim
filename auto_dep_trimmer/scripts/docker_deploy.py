@@ -53,6 +53,8 @@ OS_DEPS_BY_APP = {
     "ffmpeg": "install -m 755 /var/task/ffmpeg/ffmpeg /usr/local/bin/ffmpeg && install -m 755 /var/task/ffmpeg/ffprobe /usr/local/bin/ffprobe",
     "dna-visualization": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel tcl-devel tk-devel",
     "skimage": "yum install -y gcc gcc-c++ zlib-devel libjpeg-turbo-devel freetype-devel lcms2-devel libwebp-devel openjpeg2-devel libtiff-devel",
+    "qiskit-nature": "pip install --only-binary=:all: 'h5py==3.11.0'",
+    "tensorflow": "pip install --only-binary=:all: 'numpy==1.26.4' 'h5py==3.11.0' 'optree==0.11.0'",
 }
 
 
@@ -396,7 +398,7 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     # 其余都是 pip 安装的包或瘦身中间产物，Docker 内会重新安装
     _keep_patterns = {
         "lambda.py", "lambda_function.py",
-        "data.json", "requirements.txt",
+        "data.json", "requirements.txt", "settings.ini",
         "install.py",
         "model.joblib",                 # scikit 模型文件
         "model.txt",                    # lightgbm 模型文件

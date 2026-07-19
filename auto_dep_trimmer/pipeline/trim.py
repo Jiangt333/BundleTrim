@@ -501,7 +501,9 @@ def run_trim_passes(
         last_hdd_error = hdd.get_last_oracle_error()
         fail_meta = hdd.get_last_failure_metadata()
         stmt_type_stats = hdd.get_stmt_type_stats()
+        library_timing_stats = hdd.get_library_timing_stats()
         logger.info(hdd.dump_stmt_type_report())
+        logger.info(hdd.dump_library_timing_report())
         try:
             import json as _json
             stmt_stats_path = os.path.join(os.path.dirname(entry_script), "hdd_stmt_type_stats.json")
@@ -510,6 +512,14 @@ def run_trim_passes(
             logger.info(f"[HDD] Statement-type stats written to {stmt_stats_path}")
         except Exception as _e:
             logger.warning(f"[HDD] Failed to write stmt_type_stats.json: {_e}")
+        try:
+            import json as _json
+            timing_stats_path = os.path.join(os.path.dirname(entry_script), "hdd_library_time_stats.json")
+            with open(timing_stats_path, "w", encoding="utf-8") as _f:
+                _json.dump(library_timing_stats, _f, indent=2, ensure_ascii=False, sort_keys=True)
+            logger.info(f"[HDD] Per-library timing stats written to {timing_stats_path}")
+        except Exception as _e:
+            logger.warning(f"[HDD] Failed to write hdd_library_time_stats.json: {_e}")
         for k in oracle_stats_total:
             if k == "external_wait_seconds":
                 oracle_stats_total[k] += float(st.get(k, 0.0) or 0.0)

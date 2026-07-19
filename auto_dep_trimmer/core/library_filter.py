@@ -11,6 +11,7 @@ from core.risk_analyzer import _StaticRiskVisitor
 
 
 TOOLING_ROOTS = {"_distutils_hack", "pkg_resources", "setuptools"}
+PROTECTED_SINGLE_FILE_ROOTS = {"six.py"}
 DIST_IMPORT_ALIASES = {
     "beautifulsoup4": {"bs4"},
     "opencv_python": {"cv2"},
@@ -57,6 +58,7 @@ class RootFilterMetrics:
     is_libs: bool = False
     is_binary_file: bool = False
     is_tooling: bool = False
+    is_protected_single_file: bool = False
     max_module_risk: int = 0
     max_module_risk_module: str = ""
     dynamic_import_count: int = 0
@@ -114,6 +116,17 @@ def load_manifest_requirement_distributions(target_dir: str) -> set[str]:
         return set()
     names = data.get("requirements_seed_distributions") or []
     return {_normalize_dist_name(str(item)) for item in names if str(item)}
+
+
+def load_manifest_library_allowlist(target_dir: str) -> set[str]:
+    manifest_path = os.path.join(target_dir, "autotrim_library_manifest.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return set()
+    names = data.get("library_allowlist") or []
+    return {str(item).strip().lower() for item in names if str(item).strip()}
 
 
 def _normalize_dist_name(name: str) -> str:
@@ -209,6 +222,7 @@ def collect_root_filter_metrics(
             is_libs=root_name.endswith(".libs"),
             is_binary_file=os.path.isfile(root) and root.endswith(NATIVE_SUFFIXES),
             is_tooling=root_name in TOOLING_ROOTS,
+            is_protected_single_file=os.path.isfile(root) and os.path.basename(root) in PROTECTED_SINGLE_FILE_ROOTS,
         )
         for filepath in _iter_root_files(root):
             if filepath.endswith(".py"):
@@ -271,6 +285,8 @@ def _classify_root(item: RootFilterMetrics) -> None:
         item.strong_risk_reasons.append("binary_extension_file")
     if item.is_tooling:
         item.strong_risk_reasons.append("startup_packaging_tooling")
+    if item.is_protected_single_file:
+        item.strong_risk_reasons.append("protected_single_file_root")
 
     # Rule 1: one extremely risky module in a support-only root is enough.
     # This catches compatibility/dynamic modules whose behavior is mostly
@@ -313,7 +329,7 @@ def _classify_root(item: RootFilterMetrics) -> None:
         )
 
     item.high_risk = bool(item.strong_risk_reasons or item.scored_risk_reasons)
-    item.skip_trim = bool(item.support_only and item.high_risk)
+    item.skip_trim = bool(item.is_protected_single_file or (item.support_only and item.high_risk))
     if item.skip_trim:
         item.decision_reasons.extend(item.strong_risk_reasons)
         item.decision_reasons.extend(item.scored_risk_reasons)
@@ -328,6 +344,7 @@ def apply_support_only_high_risk_filter(
     target_dir = os.path.dirname(os.path.abspath(lambda_script))
     lambda_import_roots = load_manifest_lambda_imports(target_dir) or read_lambda_import_roots(lambda_script)
     requirement_dist_names = load_manifest_requirement_distributions(target_dir)
+    library_allowlist = load_manifest_library_allowlist(target_dir)
     requirement_declared_roots = _root_names_for_distributions(requirement_dist_names)
     metrics = collect_root_filter_metrics(
         library_paths,
@@ -335,13 +352,17 @@ def apply_support_only_high_risk_filter(
         lambda_import_roots,
         requirement_declared_roots=requirement_declared_roots,
     )
-    excluded = [m for m in metrics if m.skip_trim]
+    excluded = [
+        m for m in metrics
+        if m.skip_trim and (m.is_protected_single_file or m.root_name.lower() not in library_allowlist)
+    ]
     excluded_roots = {m.root for m in excluded}
     filtered = [os.path.abspath(p) for p in library_paths if os.path.abspath(p) not in excluded_roots]
     profile = {
         "lambda_import_roots": sorted(lambda_import_roots),
         "requirement_distributions": sorted(requirement_dist_names),
         "requirement_declared_roots": sorted(requirement_declared_roots),
+        "library_allowlist": sorted(library_allowlist),
         "library_paths_before_filter": [os.path.abspath(p) for p in library_paths],
         "library_paths_after_filter": filtered,
         "excluded_trim_roots": [asdict(m) for m in excluded],

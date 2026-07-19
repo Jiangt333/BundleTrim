@@ -266,6 +266,25 @@ def _collect_library_paths_from_site_packages(target_dir):
                 trim_roots.add(os.path.abspath(root))
 
     library_paths = sorted(trim_roots)
+    allowlist_raw = (os.environ.get("AUTO_TRIMMER_LIBRARY_ALLOWLIST") or "").strip()
+    library_allowlist = {
+        item.strip().lower()
+        for item in allowlist_raw.split(",")
+        if item.strip()
+    }
+    if library_allowlist:
+        before_allowlist = list(library_paths)
+        library_paths = [
+            path for path in library_paths
+            if os.path.basename(path).lower() in library_allowlist
+        ]
+        logger.info(
+            "Applied AUTO_TRIMMER_LIBRARY_ALLOWLIST=%s: trim roots before=%d after=%d selected=%s",
+            sorted(library_allowlist),
+            len(before_allowlist),
+            len(library_paths),
+            library_paths,
+        )
     manifest = {
         "mode": "site-packages",
         "lambda_imports": import_names,
@@ -274,6 +293,7 @@ def _collect_library_paths_from_site_packages(target_dir):
         "seed_distributions": seed_dist_names,
         "distributions": sorted({dist.metadata.get("Name", "") for dist in dists if dist.metadata.get("Name")}),
         "site_roots": sorted(site_roots),
+        "library_allowlist": sorted(library_allowlist),
         "library_paths": library_paths,
         "copy_paths": sorted(os.path.abspath(p) for p in copy_paths),
         "dist_info_paths": sorted(os.path.abspath(p) for p in dist_info_paths),

@@ -110,3 +110,57 @@ def test_requirement_declared_root_is_not_support_only(tmp_path):
     assert profile["root_metrics"][0]["support_only"] is False
     assert profile["root_metrics"][0]["high_risk"] is True
     assert profile["root_metrics"][0]["skip_trim"] is False
+
+
+def test_top_level_six_py_is_filtered(tmp_path):
+    target = tmp_path / "case"
+    target.mkdir()
+    _write(target / "lambda.py", "import six\n")
+    six = target / "site-packages" / "six.py"
+    _write(six, "string_types = (str,)\n")
+    manifest = {
+        "lambda_imports": ["six"],
+        "library_paths": [str(six)],
+        "copy_paths": [str(six)],
+    }
+    (target / "autotrim_library_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    filtered, profile = apply_support_only_high_risk_filter(
+        [str(six)],
+        {"six": {"string_types"}},
+        str(target / "lambda.py"),
+    )
+
+    assert filtered == []
+    assert profile["excluded_trim_roots"][0]["root_name"] == "six"
+    assert profile["excluded_trim_roots"][0]["is_protected_single_file"] is True
+    assert profile["excluded_trim_roots"][0]["decision_reasons"] == ["protected_single_file_root"]
+
+
+def test_library_allowlist_keeps_support_only_high_risk_root(tmp_path):
+    target = tmp_path / "case"
+    target.mkdir()
+    _write(target / "lambda.py", "import joblib\n")
+    numpy = target / "site-packages" / "numpy"
+    _write(numpy / "__init__.py", "import importlib\nx = importlib.import_module('math')\n")
+    for idx in range(10):
+        _write(numpy / f"_native{idx}.cpython-310-x86_64-linux-gnu.so", "")
+    manifest = {
+        "lambda_imports": ["joblib"],
+        "library_allowlist": ["numpy"],
+        "library_paths": [str(numpy)],
+        "copy_paths": [str(numpy)],
+    }
+    (target / "autotrim_library_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    filtered, profile = apply_support_only_high_risk_filter(
+        [str(numpy)],
+        {"numpy": set()},
+        str(target / "lambda.py"),
+    )
+
+    assert filtered == [os.path.abspath(numpy)]
+    assert profile["library_allowlist"] == ["numpy"]
+    assert profile["root_metrics"][0]["support_only"] is True
+    assert profile["root_metrics"][0]["skip_trim"] is True
+    assert profile["excluded_trim_roots"] == []

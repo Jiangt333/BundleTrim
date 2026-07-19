@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import logging
+import time
 
 from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
 from core.symbol_graph import (
@@ -1009,6 +1010,10 @@ class HDDController:
         # Per-statement-type statistics for HDD pruning.
         # Keys are type codes (#N): {"#1": {"type": "Import", "attempts": N, "removed": N, "failed": N}, ...}
         self._stmt_type_stats: dict[str, dict] = {}
+        # Per-library HDD timing. Detailed pruning is measured per processed
+        # file; batch fast-prune time is attributed by candidate file count
+        # because a single oracle validates a group of files together.
+        self._library_timing_stats: dict[str, dict] = {}
         self.oracle_timeout_seconds = int(
             (os.environ.get("AUTO_TRIMMER_HDD_ORACLE_TIMEOUT_SECONDS") or "180").strip() or "180"
         )
@@ -1021,6 +1026,7 @@ class HDDController:
                 sys.path.insert(0, base_dir)
             pkg_name = os.path.basename(lp)
             self._package_roots[pkg_name] = lp
+            self._library_timing_bucket(lp)
 
         for lp, bp in zip(self.library_paths, self.backup_paths):
             if os.path.exists(lp):
@@ -1293,6 +1299,113 @@ class HDDController:
     def get_stmt_type_stats(self) -> dict:
         """Return per-statement-type statistics after prune() completes."""
         return dict(self._stmt_type_stats)
+
+    def _library_timing_bucket(self, library_path: str) -> dict:
+        root = os.path.abspath(library_path)
+        name = os.path.basename(root)
+        if root.endswith(".py"):
+            name = os.path.basename(root)
+        bucket = self._library_timing_stats.setdefault(
+            root,
+            {
+                "library": name,
+                "root": root,
+                "fast_prune_seconds": 0.0,
+                "detailed_seconds": 0.0,
+                "total_seconds": 0.0,
+                "fast_prune_files": 0,
+                "detailed_files": 0,
+            },
+        )
+        return bucket
+
+    def _library_root_for_file(self, filepath: str) -> str | None:
+        path = os.path.abspath(filepath)
+        best = None
+        for root in self.library_paths:
+            root_abs = os.path.abspath(root)
+            if os.path.isfile(root_abs):
+                matched = path == root_abs
+            else:
+                matched = path == root_abs or path.startswith(root_abs + os.sep)
+            if matched and (best is None or len(root_abs) > len(best)):
+                best = root_abs
+        return best
+
+    def _record_library_time(self, filepath: str, phase: str, elapsed: float, file_count: int = 0):
+        root = self._library_root_for_file(filepath)
+        if not root:
+            return
+        bucket = self._library_timing_bucket(root)
+        elapsed = max(0.0, float(elapsed or 0.0))
+        if phase == "fast_prune":
+            bucket["fast_prune_seconds"] += elapsed
+            bucket["fast_prune_files"] += int(file_count or 0)
+        else:
+            bucket["detailed_seconds"] += elapsed
+            bucket["detailed_files"] += int(file_count or 0)
+        bucket["total_seconds"] = bucket["fast_prune_seconds"] + bucket["detailed_seconds"]
+
+    def _record_batch_fast_prune_time(self, files: list[str], elapsed: float):
+        if not files:
+            return
+        by_root: dict[str, int] = {}
+        for filepath in files:
+            root = self._library_root_for_file(filepath)
+            if root:
+                by_root[root] = by_root.get(root, 0) + 1
+        total_files = sum(by_root.values())
+        if total_files <= 0:
+            return
+        for root, count in by_root.items():
+            share = float(elapsed or 0.0) * (count / total_files)
+            bucket = self._library_timing_bucket(root)
+            bucket["fast_prune_seconds"] += share
+            bucket["fast_prune_files"] += count
+            bucket["total_seconds"] = bucket["fast_prune_seconds"] + bucket["detailed_seconds"]
+
+    def get_library_timing_stats(self) -> dict:
+        """Return per-library HDD timing statistics."""
+        return {root: dict(stats) for root, stats in self._library_timing_stats.items()}
+
+    def dump_library_timing_report(self) -> str:
+        """Human-readable table of per-library HDD timing statistics."""
+        rows = [
+            stats for stats in self._library_timing_stats.values()
+            if stats.get("total_seconds", 0.0) > 0
+            or stats.get("fast_prune_files", 0) > 0
+            or stats.get("detailed_files", 0) > 0
+        ]
+        rows.sort(key=lambda item: (-float(item.get("total_seconds", 0.0)), str(item.get("library", ""))))
+        lines = ["\n=== HDD Per-Library Time Statistics ==="]
+        lines.append("FastPrune batch time is attributed by candidate file count.")
+        lines.append(
+            f"{'Library':<28} {'Total(s)':>12} {'FastPrune(s)':>14} "
+            f"{'Detailed(s)':>12} {'FastFiles':>10} {'DetailFiles':>11}"
+        )
+        lines.append("-" * 93)
+        total = fast = detailed = 0.0
+        fast_files = detail_files = 0
+        for item in rows:
+            total += float(item.get("total_seconds", 0.0))
+            fast += float(item.get("fast_prune_seconds", 0.0))
+            detailed += float(item.get("detailed_seconds", 0.0))
+            fast_files += int(item.get("fast_prune_files", 0) or 0)
+            detail_files += int(item.get("detailed_files", 0) or 0)
+            lines.append(
+                f"{str(item.get('library', '')):<28.28} "
+                f"{float(item.get('total_seconds', 0.0)):>12.3f} "
+                f"{float(item.get('fast_prune_seconds', 0.0)):>14.3f} "
+                f"{float(item.get('detailed_seconds', 0.0)):>12.3f} "
+                f"{int(item.get('fast_prune_files', 0) or 0):>10} "
+                f"{int(item.get('detailed_files', 0) or 0):>11}"
+            )
+        lines.append("=" * 93)
+        lines.append(
+            f"{'TOTAL':<28} {total:>12.3f} {fast:>14.3f} "
+            f"{detailed:>12.3f} {fast_files:>10} {detail_files:>11}"
+        )
+        return "\n".join(lines)
 
     def dump_stmt_type_report(self) -> str:
         """Human-readable table of statement-type statistics."""
@@ -1655,7 +1768,9 @@ class HDDController:
         # Fast path: first try collapsing non-covered modules to `pass`.
         if uncovered_files:
             self.logger.info(f"HDD fast pass on {len(uncovered_files)} non-covered files.")
+            fast_start = time.perf_counter()
             fast_pruned, fast_failed = self._batch_fast_prune_files(uncovered_files)
+            self._record_batch_fast_prune_time(uncovered_files, time.perf_counter() - fast_start)
             # Write summary (relative paths) instead of per-file log
             if fast_pruned:
                 if self._target_dir:
@@ -1705,6 +1820,7 @@ class HDDController:
             if is_startup_critical_file(filepath):
                 continue
             # Allow HDD on protected files too (e.g. __init__.py can still be bundle-pruned).
+            file_start = time.perf_counter()
             try:
                 woke_names = self._woke_names.pop(filepath, None)
                 if woke_names:
@@ -1715,6 +1831,8 @@ class HDDController:
                 self.logger.error(
                     f"[DA-HDD] _prune_file crashed for {filepath}: {e}", exc_info=True
                 )
+            finally:
+                self._record_library_time(filepath, "detailed", time.perf_counter() - file_start, file_count=1)
             # Enqueue any files that were dirtied during this file's processing
             dirty_files = sorted(self._dirty_files)
             self._dirty_files.clear()
@@ -1765,7 +1883,14 @@ class HDDController:
                       ast.alias(name=n, asname=None) for n in exports
                   ]
                   ast.fix_missing_locations(tree_star)
+                  star_start = time.perf_counter()
                   if self._write_tree(tree_star, filepath_star) and self._test():
+                      self._record_library_time(
+                          filepath_star,
+                          "detailed",
+                          time.perf_counter() - star_start,
+                          file_count=0,
+                      )
                       resolved = self._resolve_import_from_module(stmt_star, filepath_star)
                       self.logger.info(
                           f"  [DA-HDD-STAR] Expanded '*' into {len(exports)} "
@@ -1785,6 +1910,12 @@ class HDDController:
                       star_expanded = True
                       worklist.append(filepath_star)
                   else:
+                      self._record_library_time(
+                          filepath_star,
+                          "detailed",
+                          time.perf_counter() - star_start,
+                          file_count=0,
+                      )
                       resolved = self._resolve_import_from_module(stmt_star, filepath_star)
                       self.logger.info(
                           f"  [DA-HDD-STAR] Expansion failed for '*' "

@@ -96,8 +96,14 @@ def test_risk_analyzer_runs_before_library_filter(monkeypatch, tmp_path):
         def get_stmt_type_stats(self):
             return {}
 
+        def get_library_timing_stats(self):
+            return {}
+
         def dump_stmt_type_report(self):
             return "stmt stats"
+
+        def dump_library_timing_report(self):
+            return "library timing stats"
 
     monkeypatch.setattr("core.hdd.HDDController", FakeHDD)
 
