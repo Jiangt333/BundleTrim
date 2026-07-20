@@ -129,6 +129,8 @@ class _PreSlimModuleRewriter:
         }
 
     def _is_live(self, name, scope=""):
+        if self.strategy != "conservative":
+            return False
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name, scope)
 
     def _conservative_blocks_stub(self, kind):

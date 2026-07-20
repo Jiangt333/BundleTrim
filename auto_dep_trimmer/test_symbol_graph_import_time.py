@@ -348,12 +348,47 @@ value = A.same
         str(tmp_path / "entry.py"),
         [str(tmp_path / "lib.py")],
         symbol_graph=graph,
+        strategy="conservative",
             )
     filepath = str(tmp_path / "lib.py")
 
     assert hdd._should_skip_candidate_name(filepath, ("A", "same"))
     assert not hdd._should_skip_candidate_name(filepath, ("B", "same"))
     assert not hdd._should_skip_candidate_name(filepath, ("", "same"))
+
+
+def test_hdd_live_symbol_skip_is_disabled_for_aggressive_and_auto(tmp_path):
+    from core.hdd import HDDController
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class A:
+    def same(self):
+        return helper()
+
+def helper():
+    return 4
+
+value = A.same
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+    filepath = str(tmp_path / "lib.py")
+    for strategy in ("aggressive", "auto"):
+        hdd = HDDController(
+            str(tmp_path / "entry.py"),
+            [str(tmp_path / "lib.py")],
+            symbol_graph=graph,
+            strategy=strategy,
+        )
+        assert graph.is_live_symbol("lib", "same", "A")
+        assert not hdd._should_skip_candidate_name(filepath, ("A", "same"))
 
 
 def test_hdd_predicts_static_import_failure_without_oracle(tmp_path):
@@ -447,6 +482,41 @@ __all__ = ["MemorizedResult"]
     assert hdd._oracle_stats["attempts"] >= 1
 
 
+def test_hdd_static_predict_all_blocker_self_resolves_with_static_extend(tmp_path):
+    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle
+
+    pkg = tmp_path / "pkg"
+    _write(
+        pkg / "__init__.py",
+        """
+from .foo import A
+
+__all__ = ["A"]
+__all__.extend(("subpackage",))
+""",
+    )
+    _write(pkg / "foo.py", "class A:\n    pass\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=graph)
+    filepath = str(pkg / "__init__.py")
+    info = graph.get_module_info_by_path(filepath)
+    assert info is not None
+    assert info.all_exports_exact is False
+
+    tree = ast.parse((pkg / "__init__.py").read_text(encoding="utf-8"))
+    def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    stmt = tree.body[0]
+    symbol = ("", "A")
+    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
+
+    assert not hdd._predict_static_bundle_removal_failure(
+        filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    )
+    assert hdd._failure_entries == {}
+    assert hdd._static_skip_stats["predicted_failure_skips"] == 0
+
+
 def test_hdd_static_predict_keeps_external_blocker_after_all_filter(tmp_path):
     from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle, _failure_cache_key
 
@@ -484,7 +554,7 @@ __all__ = ["Memory"]
 
 
 def test_hdd_static_predict_dynamic_all_remains_conservative(tmp_path):
-    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle, _failure_cache_key
+    from core.hdd import HDDController, _build_unified_def_use
 
     pkg = tmp_path / "pkg"
     _write(
@@ -492,27 +562,33 @@ def test_hdd_static_predict_dynamic_all_remains_conservative(tmp_path):
         """
 from .memory import MemorizedResult
 
-__all__ = ["MemorizedResult"]
-__all__.append("Other")
+name = "MemorizedResult"
+__all__ = []
+__all__.append(name)
 """,
     )
-    _write(pkg / "memory.py", "class MemorizedResult:\n    pass\nclass Other:\n    pass\n")
+    _write(pkg / "memory.py", "class MemorizedResult:\n    pass\n")
 
     graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
     hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=graph)
     filepath = str(pkg / "__init__.py")
+    module = graph.get_module_info_by_path(filepath)
+    assert module is not None
+    assert module.all_exports_exact is False
+
     tree = ast.parse((pkg / "__init__.py").read_text(encoding="utf-8"))
     def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
-    stmt = tree.body[0]
-    symbol = ("", "MemorizedResult")
-    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
-
-    assert hdd._predict_static_bundle_removal_failure(
-        filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    blockers, origins = hdd._filter_self_resolvable_bundle_blockers(
+        filepath,
+        {"<dep>:pkg.__all__"},
+        {"<dep>:pkg.__all__": {("pkg", "", "MemorizedResult")}},
+        set(all_stmts),
+        {("", "MemorizedResult")},
+        all_stmts,
     )
-    cache_key = _failure_cache_key(filepath, stmt, symbol)
-    entry = hdd._failure_entries[cache_key]
-    assert any("pkg.__all__" in blocker for blocker in entry["blockers"])
+
+    assert blockers == {"<dep>:pkg.__all__"}
+    assert origins == {"<dep>:pkg.__all__": {("pkg", "", "MemorizedResult")}}
 
 
 def test_scoped_defined_cache_distinguishes_class_members(tmp_path):
@@ -543,7 +619,7 @@ class B:
 
 
 
-def test_preslim_keeps_live_method_but_can_stub_unrelated_same_named_method(tmp_path):
+def test_preslim_conservative_keeps_live_method_and_blocks_unrelated_methods(tmp_path):
     from core.rewriter import _PreSlimModuleRewriter
 
     _write(
@@ -572,7 +648,7 @@ value = Circle.area
         target_usage={"lib": {"value"}},
     )
     info = graph.module_infos["lib"]
-    tree = _PreSlimModuleRewriter(info, set(), graph).rewrite()
+    tree = _PreSlimModuleRewriter(info, set(), graph, strategy="conservative").rewrite()
     classes = {node.name: node for node in tree.body if getattr(node, "name", None) in {"Circle", "Square"}}
     circle_area = next(stmt for stmt in classes["Circle"].body if getattr(stmt, "name", None) == "area")
     square_area = next(stmt for stmt in classes["Square"].body if getattr(stmt, "name", None) == "area")
@@ -580,8 +656,60 @@ value = Circle.area
     assert graph.is_live_symbol("lib", "area", "Circle")
     assert not graph.is_live_symbol("lib", "area", "Square")
     assert not (len(circle_area.body) == 1 and circle_area.body[0].__class__.__name__ == "Pass")
-    assert len(square_area.body) == 1
-    assert square_area.body[0].__class__.__name__ == "Pass"
+    assert not (len(square_area.body) == 1 and square_area.body[0].__class__.__name__ == "Pass")
+
+
+def test_preslim_aggressive_does_not_keep_live_function_due_to_live_symbol(tmp_path):
+    from core.rewriter import _PreSlimModuleRewriter
+
+    _write(
+        tmp_path / "lib.py",
+        """
+def live_func():
+    return helper()
+
+def helper():
+    return 1
+
+value = live_func
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(tmp_path / "lib.py")],
+        covered_lines_map={},
+        target_usage={"lib": {"value"}},
+    )
+    info = graph.module_infos["lib"]
+    assert graph.is_live_symbol("lib", "live_func", "")
+
+    aggressive_tree = _PreSlimModuleRewriter(info, set(), graph, strategy="aggressive").rewrite()
+    live_func = next(node for node in aggressive_tree.body if getattr(node, "name", None) == "live_func")
+    assert len(live_func.body) == 1
+    assert live_func.body[0].__class__.__name__ == "Pass"
+
+
+def test_preslim_covered_function_body_is_not_stubbed_in_any_strategy(tmp_path):
+    from core.rewriter import _PreSlimModuleRewriter
+
+    _write(
+        tmp_path / "lib.py",
+        """
+def covered_func():
+    return 1
+""",
+    )
+    graph = LibrarySymbolGraph([str(tmp_path / "lib.py")], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["lib"]
+    covered_line = next(
+        stmt.lineno
+        for stmt in info.tree.body
+        if getattr(stmt, "name", None) == "covered_func"
+    ) + 1
+    for strategy in ("aggressive", "conservative"):
+        tree = _PreSlimModuleRewriter(info, {covered_line}, graph, strategy=strategy).rewrite()
+        covered_func = next(node for node in tree.body if getattr(node, "name", None) == "covered_func")
+        assert not (len(covered_func.body) == 1 and covered_func.body[0].__class__.__name__ == "Pass")
 
 
 def test_hdd_scoped_symbol_cache_keeps_scoped_refs_not_bare_names(tmp_path):

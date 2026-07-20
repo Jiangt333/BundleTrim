@@ -998,6 +998,12 @@ class HDDController:
             "live_symbol_skips": 0,
             "predicted_failure_skips": 0,
         }
+        self._static_predict_disabled = os.getenv("AUTO_TRIMMER_DISABLE_STATIC_PREDICT", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
         self._progress_version = 0                            # global oracle-verified progress version
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
         self._sweep_last_progress_version = 0                     # progress version value at last sweep
@@ -1065,6 +1071,8 @@ class HDDController:
         return bool(attrs and ("*" in attrs or name in attrs))
 
     def _should_skip_candidate_name(self, filepath, symbol):
+        if self._strategy != "conservative":
+            return ""
         symbol = _coerce_scoped_name(symbol)
         scope = _symbol_scope(symbol)
         name = _symbol_name(symbol)
@@ -1111,13 +1119,6 @@ class HDDController:
         module = self._resolve_current_module_name(filepath)
         if not module or not blockers:
             return set(blockers or set()), blocker_origins or {}
-        try:
-            info = self._symbol_graph.get_module_info_by_path(filepath) if self._symbol_graph else None
-        except Exception:
-            info = None
-        if not getattr(info, "all_exports_exact", False):
-            return set(blockers or set()), blocker_origins or {}
-
         bundle_symbols = {_coerce_scoped_name(symbol) for symbol in (bundle_names or set())}
         filtered_blockers = set()
         filtered_origins = {}
@@ -1157,6 +1158,8 @@ class HDDController:
         all_stmts,
     ):
         """Cache a no-oracle failure when bundle-external static blockers remain."""
+        if self._static_predict_disabled:
+            return False
         if self._symbol_graph is None:
             return False
         primary_symbol = _coerce_scoped_name(primary_symbol)
