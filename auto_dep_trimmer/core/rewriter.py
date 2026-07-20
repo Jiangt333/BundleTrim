@@ -115,11 +115,11 @@ def _class_body_only_defs(node):
 class _PreSlimModuleRewriter:
     """Dependency-neutral pre-slimming: preserve imports/exports, shrink cold bodies."""
 
-    def __init__(self, module_info, covered_lines, symbol_graph, static_gate=None):
+    def __init__(self, module_info, covered_lines, symbol_graph, strategy="auto"):
         self.module_info = module_info
         self.covered_lines = covered_lines
         self.symbol_graph = symbol_graph
-        self.static_gate = static_gate
+        self.strategy = (strategy or "auto").strip().lower()
         self.stats = {
             "funcs_stubbed": 0,
             "classes_stubbed": 0,
@@ -131,6 +131,9 @@ class _PreSlimModuleRewriter:
     def _is_live(self, name, scope=""):
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name, scope)
 
+    def _conservative_blocks_stub(self, kind):
+        return self.strategy == "conservative" and kind in {"class", "method"}
+
     def _can_stub_function(self, node, name=None, kind="function", scope=""):
         func_name = name or getattr(node, "name", "")
         if _is_special_dunder(func_name) or func_name in SAFE_DUNDER_FUNCTIONS:
@@ -141,17 +144,8 @@ class _PreSlimModuleRewriter:
             return False
         if _function_body_covered(node, self.covered_lines):
             return False
-        if self.static_gate is not None:
-            try:
-                if not self.static_gate.allow_preslim_stub(
-                    self.module_info.module_name,
-                    func_name,
-                    kind,
-                    scope,
-                ):
-                    return False
-            except Exception:
-                return False
+        if self._conservative_blocks_stub(kind):
+            return False
         return True
 
     def _rewrite_class_body(self, node):
@@ -185,20 +179,9 @@ class _PreSlimModuleRewriter:
 
             if isinstance(node, ast.ClassDef):
                 class_live = self._is_live(node.name, "")
-                class_gate_allows = True
-                if self.static_gate is not None:
-                    try:
-                        class_gate_allows = self.static_gate.allow_preslim_stub(
-                            self.module_info.module_name,
-                            node.name,
-                            "class",
-                            "",
-                        )
-                    except Exception:
-                        class_gate_allows = False
                 class_safe_to_stub = (
-                    class_gate_allows
-                    and not class_live
+                    not class_live
+                    and not self._conservative_blocks_stub("class")
                     and not getattr(node, "decorator_list", None)
                     and not _has_class_metaclass(node)
                     and _class_body_only_defs(node)
@@ -229,13 +212,13 @@ class PreSlimRewriter:
         covered_lines_map,
         symbol_graph,
         validate_callback: Optional[Callable[[], tuple[bool, dict]]] = None,
-        static_gate=None,
+        strategy="auto",
     ):
         self.library_paths = library_paths
         self.covered_lines_map = covered_lines_map
         self.symbol_graph = symbol_graph
         self.validate_callback = validate_callback
-        self.static_gate = static_gate
+        self.strategy = (strategy or "auto").strip().lower()
         import sys
         for lp in self.library_paths:
             base_dir = os.path.dirname(lp)
@@ -344,7 +327,12 @@ class PreSlimRewriter:
 
                 stats["files_considered"] += 1
                 module_info.tree = tree
-                rewriter = _PreSlimModuleRewriter(module_info, covered_lines, self.symbol_graph, self.static_gate)
+                rewriter = _PreSlimModuleRewriter(
+                    module_info,
+                    covered_lines,
+                    self.symbol_graph,
+                    strategy=self.strategy,
+                )
                 new_tree = rewriter.rewrite()
                 new_source = ast.unparse(new_tree)
 

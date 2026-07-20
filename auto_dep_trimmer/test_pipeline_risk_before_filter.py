@@ -66,11 +66,6 @@ def test_risk_analyzer_runs_before_library_filter(monkeypatch, tmp_path):
         return [str(safe_lib)], {"excluded": [str(risky_lib)]}
 
     monkeypatch.setattr("core.library_filter.apply_support_only_high_risk_filter", fake_filter)
-    monkeypatch.setattr(
-        trim,
-        "build_static_gate",
-        lambda libs, graph, risk, logger, strategy: SimpleNamespace(to_jsonable=lambda: {}),
-    )
     monkeypatch.setattr("core.dead_code_elim.run_function_dead_code_elimination", lambda libs, logger: None)
     monkeypatch.setattr(trim, "run_entry_script_oracle", lambda entry: (True, {"external_wait_seconds": 0.0}))
 

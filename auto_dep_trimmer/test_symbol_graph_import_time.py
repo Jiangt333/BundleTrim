@@ -318,9 +318,8 @@ value = A.same
 
 
 
-def test_hdd_static_gate_skip_is_scoped_for_same_named_class_members(tmp_path):
+def test_hdd_live_symbol_skip_is_scoped_for_same_named_class_members(tmp_path):
     from core.hdd import HDDController
-    from core.static_gate import build_static_gate
 
     _write(
         tmp_path / "lib.py",
@@ -345,22 +344,175 @@ value = A.same
         covered_lines_map={},
         target_usage={"lib": {"value"}},
     )
-    gate = build_static_gate(
-        [str(tmp_path / "lib.py")],
-        graph,
-        risk_profile=None,
-            )
     hdd = HDDController(
         str(tmp_path / "entry.py"),
         [str(tmp_path / "lib.py")],
         symbol_graph=graph,
-        static_gate=gate,
             )
     filepath = str(tmp_path / "lib.py")
 
     assert hdd._should_skip_candidate_name(filepath, ("A", "same"))
     assert not hdd._should_skip_candidate_name(filepath, ("B", "same"))
     assert not hdd._should_skip_candidate_name(filepath, ("", "same"))
+
+
+def test_hdd_predicts_static_import_failure_without_oracle(tmp_path):
+    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle, _failure_cache_key
+
+    pkg = tmp_path / "pkg"
+    _write(pkg / "__init__.py", "")
+    _write(
+        pkg / "provider.py",
+        """
+def func():
+    return 1
+""",
+    )
+    _write(
+        pkg / "consumer.py",
+        """
+from .provider import func
+
+value = func
+""",
+    )
+
+    graph = LibrarySymbolGraph(
+        [str(pkg)],
+        covered_lines_map={},
+        target_usage={},
+    )
+    hdd = HDDController(
+        str(tmp_path / "entry.py"),
+        [str(pkg)],
+        symbol_graph=graph,
+    )
+    provider_path = str(pkg / "provider.py")
+    tree = ast.parse((pkg / "provider.py").read_text(encoding="utf-8"))
+    def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    stmt = tree.body[0]
+    symbol = ("", "func")
+    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
+
+    assert hdd._predict_static_bundle_removal_failure(
+        provider_path, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    )
+
+    cache_key = _failure_cache_key(provider_path, stmt, symbol)
+    entry = hdd._failure_entries[cache_key]
+    assert entry["blockers"]
+    assert any("pkg.consumer" in blocker for blocker in entry["blockers"])
+    assert hdd._static_skip_stats["predicted_failure_skips"] == 1
+    assert hdd._oracle_stats["attempts"] == 0
+
+
+def test_hdd_static_predict_all_blocker_is_self_resolvable_for_literal_bundle(tmp_path):
+    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle
+
+    pkg = tmp_path / "pkg"
+    _write(
+        pkg / "__init__.py",
+        """
+from .memory import MemorizedResult
+
+__all__ = ["MemorizedResult"]
+""",
+    )
+    _write(pkg / "memory.py", "class MemorizedResult:\n    pass\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=graph)
+    filepath = str(pkg / "__init__.py")
+    tree = ast.parse((pkg / "__init__.py").read_text(encoding="utf-8"))
+    def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    stmt = tree.body[0]
+    symbol = ("", "MemorizedResult")
+    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
+
+    assert not hdd._predict_static_bundle_removal_failure(
+        filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    )
+    assert hdd._failure_entries == {}
+    assert hdd._static_skip_stats["predicted_failure_skips"] == 0
+
+    def oracle():
+        hdd._oracle_stats["attempts"] += 1
+        return True
+
+    hdd._test = oracle
+    hdd._prune_file(filepath)
+    text = (pkg / "__init__.py").read_text(encoding="utf-8")
+    assert "MemorizedResult" not in text
+    assert "__all__ = []" in text
+    assert hdd._oracle_stats["attempts"] >= 1
+
+
+def test_hdd_static_predict_keeps_external_blocker_after_all_filter(tmp_path):
+    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle, _failure_cache_key
+
+    joblib = tmp_path / "joblib"
+    _write(
+        joblib / "__init__.py",
+        """
+from .memory import Memory
+
+__all__ = ["Memory"]
+""",
+    )
+    _write(joblib / "memory.py", "class Memory:\n    pass\n")
+    sklearn = tmp_path / "sklearn"
+    _write(sklearn / "__init__.py", "")
+    _write(sklearn / "utils" / "__init__.py", "")
+    _write(sklearn / "utils" / "_joblib.py", "from joblib import Memory\n")
+
+    graph = LibrarySymbolGraph([str(joblib), str(sklearn)], covered_lines_map={}, target_usage={})
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(joblib), str(sklearn)], symbol_graph=graph)
+    filepath = str(joblib / "__init__.py")
+    tree = ast.parse((joblib / "__init__.py").read_text(encoding="utf-8"))
+    def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    stmt = tree.body[0]
+    symbol = ("", "Memory")
+    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
+
+    assert hdd._predict_static_bundle_removal_failure(
+        filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    )
+    cache_key = _failure_cache_key(filepath, stmt, symbol)
+    entry = hdd._failure_entries[cache_key]
+    assert any("sklearn.utils._joblib" in blocker for blocker in entry["blockers"])
+    assert all("joblib.__all__" not in blocker for blocker in entry["blockers"])
+
+
+def test_hdd_static_predict_dynamic_all_remains_conservative(tmp_path):
+    from core.hdd import HDDController, _build_unified_def_use, _compute_name_bundle, _failure_cache_key
+
+    pkg = tmp_path / "pkg"
+    _write(
+        pkg / "__init__.py",
+        """
+from .memory import MemorizedResult
+
+__all__ = ["MemorizedResult"]
+__all__.append("Other")
+""",
+    )
+    _write(pkg / "memory.py", "class MemorizedResult:\n    pass\nclass Other:\n    pass\n")
+
+    graph = LibrarySymbolGraph([str(pkg)], covered_lines_map={}, target_usage={})
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=graph)
+    filepath = str(pkg / "__init__.py")
+    tree = ast.parse((pkg / "__init__.py").read_text(encoding="utf-8"))
+    def_names, use_stmts, _stmt_location, all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    stmt = tree.body[0]
+    symbol = ("", "MemorizedResult")
+    bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
+
+    assert hdd._predict_static_bundle_removal_failure(
+        filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+    )
+    cache_key = _failure_cache_key(filepath, stmt, symbol)
+    entry = hdd._failure_entries[cache_key]
+    assert any("pkg.__all__" in blocker for blocker in entry["blockers"])
 
 
 def test_scoped_defined_cache_distinguishes_class_members(tmp_path):

@@ -17,7 +17,6 @@ import time
 from typing import Any, Dict, List, Tuple
 
 from core.risk_analyzer import analyze_risk
-from core.static_gate import build_static_gate
 from core.oracle_external import adjusted_seconds, parse_external_wait_seconds
 
 
@@ -418,24 +417,6 @@ def run_trim_passes(
             attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
         stage_timings.stop(stage_timer)
 
-        logger.info("==== StaticGate(%s) ====", strategy)
-        stage_timer = stage_timings.start(f"{timing_prefix}.StaticGate")
-        attempt_static_gate = build_static_gate(
-            library_paths,
-            attempt_symbol_graph,
-            risk_profile,
-            logger,
-            strategy=strategy,
-        )
-        try:
-            gate_path = os.path.join(os.path.dirname(entry_script), "static_gate_profile.json")
-            with open(gate_path, "w", encoding="utf-8") as f:
-                json.dump(attempt_static_gate.to_jsonable(), f, ensure_ascii=False, indent=2)
-            logger.info("[StaticGate] profile written to %s", gate_path)
-        except Exception as e:
-            logger.warning("[StaticGate] failed to write profile: %s", e)
-        stage_timings.stop(stage_timer)
-
         logger.info("==== PreSlimRewriter(%s) ====", strategy)
         logger.info("[PreSlimRewriter] 阶段开始")
         stage_timer = stage_timings.start(f"{timing_prefix}.PreSlimRewriter")
@@ -449,7 +430,7 @@ def run_trim_passes(
                 covered_lines_map,
                 attempt_symbol_graph,
                 validate_callback=_preslim_oracle_test,
-                static_gate=attempt_static_gate,
+                strategy=strategy,
             ).rewrite()
             oracle_stats_total["external_wait_seconds"] += float(
                 pre_slim_stats.get("external_wait_seconds", 0.0) or 0.0
@@ -457,13 +438,6 @@ def run_trim_passes(
             if pre_slim_stats.get("files_accepted", 0) > 0:
                 logger.info("[PreSlimRewriter] Rebuilding SymbolGraph after accepted pre-slim changes")
                 attempt_symbol_graph = LibrarySymbolGraph(library_paths, covered_lines_map, target_usage)
-                attempt_static_gate = build_static_gate(
-                    library_paths,
-                    attempt_symbol_graph,
-                    risk_profile,
-                    logger,
-                    strategy=strategy,
-                )
             logger.info("Dependency-neutral pre-slimming completed.")
         else:
             logger.info("No coverage/live-symbol information available; skipping PreSlimRewriter.")
@@ -490,7 +464,6 @@ def run_trim_passes(
             protected_files=protected_files,
             symbol_graph=attempt_symbol_graph,
             risk_profile=risk_profile,
-            static_gate=attempt_static_gate,
             strategy=strategy,
         )
         try:

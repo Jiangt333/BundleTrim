@@ -858,6 +858,7 @@ def test_blocker_attribution_report_shape(tmp_path):
             "zero_isolated_skipped": 5,
             "zero_final_sweep_attempts": 6,
         },
+        "static_skip": {},
     }
     assert ctrl.get_blocker_attribution_stats() == expected
 

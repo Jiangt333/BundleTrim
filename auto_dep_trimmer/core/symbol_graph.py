@@ -650,7 +650,6 @@ class LibrarySymbolGraph:
         self.path_to_module = {}
         self.library_roots = {}
         self.cross_imports = {}
-        self.static_gatekeeper_graph_symbols = set()
         self.live_graph_symbols = set()
 
         for library_path in self.library_paths:
@@ -659,8 +658,6 @@ class LibrarySymbolGraph:
 
         # 构建符号图
         self._build()
-        # 种子来源：target_usage(Usage阶段的分析结果)
-        self.static_gatekeeper_graph_symbols = self._compute_static_gatekeeper_graph_symbols()
         # 种子来源：target_usage + covered_lines
         self.live_graph_symbols = self._compute_live_graph_symbols()
 
@@ -1219,8 +1216,8 @@ class LibrarySymbolGraph:
 
         return live
 
-    def _seed_static_gatekeeper_graph_symbols(self):
-        """Seeds from target_usage only (no coverage). Used by _compute_static_gatekeeper_graph_symbols."""
+    def _seed_target_usage_graph_symbols(self):
+        """Seeds from target_usage: symbols directly used by lambda.py."""
         seeds = set()
 
         for library_name, attrs in self.target_usage.items():
@@ -1255,13 +1252,9 @@ class LibrarySymbolGraph:
 
         return seeds
 
-    def _compute_static_gatekeeper_graph_symbols(self):
-        """Symbols transitively required by target_usage alone (no coverage)."""
-        return self._bfs_propagate(self._seed_static_gatekeeper_graph_symbols())
-
     def _seed_live_graph_symbols(self):
         import os as _os
-        seeds = set()
+        seeds = self._seed_target_usage_graph_symbols()
 
         for filepath, lines in self.covered_lines_map.items():
             info = self.get_module_info_by_path(filepath)
@@ -1278,42 +1271,6 @@ class LibrarySymbolGraph:
                 if record.lines.intersection(lines):
                     seeds.add(_graph_symbol(info.module_name, "", name))
 
-        for library_name, attrs in self.target_usage.items():
-            if "*" in attrs:
-                for export_name in self.export_names(library_name):
-                    root_info = self.module_infos.get(library_name)
-                    if root_info and export_name in root_info.providers:
-                        seeds.add(_graph_symbol(library_name, "", export_name))
-                    resolved = self.resolve_root_export(library_name, export_name)
-                    if resolved:
-                        seeds.add(_graph_symbol(resolved[0], "", resolved[1]))
-            for attr in attrs:
-                if attr == "*":
-                    continue
-                root_info = self.module_infos.get(library_name)
-                provider = None
-                if root_info and attr in root_info.providers:
-                    provider = root_info.providers.get(attr)
-                    seeds.add(_graph_symbol(library_name, "", attr))
-                resolved = self.resolve_root_export(library_name, attr)
-                if resolved:
-                    seeds.add(_graph_symbol(resolved[0], "", resolved[1]))
-                # Special-case: root attribute is effectively a submodule alias
-                #   e.g. in chdb: `from . import session`, and user uses `chdb.session`.
-                # In this case, provider.kind == import_symbol, provider.module_name is
-                # the real submodule (like \"chdb.session\"), but there is no symbol
-                # named `session` inside that submodule. We still want to seed all
-                # exported names of that submodule (Session, etc.).
-                if (
-                    provider
-                    and provider.kind == "import_symbol"
-                    and provider.module_name
-                    and provider.module_name.startswith(f"{library_name}.")
-                    and provider.symbol_name == attr
-                ):
-                    for export_name in self.export_names(provider.module_name):
-                        seeds.add(_graph_symbol(provider.module_name, "", export_name))
-
         return seeds
 
     def _compute_live_graph_symbols(self):
@@ -1321,7 +1278,3 @@ class LibrarySymbolGraph:
 
     def is_live_symbol(self, module_name, symbol_name, scope=""):
         return _graph_symbol(module_name, scope, symbol_name) in self.live_graph_symbols
-
-    def is_gatekeeper_symbol(self, module_name, symbol_name, scope=""):
-        """True if symbol is in the scoped static gatekeeper set."""
-        return _graph_symbol(module_name, scope, symbol_name) in self.static_gatekeeper_graph_symbols

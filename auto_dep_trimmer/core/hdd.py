@@ -930,7 +930,7 @@ def build_unified_name_dependents(symbol_graph, cross_imports=None):
 class HDDController:
     MAX_NODE_TRIALS_PER_FILE = 40
     def __init__(self, target_script, library_paths, output_dir=None, protected_files=None,
-                 symbol_graph=None, risk_profile=None, static_gate=None, strategy="auto"):
+                 symbol_graph=None, risk_profile=None, strategy="auto"):
         self.logger = logging.getLogger("AutoTrimmer")
         self.target_script = target_script
         self.library_paths = sorted(os.path.abspath(lp) for lp in library_paths)
@@ -938,7 +938,6 @@ class HDDController:
         self.protected_files = {os.path.abspath(path) for path in (protected_files or set())}
         self._symbol_graph = symbol_graph
         self._risk_profile = risk_profile
-        self._static_gate = static_gate
         self._strategy = (strategy or "auto").strip().lower()
         if self._strategy not in {"auto", "aggressive", "conservative"}:
             self._strategy = "auto"
@@ -994,6 +993,10 @@ class HDDController:
             "zero_downstream_retry_attempts": 0,
             "zero_isolated_skipped": 0,
             "zero_final_sweep_attempts": 0,
+        }
+        self._static_skip_stats = {
+            "live_symbol_skips": 0,
+            "predicted_failure_skips": 0,
         }
         self._progress_version = 0                            # global oracle-verified progress version
         self._sweep_stagnation = 0                     # consecutive sweeps with no global progress
@@ -1065,14 +1068,135 @@ class HDDController:
         symbol = _coerce_scoped_name(symbol)
         scope = _symbol_scope(symbol)
         name = _symbol_name(symbol)
-        if self._static_gate is not None:
+        module = self._resolve_current_module_name(filepath)
+        if module and self._symbol_graph is not None:
             try:
-                reason = self._static_gate.reason_for_candidate(filepath, name, scope)
+                if self._symbol_graph.is_live_symbol(module, name, scope):
+                    self._static_skip_stats["live_symbol_skips"] += 1
+                    suffix = f"{scope}.{name}" if scope else name
+                    return f"live-symbol:{module}.{suffix}"
             except Exception:
-                reason = "static-gate-error"
-            if reason:
-                return reason
+                return ""
         return ""
+
+    def _bundle_filters_all_export(self, bundle_stmts, all_stmts, removed_symbol):
+        """Whether this bundle will remove removed_symbol from a static __all__ stmt."""
+        removed_name = _symbol_name(removed_symbol)
+        if not removed_name:
+            return False
+        for sid in bundle_stmts or set():
+            stmt = all_stmts.get(sid)
+            if not _is_all_stmt(stmt):
+                continue
+            elts = stmt.value.elts if isinstance(stmt, (ast.Assign, ast.AugAssign)) else []
+            for elt in elts:
+                if (
+                    isinstance(elt, ast.Constant)
+                    and isinstance(elt.value, str)
+                    and elt.value == removed_name
+                ):
+                    return True
+        return False
+
+    def _filter_self_resolvable_bundle_blockers(
+        self,
+        filepath,
+        blockers,
+        blocker_origins,
+        bundle_stmts,
+        bundle_names,
+        all_stmts,
+    ):
+        """Drop blockers that the same HDD bundle will repair, such as static __all__ strings."""
+        module = self._resolve_current_module_name(filepath)
+        if not module or not blockers:
+            return set(blockers or set()), blocker_origins or {}
+        try:
+            info = self._symbol_graph.get_module_info_by_path(filepath) if self._symbol_graph else None
+        except Exception:
+            info = None
+        if not getattr(info, "all_exports_exact", False):
+            return set(blockers or set()), blocker_origins or {}
+
+        bundle_symbols = {_coerce_scoped_name(symbol) for symbol in (bundle_names or set())}
+        filtered_blockers = set()
+        filtered_origins = {}
+        for blocker in blockers:
+            dep_mod, dep_scope, dep_name = self._parse_dep_blocker_full(blocker)
+            origins = set((blocker_origins or {}).get(blocker, set()))
+            self_resolvable = (
+                dep_mod == module
+                and (dep_scope or "") == ""
+                and dep_name == "__all__"
+                and origins
+                and all(
+                    origin_module == module
+                    and _scoped_name(origin_scope or "", origin_name) in bundle_symbols
+                    and self._bundle_filters_all_export(
+                        bundle_stmts,
+                        all_stmts,
+                        _scoped_name(origin_scope or "", origin_name),
+                    )
+                    for origin_module, origin_scope, origin_name in origins
+                )
+            )
+            if self_resolvable:
+                continue
+            filtered_blockers.add(blocker)
+            if origins:
+                filtered_origins[blocker] = origins
+        return filtered_blockers, filtered_origins
+
+    def _predict_static_bundle_removal_failure(
+        self,
+        filepath,
+        stmt,
+        primary_symbol,
+        bundle_stmts,
+        bundle_names,
+        all_stmts,
+    ):
+        """Cache a no-oracle failure when bundle-external static blockers remain."""
+        if self._symbol_graph is None:
+            return False
+        primary_symbol = _coerce_scoped_name(primary_symbol)
+        name = _symbol_name(primary_symbol)
+        if not name or name in {"__all__", "*"}:
+            return False
+        cache_key = _failure_cache_key(filepath, stmt, primary_symbol)
+        blockers, blocker_origins = self._build_blockers_for_names(
+            bundle_names,
+            filepath,
+            "",
+            primary_name=primary_symbol,
+            return_origins=True,
+        )
+        blockers, blocker_origins = self._filter_self_resolvable_bundle_blockers(
+            filepath,
+            blockers,
+            blocker_origins,
+            bundle_stmts,
+            bundle_names,
+            all_stmts,
+        )
+        if not blockers:
+            return False
+        self._cache_failure_entry(
+            cache_key,
+            blockers,
+            filepath,
+            blocker_origins=blocker_origins,
+        )
+        self._static_skip_stats["predicted_failure_skips"] += 1
+        self.logger.info(
+            "    [STATIC-PREDICT] Skipping '%s' in %s:%s without oracle "
+            "(blockers=%s)",
+            _symbol_display(primary_symbol),
+            self._rel_path(filepath),
+            getattr(stmt, "lineno", "?"),
+            blockers,
+        )
+        return True
 
     def _is_conservative_strategy(self):
         return self._strategy == "conservative"
@@ -1172,6 +1296,7 @@ class HDDController:
             },
             "graph": dict(self._blocker_graph_stats),
             "zero_retry": dict(getattr(self, "_zero_retry_stats", {})),
+            "static_skip": dict(getattr(self, "_static_skip_stats", {})),
         }
 
     def _write_blocker_attribution_report(self) -> None:
@@ -1179,6 +1304,7 @@ class HDDController:
         attribution = report["candidate_attribution"]
         graph = report["graph"]
         zero_retry = report.get("zero_retry", {})
+        static_skip = report.get("static_skip", {})
         self.logger.info(
             "[BLOCKER-SUMMARY] unique=%d dep=%d direct=%d oracle_guided=%d cycle=%d zero=%d "
             "module_attr_edges=%d class_member_edges=%d class_attr_edges=%d "
@@ -1205,6 +1331,11 @@ class HDDController:
             zero_retry.get("zero_downstream_retry_attempts", 0),
             zero_retry.get("zero_isolated_skipped", 0),
             zero_retry.get("zero_final_sweep_attempts", 0),
+        )
+        self.logger.info(
+            "[STATIC-SKIP-SUMMARY] live_symbol_skips=%d predicted_failure_skips=%d",
+            static_skip.get("live_symbol_skips", 0),
+            static_skip.get("predicted_failure_skips", 0),
         )
         if not self._target_dir:
             return
@@ -2077,7 +2208,7 @@ class HDDController:
         ast.fix_missing_locations(tree)
 
     def _is_batchable_hdd_candidate(
-        self, filepath, candidate, def_names, class_body_sids, round_num
+        self, filepath, candidate, def_names, class_body_sids, all_stmts, round_num
     ):
         symbol, name, sid, bundle_stmts, bundle_names, stmt = candidate
         if name in {"__all__", "*"}:
@@ -2104,16 +2235,20 @@ class HDDController:
             # Let the precise single-candidate path handle previously failed
             # entries whose blockers disappeared; it has richer logging/context.
             return False
+        if self._predict_static_bundle_removal_failure(
+            filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+        ):
+            return False
         return True
 
     def _select_batch_hdd_candidates(
-        self, filepath, candidates, def_names, stmt_location, class_body_sids, round_num
+        self, filepath, candidates, def_names, stmt_location, class_body_sids, all_stmts, round_num
     ):
         selected = []
         used_sids = set()
         for candidate in candidates:
             if not self._is_batchable_hdd_candidate(
-                filepath, candidate, def_names, class_body_sids, round_num
+                filepath, candidate, def_names, class_body_sids, all_stmts, round_num
             ):
                 continue
             all_sids = self._candidate_all_sids(candidate, def_names)
@@ -2260,7 +2395,7 @@ class HDDController:
         self, filepath, tree, candidates, def_names, stmt_location, all_stmts, class_body_sids, round_num
     ):
         batch_candidates = self._select_batch_hdd_candidates(
-            filepath, candidates, def_names, stmt_location, class_body_sids, round_num
+            filepath, candidates, def_names, stmt_location, class_body_sids, all_stmts, round_num
         )
         if len(batch_candidates) < self.MIN_BATCH_HDD_CANDIDATES:
             return False
@@ -2367,6 +2502,10 @@ class HDDController:
                 defining_sid in class_body_sids
                 and not isinstance(stmt, (ast.Import, ast.ImportFrom))
                 and not self._allow_class_body_method_dd(filepath)
+            ):
+                continue
+            if self._predict_static_bundle_removal_failure(
+                filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
             ):
                 continue
 
@@ -2675,6 +2814,10 @@ class HDDController:
                 if entry is not None:
                     if self._cached_failure_should_skip(cache_key, entry, filepath, name, getattr(stmt, "lineno", "?"), round_num):
                         continue
+                if self._predict_static_bundle_removal_failure(
+                    filepath, stmt, symbol, bundle_stmts, bundle_names, all_stmts
+                ):
+                    continue
 
                 # Save original state for rollback.
                 # - Import definers: save both node ref + names copy (handles both
@@ -2915,8 +3058,8 @@ class HDDController:
         """Filter candidates down to those safe to fast-prune as a batch.
         Returns (eligible_list, {path: original_source}).
 
-        Skips: missing, protected, gatekeeper (non-aggressive), unreadable,
-        and empty files. Only eligible files count toward #99.attempts.
+        Skips: missing, protected, startup-critical, unreadable, and empty
+        files. Only eligible files count toward #99.attempts.
         """
         eligible = []
         originals = {}
@@ -2927,16 +3070,6 @@ class HDDController:
                 continue
             if os.path.abspath(fp) in self.protected_files:
                 continue
-            if self._static_gate is not None and getattr(self._static_gate, "active", False):
-                try:
-                    gk_module = self._resolve_current_module_name(fp)
-                    if gk_module and any(
-                        module == gk_module
-                        for module in getattr(self._static_gate, "protected_symbols", {})
-                    ):
-                        continue
-                except Exception:
-                    continue
             try:
                 with open(fp, "r") as f:
                     original = f.read()
@@ -4969,6 +5102,11 @@ class HDDController:
         if filepath in self._module_name_cache:
             return self._module_name_cache[filepath]
         module = None
+        if self._symbol_graph is not None:
+            module = getattr(self._symbol_graph, "path_to_module", {}).get(filepath)
+            if module:
+                self._module_name_cache[filepath] = module
+                return module
         for pkg_name, pkg_root in self._package_roots.items():
             if filepath.startswith(pkg_root):
                 rel = os.path.relpath(filepath, pkg_root)
