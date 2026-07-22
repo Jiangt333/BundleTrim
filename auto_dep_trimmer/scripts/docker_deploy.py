@@ -388,75 +388,15 @@ def parse_log_result(log_result_b64: str) -> dict:
 def prepare_build_context(app_dir: str, include_tool: bool) -> str:
     """准备 Docker build context目录，返回 context 根路径
 
-    pip install 在 Docker 内执行，因此只复制应用源文件（lambda.py, data.json,
-    requirements.txt, install.py 等），不复制已安装的 Python 包和瘦身中间产物。
+    完整复制原始应用工程目录到 build context 的 app/ 下。pip install 仍在
+    Docker 内执行；如果原始目录包含旧依赖、缓存或中间产物，也会按原样进入镜像。
     """
     ctx_dir = tempfile.mkdtemp(prefix="agent_slicer_build_")
     print(f"[INFO] 准备 build context: {ctx_dir}")
 
-    # 需要保留的文件模式（应用源文件 + install 脚本 + 少量数据文件）
-    # 其余都是 pip 安装的包或瘦身中间产物，Docker 内会重新安装
-    _keep_patterns = {
-        "lambda.py", "lambda_function.py",
-        "data.json", "requirements.txt", "settings.ini",
-        "install.py",
-        "model.joblib",                 # scikit 模型文件
-        "model.txt",                    # lightgbm 模型文件
-        "pima-indians-diabetes.csv",    # lightgbm 数据
-        "watermark.png",                # ffmpeg 资源
-        "hi_chitanda_eru.mp4",          # ffmpeg 资源
-        "gene1.txt",                    # dna-visualization 输入
-        "gene2.txt",                    # dna-visualization 输入
-    }
-
-    # 需要保留的目录（非 pip 包）
-    _keep_dir_prefixes = set()
-    app_base = os.path.basename(app_dir.rstrip(os.sep))
-    if app_base == "ffmpeg":
-        # Python dependencies are installed into Docker site-packages now, so
-        # the L-TRIM bundled ffmpeg/ binary directory no longer conflicts with
-        # a /var/task/ffmpeg Python package.
-        _keep_dir_prefixes.add("ffmpeg")
-    if app_base == "textblob":
-        _keep_dir_prefixes.add("nltk_data")
-    if app_base == "spacy":
-        _keep_patterns.update({
-            "en_core_web_sm-3.7.1-py3-none-any.whl",
-            "en_core_web_sm.whl",
-            "en_core_web_sm",
-            "en_core_web_sm-3.7.1.dist-info",
-        })
-
     app_dst = os.path.join(ctx_dir, "app")
-    os.makedirs(app_dst, exist_ok=True)
-
-    # 只复制已知的应用源文件
-    for fname in sorted(os.listdir(app_dir)):
-        src = os.path.join(app_dir, fname)
-        dst = os.path.join(app_dst, fname)
-        if fname in _keep_patterns:
-            if os.path.isfile(src):
-                shutil.copy2(src, dst)
-                print(f"  [COPY] {fname}")
-            elif os.path.isdir(src):
-                shutil.copytree(src, dst, symlinks=False)
-                print(f"  [COPY] {fname}/")
-        elif os.path.isdir(src) and fname in _keep_dir_prefixes:
-            shutil.copytree(src, dst, symlinks=False)
-            print(f"  [COPY] {fname}/")
-        elif os.path.isdir(src) and not fname.startswith(".") and not fname.endswith(".dist-info") \
-                and not fname.endswith(".egg-info") and fname != "__pycache__" \
-                and not fname.endswith(".libs") and not fname.endswith(".origbak"):
-            # 可能是应用自己的数据目录（非 pip 包）。默认跳过，避免把已安装的
-            # pip 包复制进 context；显式需要保留的目录放入 _keep_dir_prefixes。
-            pass
-
-    if app_base == "spacy":
-        copied_model = _copy_local_spacy_model_into_context(app_dst, app_dir)
-        if copied_model:
-            print(f"  [COPY] {os.path.basename(copied_model)}")
-
-    print(f"[INFO] 应用源文件已复制到 {app_dst}")
+    shutil.copytree(app_dir, app_dst, symlinks=False)
+    print(f"[INFO] 完整应用目录已复制到 {app_dst}")
 
     # 复制瘦身工具（仅 trimmed 模式需要）
     if include_tool:
@@ -470,39 +410,6 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
                         ))
 
     return ctx_dir
-
-
-def _candidate_local_spacy_model_paths(app_dir: str) -> list[str]:
-    direct_candidates = [
-        os.path.join(app_dir, "en_core_web_sm-3.7.1-py3-none-any.whl"),
-        os.path.join(app_dir, "en_core_web_sm.whl"),
-    ]
-    candidates = [p for p in direct_candidates if os.path.isfile(p)]
-
-    search_roots = [
-        os.path.join(os.path.expanduser("~"), ".cache", "pip"),
-        BENCHMARK_ROOT,
-    ]
-    seen = set(candidates)
-    for root in search_roots:
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, filenames in os.walk(root):
-            for fname in filenames:
-                if fname == "en_core_web_sm-3.7.1-py3-none-any.whl":
-                    candidate = os.path.join(dirpath, fname)
-                    if candidate not in seen:
-                        candidates.append(candidate)
-                        seen.add(candidate)
-    return candidates
-
-
-def _copy_local_spacy_model_into_context(app_dst: str, app_dir: str) -> str | None:
-    for src in _candidate_local_spacy_model_paths(app_dir):
-        dst = os.path.join(app_dst, "en_core_web_sm-3.7.1-py3-none-any.whl")
-        shutil.copy2(src, dst)
-        return dst
-    return None
 
 
 def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
