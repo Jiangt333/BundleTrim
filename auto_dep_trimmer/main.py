@@ -6,6 +6,7 @@ import json
 import sys
 import os
 import logging
+import subprocess
 import time
 from datetime import datetime
 try:
@@ -50,6 +51,9 @@ def _top_level_imports_from_lambda(lambda_script):
         elif isinstance(node, ast.ImportFrom):
             if node.level == 0 and node.module:
                 names.add(node.module.split(".", 1)[0])
+                for alias in node.names:
+                    if alias.name and alias.name != "*":
+                        names.add(alias.name.split(".", 1)[0])
     stdlib = _stdlib_names()
     third_party = []
     for name in sorted(names):
@@ -148,6 +152,142 @@ def _top_levels_for_distribution(dist):
     return base, roots, dist_infos
 
 
+def _is_hdd_trim_root(path):
+    base = os.path.basename(os.path.abspath(path).rstrip(os.sep))
+    low = base.lower()
+    if low.endswith((".dist-info", ".egg-info", ".libs", ".so", ".pyd")):
+        return False
+    if os.path.isdir(path):
+        return True
+    return os.path.isfile(path) and base.endswith(".py")
+
+
+def _site_root_for_path(path, site_roots):
+    ap = os.path.abspath(path)
+    best = ""
+    for site_root in site_roots:
+        sr = os.path.abspath(site_root)
+        if ap == sr or ap.startswith(sr + os.sep):
+            if len(sr) > len(best):
+                best = sr
+    return best
+
+
+def _root_path_for_site_file(path, site_roots):
+    site_root = _site_root_for_path(path, site_roots)
+    if not site_root:
+        return ""
+    try:
+        rel = os.path.relpath(os.path.abspath(path), site_root)
+    except ValueError:
+        return ""
+    top = _record_path_top_level(rel)
+    if not top:
+        return ""
+    candidate = os.path.join(site_root, top)
+    if os.path.isdir(candidate) or os.path.isfile(candidate):
+        return os.path.abspath(candidate)
+    if top.endswith(".py"):
+        module_candidate = os.path.join(site_root, top)
+        if os.path.isfile(module_candidate):
+            return os.path.abspath(module_candidate)
+    return ""
+
+
+def _library_root_for_import_name(import_name, site_roots):
+    try:
+        spec = importlib.util.find_spec(import_name)
+    except (ImportError, AttributeError, ValueError):
+        return ""
+    if spec is None:
+        return ""
+    candidates = []
+    origin = spec.origin or ""
+    if origin and origin not in {"built-in", "frozen"}:
+        candidates.append(origin)
+    for loc in spec.submodule_search_locations or []:
+        candidates.append(loc)
+    for candidate in candidates:
+        root = _root_path_for_site_file(candidate, site_roots)
+        if root and _is_hdd_trim_root(root):
+            return root
+    return ""
+
+
+def _collect_runtime_loaded_library_paths(lambda_script, site_roots):
+    if not site_roots:
+        return [], []
+    timeout_s = int(os.environ.get("AUTO_TRIMMER_TRACE_TIMEOUT", "300") or "300")
+    if timeout_s <= 0:
+        timeout_s = 300
+    script = r'''
+import importlib.util
+import json
+import os
+import sys
+
+lambda_path = os.environ["AUTOTRIM_LAMBDA_PATH"]
+module_name = "__autotrim_runtime_probe__"
+spec = importlib.util.spec_from_file_location(module_name, lambda_path)
+if spec is None or spec.loader is None:
+    raise RuntimeError("failed to load lambda spec")
+module = importlib.util.module_from_spec(spec)
+sys.modules[module_name] = module
+spec.loader.exec_module(module)
+payload = {}
+for name, mod in list(sys.modules.items()):
+    path = getattr(mod, "__file__", None)
+    if path:
+        payload[name] = os.path.abspath(path)
+print("__AUTOTRIMMER_RUNTIME_MODULES__=" + json.dumps(payload, sort_keys=True))
+'''
+    env = os.environ.copy()
+    env["AUTOTRIM_LAMBDA_PATH"] = os.path.abspath(lambda_script)
+    script_dir = os.path.dirname(os.path.abspath(lambda_script))
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout_s,
+            cwd=script_dir,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("Runtime library probe timed out after %s seconds.", timeout_s)
+        return [], []
+    if proc.returncode != 0:
+        snippet = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[:1000]
+        logger.warning("Runtime library probe failed with exit=%s: %s", proc.returncode, snippet)
+        return [], []
+
+    marker = "__AUTOTRIMMER_RUNTIME_MODULES__="
+    payload = None
+    for line in (proc.stdout or "").splitlines():
+        if line.startswith(marker):
+            payload = line[len(marker):]
+    if not payload:
+        logger.warning("Runtime library probe did not emit module payload.")
+        return [], []
+    try:
+        modules = json.loads(payload)
+    except Exception as exc:
+        logger.warning("Runtime library probe payload parse failed: %s", exc)
+        return [], []
+
+    roots = set()
+    root_names = set()
+    for path in modules.values():
+        root = _root_path_for_site_file(path, site_roots)
+        if not root:
+            continue
+        roots.add(os.path.abspath(root))
+        root_names.add(os.path.basename(root))
+    return sorted(roots), sorted(root_names)
+
+
 def _distribution_import_names_from_records(dist):
     names = set()
     try:
@@ -244,14 +384,12 @@ def _collect_library_paths_from_site_packages(target_dir):
     import_names = _top_level_imports_from_lambda(lambda_script)
     import_seed_dist_names = _dist_names_for_imports(import_names)
     requirements_seed_dist_names = _requirements_distribution_names(target_dir)
-    seed_dist_names = sorted(set(import_seed_dist_names) | set(requirements_seed_dist_names))
-    dists = _expand_distribution_closure(seed_dist_names)
+    copy_seed_dist_names = sorted(set(import_seed_dist_names) | set(requirements_seed_dist_names))
+    dists = _expand_distribution_closure(copy_seed_dist_names)
 
     copy_paths = set()
-    trim_roots = set()
     dist_info_paths = set()
     site_roots = set()
-    excluded_lower = {name.lower() for name in _SCOPE_EXCLUDED_TOP_LEVEL}
     for dist in dists:
         base, roots, dist_infos = _top_levels_for_distribution(dist)
         if base:
@@ -259,11 +397,28 @@ def _collect_library_paths_from_site_packages(target_dir):
         copy_paths.update(roots)
         copy_paths.update(dist_infos)
         dist_info_paths.update(dist_infos)
-        for root in roots:
-            if os.path.basename(root).lower() in excluded_lower:
-                continue
-            if os.path.isdir(root) or (os.path.isfile(root) and root.endswith((".py", ".so", ".pyd"))):
-                trim_roots.add(os.path.abspath(root))
+
+    direct_import_roots = {
+        root
+        for root in (_library_root_for_import_name(name, site_roots) for name in import_names)
+        if root
+    }
+    runtime_loaded_roots, runtime_loaded_root_names = _collect_runtime_loaded_library_paths(
+        lambda_script,
+        sorted(site_roots),
+    )
+    runtime_loaded_roots = {os.path.abspath(root) for root in runtime_loaded_roots}
+    copy_paths.update(runtime_loaded_roots)
+
+    excluded_lower = {name.lower() for name in _SCOPE_EXCLUDED_TOP_LEVEL}
+    scope_excluded_hits = set()
+    trim_roots = set()
+    for root in sorted(direct_import_roots | runtime_loaded_roots):
+        if os.path.basename(root).lower() in excluded_lower:
+            scope_excluded_hits.add(os.path.abspath(root))
+            continue
+        if _is_hdd_trim_root(root):
+            trim_roots.add(os.path.abspath(root))
 
     library_paths = sorted(trim_roots)
     allowlist_raw = (os.environ.get("AUTO_TRIMMER_LIBRARY_ALLOWLIST") or "").strip()
@@ -290,10 +445,16 @@ def _collect_library_paths_from_site_packages(target_dir):
         "lambda_imports": import_names,
         "import_seed_distributions": import_seed_dist_names,
         "requirements_seed_distributions": requirements_seed_dist_names,
-        "seed_distributions": seed_dist_names,
+        "copy_seed_distributions": copy_seed_dist_names,
+        "seed_distributions": copy_seed_dist_names,
         "distributions": sorted({dist.metadata.get("Name", "") for dist in dists if dist.metadata.get("Name")}),
         "site_roots": sorted(site_roots),
         "library_allowlist": sorted(library_allowlist),
+        "scope_excluded_top_level": sorted(_SCOPE_EXCLUDED_TOP_LEVEL),
+        "scope_excluded_hits": sorted(scope_excluded_hits),
+        "direct_import_library_paths": sorted(direct_import_roots),
+        "runtime_loaded_library_paths": sorted(runtime_loaded_roots),
+        "runtime_loaded_roots": runtime_loaded_root_names,
         "library_paths": library_paths,
         "copy_paths": sorted(os.path.abspath(p) for p in copy_paths),
         "dist_info_paths": sorted(os.path.abspath(p) for p in dist_info_paths),

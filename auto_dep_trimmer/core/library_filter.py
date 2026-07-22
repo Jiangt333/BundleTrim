@@ -218,7 +218,7 @@ def collect_root_filter_metrics(
             requirement_declared=requirement_declared,
             target_usage=usage,
             target_usage_nonempty=target_usage_nonempty,
-            support_only=(not direct_import and not requirement_declared and not target_usage_nonempty),
+            support_only=(not direct_import and not target_usage_nonempty),
             is_libs=root_name.endswith(".libs"),
             is_binary_file=os.path.isfile(root) and root.endswith(NATIVE_SUFFIXES),
             is_tooling=root_name in TOOLING_ROOTS,
@@ -352,19 +352,28 @@ def apply_support_only_high_risk_filter(
         lambda_import_roots,
         requirement_declared_roots=requirement_declared_roots,
     )
-    excluded = [
+    filter_disabled = os.getenv("AUTO_TRIMMER_DISABLE_HIGH_RISK_LIBRARY_FILTER", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    excluded_if_enabled = [
         m for m in metrics
         if m.skip_trim and (m.is_protected_single_file or m.root_name.lower() not in library_allowlist)
     ]
+    excluded = [] if filter_disabled else excluded_if_enabled
     excluded_roots = {m.root for m in excluded}
     filtered = [os.path.abspath(p) for p in library_paths if os.path.abspath(p) not in excluded_roots]
     profile = {
+        "filter_disabled": filter_disabled,
         "lambda_import_roots": sorted(lambda_import_roots),
         "requirement_distributions": sorted(requirement_dist_names),
         "requirement_declared_roots": sorted(requirement_declared_roots),
         "library_allowlist": sorted(library_allowlist),
         "library_paths_before_filter": [os.path.abspath(p) for p in library_paths],
         "library_paths_after_filter": filtered,
+        "excluded_trim_roots_if_enabled": [asdict(m) for m in excluded_if_enabled],
         "excluded_trim_roots": [asdict(m) for m in excluded],
         "root_metrics": [asdict(m) for m in metrics],
     }
@@ -380,6 +389,20 @@ def apply_support_only_high_risk_filter(
             logger.warning("[LibraryFilter] failed to write profile: %s", exc)
 
     if logger:
+        if filter_disabled:
+            summary = [
+                {
+                    "root": m.root,
+                    "root_name": m.root_name,
+                    "reasons": m.decision_reasons,
+                }
+                for m in excluded_if_enabled
+            ]
+            logger.info(
+                "[LibraryFilter] disabled by AUTO_TRIMMER_DISABLE_HIGH_RISK_LIBRARY_FILTER; "
+                "would exclude if enabled: %s",
+                summary,
+            )
         if excluded:
             summary = [
                 {

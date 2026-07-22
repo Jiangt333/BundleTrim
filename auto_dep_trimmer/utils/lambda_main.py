@@ -51,7 +51,7 @@ import threading
 LAMBDA_PATH = {lambda_path!r}
 MODULE_NAME = {mod_name!r}
 HANDLER_NAME = {handler_name!r}
-_EXTERNAL_WAIT_TOTALS = {{"s3": 0.0}}
+_EXTERNAL_WAIT_TOTALS = {{}}
 _EXTERNAL_WAIT_STATE = threading.local()
 
 
@@ -78,36 +78,6 @@ def _external_wait_snapshot():
 def _external_wait_delta(before, after):
     keys = set(before) | set(after)
     return {{key: max(0.0, float(after.get(key, 0.0)) - float(before.get(key, 0.0))) for key in keys}}
-
-
-def _install_external_wait_instrumentation():
-    try:
-        import botocore.client
-    except Exception:
-        return
-    base_client = getattr(botocore.client, "BaseClient", None)
-    if base_client is None:
-        return
-    original = getattr(base_client, "_make_api_call", None)
-    if original is None or getattr(original, "_autotrim_external_wait_wrapped", False):
-        return
-
-    def _autotrim_make_api_call(self, operation_name, api_params):
-        service = ""
-        try:
-            service = self.meta.service_model.service_name
-        except Exception:
-            service = ""
-        if service != "s3":
-            return original(self, operation_name, api_params)
-        _t0 = time.perf_counter()
-        try:
-            return original(self, operation_name, api_params)
-        finally:
-            _record_external_wait("s3", str(operation_name), time.perf_counter() - _t0)
-
-    _autotrim_make_api_call._autotrim_external_wait_wrapped = True
-    base_client._make_api_call = _autotrim_make_api_call
 
 
 def _external_wait_enabled():
@@ -245,7 +215,6 @@ def _iter_tests(data):
             yield 0, "<single>", data, {{}}, bool(getattr(data, "expect_failure", False))
 
 def main():
-    _install_external_wait_instrumentation()
     _install_urllib3_wait_instrumentation()
     _install_requests_wait_instrumentation()
     _install_urllib_request_wait_instrumentation()

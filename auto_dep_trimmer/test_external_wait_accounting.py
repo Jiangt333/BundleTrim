@@ -8,23 +8,21 @@ from pipeline.trim import run_entry_script_oracle
 from core.tracer import Tracer
 
 
-def _marker(seconds, service="s3", operation="GetObject"):
+def _marker(seconds, service="http", operation="GET"):
     return "[AUTO_TRIM][EXTERNAL_WAIT] " + json.dumps(
         {"service": service, "operation": operation, "seconds": seconds}
     )
 
 
-def test_parse_external_wait_sums_markers_and_filters_service():
+def test_parse_external_wait_sums_all_markers():
     text = "\n".join([
         "noise",
         _marker(1.25),
-        _marker(2.5, operation="PutObject"),
-        _marker(7.0, service="dynamodb"),
+        _marker(2.5, operation="POST"),
+        _marker(7.0),
         "[AUTO_TRIM][EXTERNAL_WAIT] not-json",
     ])
     assert parse_external_wait_seconds(text) == 10.75
-    assert parse_external_wait_seconds(text, service="s3") == 3.75
-    assert parse_external_wait_seconds(text, service="dynamodb") == 7.0
 
 
 def test_adjusted_seconds_clamps_at_zero():
@@ -90,6 +88,21 @@ def test_generated_entry_records_urllib3_external_wait(tmp_path, monkeypatch):
     urllib3.connectionpool.HTTPConnectionPool.urlopen(Pool(), "GET", "/")
     after = ns["_external_wait_snapshot"]()
     assert after.get("http", 0.0) > before.get("http", 0.0)
+
+
+def test_generated_entry_has_no_s3_specific_external_wait_patch(tmp_path):
+    from utils.lambda_main import prepare_entry_script
+
+    lambda_py = tmp_path / "lambda.py"
+    lambda_py.write_text("def handler(event, context=None):\n    return 'ok'\n")
+    (tmp_path / "data.json").write_text('{"event": {}}')
+    entry = prepare_entry_script(str(lambda_py))
+    text = Path(entry).read_text()
+
+    assert "botocore.client" not in text
+    assert "BaseClient" not in text
+    assert '_record_external_wait("s3"' not in text
+    assert "_EXTERNAL_WAIT_TOTALS = {}" in text
 
 
 def test_generated_entry_records_requests_external_wait_and_does_not_override_explicit_timeout(tmp_path, monkeypatch):

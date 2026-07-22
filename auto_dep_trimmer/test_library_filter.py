@@ -83,7 +83,7 @@ def test_support_only_low_risk_root_is_not_filtered(tmp_path):
     assert metrics[0].skip_trim is False
 
 
-def test_requirement_declared_root_is_not_support_only(tmp_path):
+def test_requirement_declared_root_no_longer_disables_support_only_filter(tmp_path):
     target = tmp_path / "case"
     target.mkdir()
     _write(target / "lambda.py", "import joblib\n")
@@ -105,11 +105,11 @@ def test_requirement_declared_root_is_not_support_only(tmp_path):
         str(target / "lambda.py"),
     )
 
-    assert filtered == [os.path.abspath(sklearn)]
+    assert filtered == []
     assert profile["root_metrics"][0]["requirement_declared"] is True
-    assert profile["root_metrics"][0]["support_only"] is False
+    assert profile["root_metrics"][0]["support_only"] is True
     assert profile["root_metrics"][0]["high_risk"] is True
-    assert profile["root_metrics"][0]["skip_trim"] is False
+    assert profile["root_metrics"][0]["skip_trim"] is True
 
 
 def test_top_level_six_py_is_filtered(tmp_path):

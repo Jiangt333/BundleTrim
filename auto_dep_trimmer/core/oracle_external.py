@@ -6,7 +6,7 @@ EXTERNAL_WAIT_MARKER = "[AUTO_TRIM][EXTERNAL_WAIT] "
 EXTERNAL_SUMMARY_MARKER = "[AUTO_TRIM][ORACLE_EXTERNAL_SUMMARY] "
 
 
-def parse_external_wait_seconds(text: str | bytes | None, service: str | None = None) -> float:
+def parse_external_wait_seconds(text: str | bytes | None) -> float:
     if not text:
         return 0.0
     if isinstance(text, bytes):
@@ -19,8 +19,6 @@ def parse_external_wait_seconds(text: str | bytes | None, service: str | None = 
         try:
             data = json.loads(payload)
         except Exception:
-            continue
-        if service and data.get("service") != service:
             continue
         try:
             total += float(data.get("seconds") or 0.0)
