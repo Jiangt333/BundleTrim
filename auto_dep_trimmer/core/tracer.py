@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import signal
 import time
 import subprocess
 import sys
@@ -18,8 +19,8 @@ except ModuleNotFoundError:
 
 
 class Tracer:
-    # Coverage instrumentation can be very slow (e.g. chdb under coverage). Use env to override.
-    TRACE_TIMEOUT_SECONDS = int(os.environ.get("AUTO_TRIMMER_TRACE_TIMEOUT", "300"))
+    # Coverage instrumentation can be very slow for ML stacks; use env to override.
+    TRACE_TIMEOUT_SECONDS = int(os.environ.get("AUTO_TRIMMER_TRACE_TIMEOUT", "1200"))
 
     def __init__(self, target_script_path, library_paths):
         self.target_script = os.path.abspath(target_script_path)
@@ -56,14 +57,20 @@ class Tracer:
             try:
                 stdout_text, _ = proc.communicate(timeout=self.TRACE_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                proc.terminate()
                 try:
-                    stdout_text, _ = proc.communicate(timeout=10)
+                    stdout_text, _ = proc.communicate(timeout=30)
                 except Exception:
-                    stdout_text = ""
+                    proc.kill()
+                    try:
+                        stdout_text, _ = proc.communicate(timeout=10)
+                    except Exception:
+                        stdout_text = ""
                 print("Error during tracing execution: tracing subprocess timed out")
                 if stdout_text:
                     self._parse_subprocess_output(stdout_text)
+                if _needs_coverage_fallback(self.covered_lines):
+                    self._maybe_rebuild_from_coverage_json(script_dir)
                 return self.covered_lines
             if stdout_text:
                 self._parse_subprocess_output(stdout_text)
@@ -187,12 +194,91 @@ def _run_trace_subprocess(
 ) -> None:
     """Library tracing subprocess."""
     lib_abs = [os.path.abspath(p) for p in library_paths]
+    script_dir = os.path.dirname(target_script)
     cov = coverage.Coverage(source=lib_abs)
     covered_lines = {}
+    coverage_started = False
+    coverage_emitted = False
+
+    def _collect_covered_lines() -> Dict[str, List[int]]:
+        collected: Dict[str, List[int]] = {}
+        try:
+            cov.load()
+            data = cov.get_data()
+            for filename in data.measured_files():
+                filename_abs = os.path.abspath(filename)
+                if any(filename_abs.startswith(lp) for lp in lib_abs):
+                    lines = data.lines(filename)
+                    collected[filename_abs] = sorted(lines or [])
+        except Exception as e:
+            print(f"Warning: failed to collect coverage data: {e}")
+        return collected
+
+    def _write_coverage_json() -> None:
+        try:
+            proj_dir = os.path.dirname(target_script)
+            out_json = os.path.join(proj_dir, "coverage.json")
+            cov.json_report(outfile=out_json)
+            try:
+                with open(out_json, "r", encoding="utf-8") as f:
+                    cov_json = json.load(f)
+                cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
+                with open(out_json, "w", encoding="utf-8") as f:
+                    json.dump(cov_json, f, ensure_ascii=False)
+            except Exception:
+                pass
+
+            archive_dirname = (os.environ.get("AUTO_TRIMMER_COVERAGE_ARCHIVE_DIR") or ".autotrim_coverage_reports").strip()
+            if not archive_dirname:
+                archive_dirname = ".autotrim_coverage_reports"
+            archive_dir = os.path.join(proj_dir, archive_dirname)
+            os.makedirs(archive_dir, exist_ok=True)
+
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            ms = int((time.time() % 1) * 1000)
+            snap_name = f"coverage_{ts}_{ms:03d}.json"
+            snap_path = os.path.join(archive_dir, snap_name)
+            cov.json_report(outfile=snap_path)
+            try:
+                with open(snap_path, "r", encoding="utf-8") as f:
+                    cov_json = json.load(f)
+                cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
+                with open(snap_path, "w", encoding="utf-8") as f:
+                    json.dump(cov_json, f, ensure_ascii=False)
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"Warning: failed to write coverage.json: {e}")
+
+    def _stop_save_emit_coverage() -> None:
+        nonlocal coverage_started, coverage_emitted, covered_lines
+        if coverage_emitted:
+            return
+        if coverage_started:
+            try:
+                cov.stop()
+            except Exception as e:
+                print(f"Warning: failed to stop coverage: {e}")
+            try:
+                cov.save()
+            except Exception as e:
+                print(f"Warning: failed to save coverage: {e}")
+        _write_coverage_json()
+        covered_lines = _collect_covered_lines()
+        print("__AUTOTRIMMER_COVERAGE__=" + json.dumps({"lines": covered_lines}, sort_keys=True))
+        sys.stdout.flush()
+        coverage_emitted = True
+
+    def _handle_termination(signum, frame):
+        print(f"Tracing subprocess received signal {signum}; exporting partial coverage.")
+        _stop_save_emit_coverage()
+        raise SystemExit(124)
+
+    signal.signal(signal.SIGTERM, _handle_termination)
     # 生成 .coverage 文件
     cov.start()
+    coverage_started = True
 
-    script_dir = os.path.dirname(target_script)
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
 
@@ -205,59 +291,7 @@ def _run_trace_subprocess(
     except Exception as e:
         print(f"Error during tracing execution: {e}")
     finally:
-        cov.stop()
-        cov.save()
-
-    # Always export a JSON snapshot next to target lambda for post-run inspection.
-    # This keeps `.coverage` (raw DB) and `coverage.json` (readable artifact) in sync.
-    # Also archive every trace snapshot under one project-local directory.
-    try:
-        proj_dir = os.path.dirname(target_script)
-        out_json = os.path.join(proj_dir, "coverage.json")
-        cov.json_report(outfile=out_json)
-        try:
-            with open(out_json, "r", encoding="utf-8") as f:
-                cov_json = json.load(f)
-            cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
-            with open(out_json, "w", encoding="utf-8") as f:
-                json.dump(cov_json, f, ensure_ascii=False)
-        except Exception:
-            pass
-
-        archive_dirname = (os.environ.get("AUTO_TRIMMER_COVERAGE_ARCHIVE_DIR") or ".autotrim_coverage_reports").strip()
-        if not archive_dirname:
-            archive_dirname = ".autotrim_coverage_reports"
-        archive_dir = os.path.join(proj_dir, archive_dirname)
-        os.makedirs(archive_dir, exist_ok=True)
-
-        ts = time.strftime("%Y%m%d_%H%M%S")
-        ms = int((time.time() % 1) * 1000)
-        snap_name = f"coverage_{ts}_{ms:03d}.json"
-        snap_path = os.path.join(archive_dir, snap_name)
-        cov.json_report(outfile=snap_path)
-        try:
-            with open(snap_path, "r", encoding="utf-8") as f:
-                cov_json = json.load(f)
-            cov_json = _normalize_coverage_json_files_keys_to_abs(cov_json, script_dir)
-            with open(snap_path, "w", encoding="utf-8") as f:
-                json.dump(cov_json, f, ensure_ascii=False)
-        except Exception:
-            pass
-    except Exception as e:
-        print(f"Warning: failed to write coverage.json: {e}")
-    
-    # 解析收集到的原始.coverage数据
-    cov.load()
-    data = cov.get_data()
-    for filename in data.measured_files():
-        filename_abs = os.path.abspath(filename)
-        if any(filename_abs.startswith(lp) for lp in lib_abs):
-            lines = data.lines(filename)    # 获取执行过的行号
-            covered_lines[filename_abs] = sorted(lines or [])
-
-    # 将数据传回主进程
-    payload = {"lines": covered_lines}
-    print("__AUTOTRIMMER_COVERAGE__=" + json.dumps(payload, sort_keys=True))
+        _stop_save_emit_coverage()
 
 
 if __name__ == "__main__":

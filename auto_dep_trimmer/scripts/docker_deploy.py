@@ -39,6 +39,7 @@ DEFAULT_ROLE = "arn:aws:iam::504710517055:role/service-role/myLambdaFunction-rol
 DEFAULT_MEMORY = 3008
 DEFAULT_TIMEOUT = 120
 DEFAULT_EPHEMERAL = 5120
+ORIGINAL_APP_FILE_MANIFEST = ".autotrim_original_task_files.json"
 
 # 系统 OS 依赖映射（按 requirements.txt 中的包名匹配）
 OS_DEPS_MAP = {
@@ -396,6 +397,14 @@ def prepare_build_context(app_dir: str, include_tool: bool) -> str:
 
     app_dst = os.path.join(ctx_dir, "app")
     shutil.copytree(app_dir, app_dst, symlinks=False)
+    original_files = []
+    for root, _dirs, files in os.walk(app_dir):
+        for filename in files:
+            full = os.path.join(root, filename)
+            rel = os.path.relpath(full, app_dir)
+            original_files.append(rel)
+    with open(os.path.join(app_dst, ORIGINAL_APP_FILE_MANIFEST), "w", encoding="utf-8") as f:
+        json.dump(sorted(original_files), f, ensure_ascii=False, indent=2)
     print(f"[INFO] 完整应用目录已复制到 {app_dst}")
 
     # 复制瘦身工具（仅 trimmed 模式需要）
@@ -627,6 +636,54 @@ if [ "${status}" -eq 0 ]; then
         cp "${LAMBDA_TASK_ROOT}/lambda_function.py" "${LAMBDA_TASK_ROOT}/lambda.py"
         rm -f "${LAMBDA_TASK_ROOT}/lambda_function.py"
     fi
+    python - <<'PY'
+import json
+import os
+import sys
+
+root = os.environ.get("LAMBDA_TASK_ROOT", "/var/task")
+manifest_path = os.path.join(root, ".autotrim_original_task_files.json")
+try:
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        original = set(json.load(f))
+except Exception:
+    original = set()
+
+removed = []
+for name in os.listdir(root):
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        continue
+    if name in original:
+        continue
+    if not name.endswith(".pth"):
+        continue
+    try:
+        os.remove(path)
+        removed.append(name)
+    except OSError as exc:
+        print(f"[AUTO_TRIMMER] failed to remove generated root .pth {name}: {exc}", file=sys.stderr)
+        raise
+if removed:
+    print("[AUTO_TRIMMER] removed generated root .pth files before commit: " + ", ".join(sorted(removed)))
+
+for name in os.listdir(root):
+    if not name.endswith(".pth"):
+        continue
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        continue
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for _ in f:
+                pass
+    except UnicodeDecodeError as exc:
+        print(
+            f"[AUTO_TRIMMER] invalid root .pth for AWS bootstrap: {path}: {exc}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+PY
     rm -rf "${LAMBDA_TASK_ROOT}"/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*.origbak            "${LAMBDA_TASK_ROOT}"/*/*/*.origbak            "${LAMBDA_TASK_ROOT}"/.autotrim_*            "${LAMBDA_TASK_ROOT}"/lambda_autotrim_entry.py            "${LAMBDA_TASK_ROOT}"/reachable_library_context.json            /opt/auto_dep_trimmer
 else
     echo "[AUTO_TRIMMER] trim failed with exit code ${status}; logs were copied to /host_logs."

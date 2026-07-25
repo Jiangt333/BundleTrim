@@ -60,6 +60,27 @@ def test_tracer_subprocess_keeps_tool_pythonpath_and_counts_external_wait(tmp_pa
     assert abs(tracer.external_wait_seconds - 0.125) < 1e-9
 
 
+def test_tracer_timeout_exports_partial_coverage(tmp_path, monkeypatch):
+    lib = tmp_path / "slowpkg"
+    lib.mkdir()
+    (lib / "__init__.py").write_text("def touched():\n    return 42\n")
+    entry = tmp_path / "entry.py"
+    entry.write_text(
+        "import time\n"
+        "import slowpkg\n"
+        "slowpkg.touched()\n"
+        "time.sleep(10)\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setattr(Tracer, "TRACE_TIMEOUT_SECONDS", 1)
+
+    tracer = Tracer(str(entry), [str(lib)])
+    covered = tracer.run_trace()
+
+    assert str(lib / "__init__.py") in covered
+    assert covered[str(lib / "__init__.py")]
+
+
 def test_generated_entry_records_urllib3_external_wait(tmp_path, monkeypatch):
     from utils.lambda_main import prepare_entry_script
 
