@@ -26,6 +26,10 @@ _SCOPE_EXCLUDED_TOP_LEVEL = frozenset({
     "dateutil", "jmespath",
 })
 
+_NON_TRIM_TOP_LEVEL = frozenset({
+    "_distutils_hack",
+})
+
 
 def _stdlib_names():
     names = set(getattr(sys, "stdlib_module_names", set()))
@@ -155,6 +159,8 @@ def _top_levels_for_distribution(dist):
 def _is_hdd_trim_root(path):
     base = os.path.basename(os.path.abspath(path).rstrip(os.sep))
     low = base.lower()
+    if low in _NON_TRIM_TOP_LEVEL:
+        return False
     if low.endswith((".dist-info", ".egg-info", ".libs", ".so", ".pyd")):
         return False
     if os.path.isdir(path):
@@ -412,13 +418,16 @@ def _collect_library_paths_from_site_packages(target_dir):
 
     excluded_lower = {name.lower() for name in _SCOPE_EXCLUDED_TOP_LEVEL}
     scope_excluded_hits = set()
+    non_trim_root_hits = set()
     trim_roots = set()
     for root in sorted(direct_import_roots | runtime_loaded_roots):
+        if not _is_hdd_trim_root(root):
+            non_trim_root_hits.add(os.path.abspath(root))
+            continue
         if os.path.basename(root).lower() in excluded_lower:
             scope_excluded_hits.add(os.path.abspath(root))
             continue
-        if _is_hdd_trim_root(root):
-            trim_roots.add(os.path.abspath(root))
+        trim_roots.add(os.path.abspath(root))
 
     library_paths = sorted(trim_roots)
     allowlist_raw = (os.environ.get("AUTO_TRIMMER_LIBRARY_ALLOWLIST") or "").strip()
@@ -452,6 +461,7 @@ def _collect_library_paths_from_site_packages(target_dir):
         "library_allowlist": sorted(library_allowlist),
         "scope_excluded_top_level": sorted(_SCOPE_EXCLUDED_TOP_LEVEL),
         "scope_excluded_hits": sorted(scope_excluded_hits),
+        "non_trim_root_hits": sorted(non_trim_root_hits),
         "direct_import_library_paths": sorted(direct_import_roots),
         "runtime_loaded_library_paths": sorted(runtime_loaded_roots),
         "runtime_loaded_roots": runtime_loaded_root_names,

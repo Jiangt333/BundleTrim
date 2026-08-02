@@ -327,6 +327,62 @@ def test_external_sdk_roots_are_copy_only_even_when_loaded(tmp_path, monkeypatch
     assert os.path.abspath(site / "boto3") in data["copy_paths"]
 
 
+def test_top_level_single_py_is_trim_root_and_distutils_hack_is_copy_only(tmp_path, monkeypatch):
+    site = tmp_path / "site-packages"
+    for rel in [
+        "six.py",
+        "six-1.17.0.dist-info/METADATA",
+        "_distutils_hack/__init__.py",
+        "_distutils_hack/override.py",
+        "setuptools-80.0.0.dist-info/METADATA",
+        "appdep/__init__.py",
+        "appdep-1.0.dist-info/METADATA",
+    ]:
+        path = site / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+
+    target = tmp_path / "app"
+    target.mkdir()
+    (target / "lambda.py").write_text("import six\nimport appdep\n", encoding="utf-8")
+
+    dists = [
+        FakeDist("six", ["six.py", "six-1.17.0.dist-info/METADATA"], base=str(site)),
+        FakeDist(
+            "setuptools",
+            ["_distutils_hack/__init__.py", "_distutils_hack/override.py", "setuptools-80.0.0.dist-info/METADATA"],
+            base=str(site),
+        ),
+        FakeDist("appdep", ["appdep/__init__.py", "appdep-1.0.dist-info/METADATA"], base=str(site)),
+    ]
+    fake = FakeMetadata(packages_map={"six": ["six"], "appdep": ["appdep"]}, dists=dists)
+    monkeypatch.setattr(main, "importlib_metadata", fake)
+
+    def fake_find_spec(name):
+        origins = {
+            "six": str(site / "six.py"),
+            "appdep": str(site / "appdep" / "__init__.py"),
+        }
+        origin = origins.get(name)
+        return SimpleNamespace(origin=origin, submodule_search_locations=None) if origin else None
+
+    monkeypatch.setattr(main.importlib.util, "find_spec", fake_find_spec)
+    monkeypatch.setattr(
+        main,
+        "_collect_runtime_loaded_library_paths",
+        lambda _lambda, _sites: ([str(site / "six.py"), str(site / "_distutils_hack"), str(site / "appdep")], ["six.py", "_distutils_hack", "appdep"]),
+    )
+
+    library_paths = main._collect_library_paths_from_site_packages(str(target))
+    data = __import__("json").loads((target / "autotrim_library_manifest.json").read_text(encoding="utf-8"))
+
+    assert {os.path.basename(path) for path in library_paths} == {"appdep", "six.py"}
+    assert os.path.abspath(site / "six.py") in data["copy_paths"]
+    assert os.path.abspath(site / "_distutils_hack") in data["copy_paths"]
+    assert os.path.abspath(site / "six.py") not in data["non_trim_root_hits"]
+    assert os.path.abspath(site / "_distutils_hack") in data["non_trim_root_hits"]
+
+
 def test_native_and_metadata_roots_are_not_trim_roots(tmp_path, monkeypatch):
     site = tmp_path / "site-packages"
     for rel in [

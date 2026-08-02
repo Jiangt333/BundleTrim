@@ -525,7 +525,11 @@ def _dce_visit_module_body(tree: ast.Module, filepath: str) -> List[str]:
                     else:
                         all_logs.append(f"{rel}::{qn} — 无死代码")
             elif isinstance(st, ast.ClassDef):
-                visit_stmts(st.body, enclosing_class=st.name)
+                # Class methods mutate object/class state through self/cls and
+                # descriptors.  Function-local DCE cannot safely prove those
+                # writes dead, so keep method bodies intact and leave class
+                # slimming to HDD/oracle.
+                continue
 
     visit_stmts(tree.body)
     return all_logs

@@ -11,7 +11,6 @@ from core.risk_analyzer import _StaticRiskVisitor
 
 
 TOOLING_ROOTS = {"_distutils_hack", "pkg_resources", "setuptools"}
-PROTECTED_SINGLE_FILE_ROOTS = {"six.py"}
 DIST_IMPORT_ALIASES = {
     "beautifulsoup4": {"bs4"},
     "opencv_python": {"cv2"},
@@ -58,7 +57,6 @@ class RootFilterMetrics:
     is_libs: bool = False
     is_binary_file: bool = False
     is_tooling: bool = False
-    is_protected_single_file: bool = False
     max_module_risk: int = 0
     max_module_risk_module: str = ""
     dynamic_import_count: int = 0
@@ -222,7 +220,6 @@ def collect_root_filter_metrics(
             is_libs=root_name.endswith(".libs"),
             is_binary_file=os.path.isfile(root) and root.endswith(NATIVE_SUFFIXES),
             is_tooling=root_name in TOOLING_ROOTS,
-            is_protected_single_file=os.path.isfile(root) and os.path.basename(root) in PROTECTED_SINGLE_FILE_ROOTS,
         )
         for filepath in _iter_root_files(root):
             if filepath.endswith(".py"):
@@ -285,9 +282,6 @@ def _classify_root(item: RootFilterMetrics) -> None:
         item.strong_risk_reasons.append("binary_extension_file")
     if item.is_tooling:
         item.strong_risk_reasons.append("startup_packaging_tooling")
-    if item.is_protected_single_file:
-        item.strong_risk_reasons.append("protected_single_file_root")
-
     # Rule 1: one extremely risky module in a support-only root is enough.
     # This catches compatibility/dynamic modules whose behavior is mostly
     # encoded through getattr/importlib/dunder dispatch rather than plain calls.
@@ -329,7 +323,7 @@ def _classify_root(item: RootFilterMetrics) -> None:
         )
 
     item.high_risk = bool(item.strong_risk_reasons or item.scored_risk_reasons)
-    item.skip_trim = bool(item.is_protected_single_file or (item.support_only and item.high_risk))
+    item.skip_trim = bool(item.support_only and item.high_risk)
     if item.skip_trim:
         item.decision_reasons.extend(item.strong_risk_reasons)
         item.decision_reasons.extend(item.scored_risk_reasons)
@@ -360,7 +354,7 @@ def apply_support_only_high_risk_filter(
     }
     excluded_if_enabled = [
         m for m in metrics
-        if m.skip_trim and (m.is_protected_single_file or m.root_name.lower() not in library_allowlist)
+        if m.skip_trim and m.root_name.lower() not in library_allowlist
     ]
     excluded = [] if filter_disabled else excluded_if_enabled
     excluded_roots = {m.root for m in excluded}

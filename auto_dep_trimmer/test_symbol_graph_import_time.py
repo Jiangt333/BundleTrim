@@ -659,6 +659,39 @@ value = Circle.area
     assert not (len(square_area.body) == 1 and square_area.body[0].__class__.__name__ == "Pass")
 
 
+
+def test_preslim_aggressive_does_not_stub_class_methods(tmp_path):
+    from core.rewriter import _PreSlimModuleRewriter
+
+    _write(
+        tmp_path / "lib.py",
+        """
+class FileHandle:
+    def __init__(self):
+        self._fh = None
+        self.open()
+        assert self._fh is not None
+
+    def open(self):
+        self._fh = object()
+
+def helper():
+    return 1
+""",
+    )
+
+    graph = LibrarySymbolGraph([str(tmp_path / "lib.py")], covered_lines_map={}, target_usage={})
+    info = graph.module_infos["lib"]
+    tree = _PreSlimModuleRewriter(info, set(), graph, strategy="aggressive").rewrite()
+    cls = next(node for node in tree.body if getattr(node, "name", None) == "FileHandle")
+    open_method = next(stmt for stmt in cls.body if getattr(stmt, "name", None) == "open")
+    helper = next(node for node in tree.body if getattr(node, "name", None) == "helper")
+
+    assert not (len(open_method.body) == 1 and open_method.body[0].__class__.__name__ == "Pass")
+    assert any(getattr(stmt, "targets", None) for stmt in open_method.body)
+    assert len(helper.body) == 1
+    assert helper.body[0].__class__.__name__ == "Pass"
+
 def test_preslim_aggressive_does_not_keep_live_function_due_to_live_symbol(tmp_path):
     from core.rewriter import _PreSlimModuleRewriter
 

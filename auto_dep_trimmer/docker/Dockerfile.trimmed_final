@@ -22,12 +22,6 @@ RUN case "${APPNAME}" in \
         chdb-olap*)  echo "TZ=US/Eastern" >> /root/.bashrc ;; \
     esac
 
-# 瘦身后用 lambda_function.py 替换 lambda.py（AWS 入口文件覆盖瘦身入口）。
-RUN if [ -f ${LAMBDA_TASK_ROOT}/lambda_function.py ]; then \
-        cp ${LAMBDA_TASK_ROOT}/lambda_function.py ${LAMBDA_TASK_ROOT}/lambda.py && \
-        rm ${LAMBDA_TASK_ROOT}/lambda_function.py; \
-    fi
-
 # 清理瘦身中间产物 + 工具源码（保留日志文件和 __pycache__）。
 RUN rm -rf ${LAMBDA_TASK_ROOT}/*.origbak \
            ${LAMBDA_TASK_ROOT}/*/*.origbak \

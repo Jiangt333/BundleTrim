@@ -98,13 +98,61 @@ def _external_wait_call(service, operation, func, *args, **kwargs):
             _EXTERNAL_WAIT_STATE.depth = max(0, int(getattr(_EXTERNAL_WAIT_STATE, "depth", 1) or 1) - 1)
 
 
-def _default_http_timeout():
-    raw = os.environ.get("AUTO_TRIMMER_EXTERNAL_HTTP_TIMEOUT", "30").strip()
+def _proxy_url_from_env():
+    no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    if no_proxy.strip() == "*":
+        return None
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        value = os.environ.get(key)
+        if value:
+            return value
+    return None
+
+
+def _default_user_agent():
+    return os.environ.get(
+        "AUTO_TRIMMER_HTTP_USER_AGENT",
+        "Agent-Slicer-AutoTrimmer/1.0 (+https://github.com/openai/codex)",
+    )
+
+
+def _headers_with_default_user_agent(headers):
+    user_agent = _default_user_agent()
+    if not user_agent:
+        return headers
+    if headers is None:
+        return {{"User-Agent": user_agent}}
     try:
-        value = float(raw)
+        for key in headers:
+            if str(key).lower() == "user-agent":
+                return headers
+        updated = dict(headers)
+        updated["User-Agent"] = user_agent
+        return updated
     except Exception:
-        value = 30.0
-    return value if value > 0 else None
+        return headers
+
+
+def _install_urllib3_proxy_env_adapter():
+    proxy_url = _proxy_url_from_env()
+    if not proxy_url:
+        return
+    try:
+        import urllib3
+    except Exception:
+        return
+    original_pool_manager = getattr(urllib3, "PoolManager", None)
+    proxy_manager = getattr(urllib3, "ProxyManager", None)
+    if original_pool_manager is None or proxy_manager is None:
+        return
+    if getattr(original_pool_manager, "_autotrim_proxy_env_wrapped", False):
+        return
+
+    def _autotrim_pool_manager(*args, **kwargs):
+        return proxy_manager(proxy_url, *args, **kwargs)
+
+    _autotrim_pool_manager._autotrim_proxy_env_wrapped = True
+    urllib3.PoolManager = _autotrim_pool_manager
 
 
 def _install_urllib3_wait_instrumentation():
@@ -120,10 +168,7 @@ def _install_urllib3_wait_instrumentation():
         return
 
     def _autotrim_urlopen(self, method, url, *args, **kwargs):
-        if kwargs.get("timeout") is None:
-            timeout = _default_http_timeout()
-            if timeout is not None:
-                kwargs["timeout"] = timeout
+        kwargs["headers"] = _headers_with_default_user_agent(kwargs.get("headers"))
         operation = "urllib3." + str(method or "REQUEST")
         return _external_wait_call("http", operation, original, self, method, url, *args, **kwargs)
 
@@ -144,12 +189,26 @@ def _install_requests_wait_instrumentation():
         return
 
     def _autotrim_request(self, method, url, **kwargs):
-        if kwargs.get("timeout") is None:
-            timeout = _default_http_timeout()
-            if timeout is not None:
-                kwargs["timeout"] = timeout
+        kwargs["headers"] = _headers_with_default_user_agent(kwargs.get("headers"))
         operation = "requests." + str(method or "REQUEST").upper()
-        return _external_wait_call("http", operation, original, self, method, url, **kwargs)
+        last_exc = None
+        for attempt in range(1, 4):
+            try:
+                return _external_wait_call("http", operation, original, self, method, url, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                if attempt >= 3:
+                    break
+                print(
+                    "[AUTO_TRIM][HTTP_RETRY] "
+                    + json.dumps(
+                        {{"operation": operation, "url": str(url), "attempt": attempt, "exc_type": type(exc).__name__, "exc_msg": str(exc)}},
+                        ensure_ascii=False,
+                    ),
+                    file=sys.stderr,
+                )
+                time.sleep(attempt)
+        raise last_exc
 
     _autotrim_request._autotrim_external_wait_wrapped = True
     session_cls.request = _autotrim_request
@@ -165,10 +224,15 @@ def _install_urllib_request_wait_instrumentation():
         return
 
     def _autotrim_urlopen(url, data=None, timeout=None, *args, **kwargs):
-        if timeout is None:
-            default_timeout = _default_http_timeout()
-            if default_timeout is not None:
-                timeout = default_timeout
+        try:
+            import urllib.request as _urllib_request
+            if isinstance(url, _urllib_request.Request):
+                if not url.get_header("User-agent") and not url.get_header("User-Agent"):
+                    url.add_header("User-Agent", _default_user_agent())
+            else:
+                url = _urllib_request.Request(url, headers=_headers_with_default_user_agent(None))
+        except Exception:
+            pass
         return _external_wait_call("http", "urllib.request.urlopen", original, url, data=data, timeout=timeout, *args, **kwargs)
 
     _autotrim_urlopen._autotrim_external_wait_wrapped = True
@@ -214,7 +278,35 @@ def _iter_tests(data):
         else:
             yield 0, "<single>", data, {{}}, bool(getattr(data, "expect_failure", False))
 
+def _cleanup_empty_event_files(event):
+    if not isinstance(event, dict):
+        return
+    local_path = event.get("local_path", "")
+    if not isinstance(local_path, str):
+        local_path = ""
+    base_dir = local_path or os.path.dirname(LAMBDA_PATH)
+    removed = []
+    for key, value in event.items():
+        if not isinstance(value, str):
+            continue
+        if key != "filename" and not key.endswith("_name"):
+            continue
+        path = value if os.path.isabs(value) else os.path.join(base_dir, value)
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) == 0:
+                os.remove(path)
+                removed.append(path)
+        except OSError:
+            pass
+    if removed:
+        print(
+            "[AUTO_TRIM][CLEAN_EMPTY_INPUTS] "
+            + json.dumps({{"removed": removed}}, ensure_ascii=False),
+            file=sys.stderr,
+        )
+
 def main():
+    _install_urllib3_proxy_env_adapter()
     _install_urllib3_wait_instrumentation()
     _install_requests_wait_instrumentation()
     _install_urllib_request_wait_instrumentation()
@@ -243,6 +335,7 @@ def main():
     try:
         for idx, case_name, event, context, expect_failure in _iter_tests(data):
             print("[AUTO_TRIM][RUN] " + json.dumps({{"idx": idx, "name": case_name}}, ensure_ascii=False), file=sys.stderr)
+            _cleanup_empty_event_files(event)
             _external_before = _external_wait_snapshot()
             _t0 = time.perf_counter()
             try:

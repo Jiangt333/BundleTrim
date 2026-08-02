@@ -133,8 +133,10 @@ class _PreSlimModuleRewriter:
             return False
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name, scope)
 
-    def _conservative_blocks_stub(self, kind):
-        return self.strategy == "conservative" and kind in {"class", "method"}
+    def _blocks_stub_kind(self, kind):
+        if kind in {"class", "method"}:
+            return True
+        return False
 
     def _can_stub_function(self, node, name=None, kind="function", scope=""):
         func_name = name or getattr(node, "name", "")
@@ -146,7 +148,7 @@ class _PreSlimModuleRewriter:
             return False
         if _function_body_covered(node, self.covered_lines):
             return False
-        if self._conservative_blocks_stub(kind):
+        if self._blocks_stub_kind(kind):
             return False
         return True
 
@@ -183,7 +185,7 @@ class _PreSlimModuleRewriter:
                 class_live = self._is_live(node.name, "")
                 class_safe_to_stub = (
                     not class_live
-                    and not self._conservative_blocks_stub("class")
+                    and not self._blocks_stub_kind("class")
                     and not getattr(node, "decorator_list", None)
                     and not _has_class_metaclass(node)
                     and _class_body_only_defs(node)
@@ -208,6 +210,8 @@ class _PreSlimModuleRewriter:
 
 
 class PreSlimRewriter:
+    PRESLIM_SEARCH_ORACLE_LIMIT = 256
+
     def __init__(
         self,
         library_paths,
@@ -252,7 +256,9 @@ class PreSlimRewriter:
             "funcs_stubbed=%d classes_stubbed=%d methods_stubbed=%d "
             "candidate_bytes_before=%d candidate_bytes_after=%d "
             "accepted_bytes_before=%d accepted_bytes_after=%d "
-            "oracle_calls=%d oracle_time_sec=%.3f external_wait_sec=%.3f imports_touched=%d exports_touched=%d",
+            "oracle_calls=%d oracle_time_sec=%.3f external_wait_sec=%.3f imports_touched=%d exports_touched=%d "
+            "batch_initial_failed=%d batch_search_oracle_calls=%d batch_groups_accepted=%d "
+            "batch_groups_failed=%d budget_exhausted=%d",
             stats["files_seen"],
             stats["files_considered"],
             stats["files_changed"],
@@ -271,6 +277,11 @@ class PreSlimRewriter:
             stats["external_wait_seconds"],
             stats["imports_touched"],
             stats["exports_touched"],
+            stats["batch_initial_failed"],
+            stats["batch_search_oracle_calls"],
+            stats["batch_groups_accepted"],
+            stats["batch_groups_failed"],
+            stats["budget_exhausted"],
         )
 
     def _run_oracle(self, stats):
@@ -283,10 +294,77 @@ class PreSlimRewriter:
                 stats["external_wait_seconds"] += float(detail.get("external_wait_seconds", 0.0) or 0.0)
         return ok, detail
 
-    def _rollback_all(self, rewrites):
+    def _apply_rewrites(self, rewrites):
+        for item in rewrites:
+            with open(item["filename"], "w") as f:
+                f.write(item["new_source"])
+
+    def _restore_rewrites(self, rewrites):
         for item in rewrites:
             with open(item["filename"], "w") as f:
                 f.write(item["source"])
+
+    def _accept_rewrites(self, rewrites, stats):
+        stats["files_accepted"] += len(rewrites)
+        stats["accepted_bytes_before"] += sum(item["bytes_before"] for item in rewrites)
+        stats["accepted_bytes_after"] += sum(item["bytes_after"] for item in rewrites)
+
+    def _rollback_rewrites(self, rewrites, stats):
+        stats["files_rollback"] += len(rewrites)
+
+    def _preslim_batch_search(self, rewrites, stats, logger):
+        search_limit = self.PRESLIM_SEARCH_ORACLE_LIMIT
+
+        def search(group):
+            if not group:
+                return
+            if stats["batch_search_oracle_calls"] >= search_limit:
+                stats["budget_exhausted"] = 1
+                stats["batch_groups_failed"] += 1
+                self._rollback_rewrites(group, stats)
+                logger.warning(
+                    "PreSlimRewriter batch search budget exhausted; restoring unverified group: files=%d",
+                    len(group),
+                )
+                return
+
+            self._apply_rewrites(group)
+            ok, detail = self._run_oracle(stats)
+            stats["batch_search_oracle_calls"] += 1
+            if ok:
+                stats["batch_groups_accepted"] += 1
+                self._accept_rewrites(group, stats)
+                logger.info(
+                    "PreSlimRewriter batch search accepted group: files=%d oracle_calls=%d/%d",
+                    len(group),
+                    stats["batch_search_oracle_calls"],
+                    search_limit,
+                )
+                return
+
+            self._restore_rewrites(group)
+            if len(group) == 1:
+                stats["batch_groups_failed"] += 1
+                self._rollback_rewrites(group, stats)
+                detail = detail if isinstance(detail, dict) else {}
+                logger.warning(
+                    "PreSlimRewriter rollback summary: %s",
+                    json.dumps({
+                        "phase": "PreSlimRewriter",
+                        "action": "file_rollback",
+                        "failed_file": group[0]["filename"],
+                        "exception_type": str(detail.get("exception_type") or "unknown"),
+                        "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
+                        "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
+                    }, ensure_ascii=False),
+                )
+                return
+
+            mid = len(group) // 2
+            search(group[:mid])
+            search(group[mid:])
+
+        search(rewrites)
 
     def rewrite(self):
         logger = logging.getLogger("AutoTrimmer")
@@ -309,6 +387,11 @@ class PreSlimRewriter:
             "external_wait_seconds": 0.0,
             "imports_touched": 0,
             "exports_touched": 0,
+            "batch_initial_failed": 0,
+            "batch_search_oracle_calls": 0,
+            "batch_groups_accepted": 0,
+            "batch_groups_failed": 0,
+            "budget_exhausted": 0,
         }
         rewrites = []
 
@@ -369,19 +452,16 @@ class PreSlimRewriter:
             stats["candidate_bytes_before"] += item["bytes_before"]
             stats["candidate_bytes_after"] += item["bytes_after"]
 
-        for item in rewrites:
-            with open(item["filename"], "w") as f:
-                f.write(item["new_source"])
+        self._apply_rewrites(rewrites)
 
         ok, detail = self._run_oracle(stats)
         if ok:
-            stats["files_accepted"] = len(rewrites)
-            stats["accepted_bytes_before"] = stats["candidate_bytes_before"]
-            stats["accepted_bytes_after"] = stats["candidate_bytes_after"]
+            self._accept_rewrites(rewrites, stats)
             self._log_summary(logger, stats)
             return stats
 
-        self._rollback_all(rewrites)
+        stats["batch_initial_failed"] = 1
+        self._restore_rewrites(rewrites)
         detail = detail if isinstance(detail, dict) else {}
         logger.warning(
             "PreSlimRewriter batch rollback summary: %s",
@@ -395,66 +475,12 @@ class PreSlimRewriter:
             }, ensure_ascii=False),
         )
 
-        fallback_limit_raw = os.environ.get("AUTO_TRIMMER_PRESLIM_FALLBACK_ORACLE_LIMIT", "0")
-        try:
-            fallback_limit = int(fallback_limit_raw.strip() or "0")
-        except ValueError:
-            fallback_limit = 0
-        if fallback_limit <= 0:
-            stats["files_rollback"] = len(rewrites)
-            logger.warning(
-                "PreSlimRewriter per-file fallback skipped after batch rollback: "
-                "files=%d limit=%d. Set AUTO_TRIMMER_PRESLIM_FALLBACK_ORACLE_LIMIT "
-                "to a positive value to enable bounded fallback.",
-                len(rewrites),
-                fallback_limit,
-            )
-            self._log_summary(logger, stats)
-            return stats
-
-        fallback_items = rewrites[:fallback_limit]
-        skipped_items = rewrites[fallback_limit:]
-        if skipped_items:
-            stats["files_rollback"] += len(skipped_items)
-            logger.warning(
-                "PreSlimRewriter per-file fallback capped: total=%d limit=%d skipped=%d",
-                len(rewrites),
-                fallback_limit,
-                len(skipped_items),
-            )
-
-        for idx, item in enumerate(fallback_items, 1):
-            logger.info(
-                "PreSlimRewriter per-file fallback oracle %d/%d: %s",
-                idx,
-                len(fallback_items),
-                item["filename"],
-            )
-            with open(item["filename"], "w") as f:
-                f.write(item["new_source"])
-            ok, detail = self._run_oracle(stats)
-            if ok:
-                stats["files_accepted"] += 1
-                stats["accepted_bytes_before"] += item["bytes_before"]
-                stats["accepted_bytes_after"] += item["bytes_after"]
-                continue
-
-            with open(item["filename"], "w") as f:
-                f.write(item["source"])
-            stats["files_rollback"] += 1
-            detail = detail if isinstance(detail, dict) else {}
-            logger.warning(
-                "PreSlimRewriter rollback summary: %s",
-                json.dumps({
-                    "phase": "PreSlimRewriter",
-                    "action": "file_rollback",
-                    "failed_file": item["filename"],
-                    "exception_type": str(detail.get("exception_type") or "unknown"),
-                    "traceback_first_frame": str(detail.get("traceback_first_frame") or ""),
-                    "reason_snippet": str(detail.get("reason_snippet") or "")[:400],
-                }, ensure_ascii=False),
-            )
-
+        logger.info(
+            "PreSlimRewriter starting batch binary recovery: files=%d oracle_limit=%d",
+            len(rewrites),
+            self.PRESLIM_SEARCH_ORACLE_LIMIT,
+        )
+        self._preslim_batch_search(rewrites, stats, logger)
         self._log_summary(logger, stats)
         return stats
 

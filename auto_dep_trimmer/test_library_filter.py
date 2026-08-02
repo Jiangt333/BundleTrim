@@ -112,31 +112,6 @@ def test_requirement_declared_root_no_longer_disables_support_only_filter(tmp_pa
     assert profile["root_metrics"][0]["skip_trim"] is True
 
 
-def test_top_level_six_py_is_filtered(tmp_path):
-    target = tmp_path / "case"
-    target.mkdir()
-    _write(target / "lambda.py", "import six\n")
-    six = target / "site-packages" / "six.py"
-    _write(six, "string_types = (str,)\n")
-    manifest = {
-        "lambda_imports": ["six"],
-        "library_paths": [str(six)],
-        "copy_paths": [str(six)],
-    }
-    (target / "autotrim_library_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    filtered, profile = apply_support_only_high_risk_filter(
-        [str(six)],
-        {"six": {"string_types"}},
-        str(target / "lambda.py"),
-    )
-
-    assert filtered == []
-    assert profile["excluded_trim_roots"][0]["root_name"] == "six"
-    assert profile["excluded_trim_roots"][0]["is_protected_single_file"] is True
-    assert profile["excluded_trim_roots"][0]["decision_reasons"] == ["protected_single_file_root"]
-
-
 def test_library_allowlist_keeps_support_only_high_risk_root(tmp_path):
     target = tmp_path / "case"
     target.mkdir()

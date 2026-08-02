@@ -66,7 +66,22 @@ OS_DEPS_BY_APP = {
 def _docker_cmd(args):
     """返回 docker 命令列表，如果需要则加 sudo 前缀"""
     if _sudo_docker:
-        preserve = "AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_DEFAULT_REGION,AWS_REGION"
+        preserve_keys = [
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+            "AWS_DEFAULT_REGION",
+            "AWS_REGION",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
+        ]
+        preserve = ",".join(preserve_keys)
         return ["sudo", f"--preserve-env={preserve}"] + args
     return args
 
@@ -81,7 +96,17 @@ AWS_ENV_KEYS = (
     "AWS_REGION",
 )
 REQUIRED_S3_AWS_ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
-REAL_S3_APPS = {"image-resize", "epub-pdf"}
+REAL_S3_APPS = {"image-resize", "epub-pdf", "wine"}
+PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+)
 
 
 def load_optional_env_files() -> None:
@@ -151,6 +176,10 @@ def docker_env_for_trim(trim_flags: str) -> dict[str, str]:
         value = os.environ.get(key)
         if value:
             env[key] = value
+    for key in PROXY_ENV_KEYS:
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
     for key, value in os.environ.items():
         if key.startswith("AUTO_TRIMMER_") and value:
             env[key] = value
@@ -169,8 +198,18 @@ def write_docker_env_file(env: dict[str, str], directory: str) -> str:
     return path
 
 
+def docker_run_needs_host_network_for_proxy() -> bool:
+    """Use host networking when the inherited proxy is bound to host loopback."""
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"):
+        value = os.environ.get(key, "")
+        if "://127.0.0.1" in value or "://localhost" in value:
+            return True
+    return False
+
+
 def final_image_env_cleanup_keys() -> list[str]:
     keys = set(AWS_ENV_KEYS)
+    keys.update(PROXY_ENV_KEYS)
     keys.add("TRIM_FLAGS")
     for key in os.environ:
         if key.startswith("AUTO_TRIMMER_"):
@@ -199,6 +238,19 @@ def _image_resize_seed_jpeg() -> bytes:
 
 
 def prepare_real_s3_inputs_for_app(app_basename: str, app_dir: str, region: str) -> None:
+    if app_basename == "wine":
+        bucket = "serverless-torch-xl"
+        key = "model-10154"
+        path = os.path.join(app_dir, key)
+        if not os.path.isfile(path):
+            print(f"[WARN] wine S3 输入准备跳过：本地模型不存在: {path}")
+            return
+        client = boto3.client("s3", region_name=region)
+        client.upload_file(path, bucket, key)
+        head = client.head_object(Bucket=bucket, Key=key)
+        print(f"[INFO] wine 已准备真实 S3 输入: s3://{bucket}/{key} ({head.get('ContentLength')} bytes)")
+        return
+
     if app_basename != "image-resize":
         return
     data_path = os.path.join(app_dir, "data.json")
@@ -434,6 +486,8 @@ def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
         "--build-arg", f"APPNAME={app_name}",
         "--build-arg", f"EXTRA_RUN={extra_run}",
     ])
+    if docker_run_needs_host_network_for_proxy():
+        cmd += ["--network", "host"]
     if no_cache:
         cmd.append("--no-cache")
     if trim_flags:
@@ -468,7 +522,7 @@ def build_docker_image(ctx_dir: str, image_tag: str, dockerfile: str,
     print(f"[INFO] 镜像构建完成: {image_tag}")
 
 
-def push_to_ecr(image_tag: str, ecr_uri: str, max_attempts: int = 3) -> None:
+def push_to_ecr(image_tag: str, ecr_uri: str, max_attempts: int = 6) -> None:
     """Tag + push 镜像到 ECR（带重试，ECR manifest push 偶发 EOF）"""
     print(f"[INFO] Tag: {image_tag} -> {ecr_uri}")
     subprocess.run(_docker_cmd(["docker", "tag", image_tag, ecr_uri]), check=True)
@@ -484,7 +538,7 @@ def push_to_ecr(image_tag: str, ecr_uri: str, max_attempts: int = 3) -> None:
             last_err = e
             if attempt >= max_attempts:
                 break
-            wait = 5 * attempt
+            wait = min(60, 10 * attempt)
             print(f"[WARN] Push 失败（第 {attempt}/{max_attempts} 次），{wait}s 后重试: {e}")
             time.sleep(wait)
     raise last_err
@@ -632,10 +686,6 @@ echo "${status}" > /host_logs/autotrim_exit_code
 cp /host_logs/autotrim_time.txt "${LAMBDA_TASK_ROOT}/autotrim_time.txt" 2>/dev/null || true
 cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
 if [ "${status}" -eq 0 ]; then
-    if [ -f "${LAMBDA_TASK_ROOT}/lambda_function.py" ]; then
-        cp "${LAMBDA_TASK_ROOT}/lambda_function.py" "${LAMBDA_TASK_ROOT}/lambda.py"
-        rm -f "${LAMBDA_TASK_ROOT}/lambda_function.py"
-    fi
     python - <<'PY'
 import json
 import os
@@ -693,17 +743,24 @@ exit "${status}"
 
     require_real_s3_env(app_basename)
     env_file = write_docker_env_file(docker_env_for_trim(trim_flags), live_log_dir)
-    cmd = _docker_cmd([
+    docker_run_args = [
         "docker", "run",
         "--name", container_name,
         "--entrypoint", "/bin/bash",
         "--env-file", env_file,
+    ]
+    if docker_run_needs_host_network_for_proxy():
+        docker_run_args += ["--network", "host"]
+    docker_run_args += [
         "-v", f"{live_log_dir}:/host_logs",
         runner_image_tag,
         "-lc", trim_script,
-    ])
+    ]
+    cmd = _docker_cmd(docker_run_args)
 
     print(f"[INFO] Docker run 瘦身: {runner_image_tag}")
+    if docker_run_needs_host_network_for_proxy():
+        print("[INFO] Docker run 使用 host network 以访问宿主机 loopback 代理")
     print(f"[INFO] 实时瘦身日志目录: {live_log_dir}")
     try:
         ret = subprocess.run(cmd, check=False).returncode
