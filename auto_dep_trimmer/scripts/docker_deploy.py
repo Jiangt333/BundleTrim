@@ -686,6 +686,10 @@ echo "${status}" > /host_logs/autotrim_exit_code
 cp /host_logs/autotrim_time.txt "${LAMBDA_TASK_ROOT}/autotrim_time.txt" 2>/dev/null || true
 cp "${LAMBDA_TASK_ROOT}/auto_trimmer_steps.log" /host_logs/auto_trimmer_steps.log 2>/dev/null || true
 if [ "${status}" -eq 0 ]; then
+    if [ -f "${LAMBDA_TASK_ROOT}/lambda_function.py" ]; then
+        cp "${LAMBDA_TASK_ROOT}/lambda_function.py" "${LAMBDA_TASK_ROOT}/lambda.py"
+        rm -f "${LAMBDA_TASK_ROOT}/lambda_function.py"
+    fi
     python - <<'PY'
 import json
 import os
