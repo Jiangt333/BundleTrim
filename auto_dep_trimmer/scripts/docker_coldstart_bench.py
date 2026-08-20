@@ -272,6 +272,7 @@ def compute_stats(values: list[float]) -> dict:
         "median": percentile(50),
         "p50": percentile(50),
         "p90": percentile(90),
+        "p95": percentile(95),
         "p99": percentile(99),
         "min": arr[0],
         "max": arr[-1],
@@ -311,8 +312,10 @@ def save_results(results: list[dict], function_name: str, output_dir: str,
             f.write(f"\n{label}:\n")
             f.write(f"  Mean:   {stats['mean']:.3f}\n")
             f.write(f"  Std:    {stats['std']:.3f}\n")
+            f.write(f"  P50:    {stats['p50']:.3f}\n")
             f.write(f"  Median: {stats['median']:.3f}\n")
             f.write(f"  P90:    {stats['p90']:.3f}\n")
+            f.write(f"  P95:    {stats['p95']:.3f}\n")
             f.write(f"  P99:    {stats['p99']:.3f}\n")
             f.write(f"  Min:    {stats['min']:.3f}\n")
             f.write(f"  Max:    {stats['max']:.3f}\n")
