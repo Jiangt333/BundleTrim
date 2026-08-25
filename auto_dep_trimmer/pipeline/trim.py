@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Dict, List, Tuple
 
@@ -123,14 +124,22 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
     if timeout_s <= 0:
         timeout_s = 180
     try:
-        ret = subprocess.run(
-            [sys.executable, entry_script],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=timeout_s,
-            cwd=os.path.dirname(entry_script),
-        )
+        oracle_env = os.environ.copy()
+        # Final validation must execute the just-written source. During trim we
+        # may rewrite files multiple times within the same timestamp second,
+        # which can otherwise let Python accept stale pyc bytecode.
+        oracle_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        with tempfile.TemporaryDirectory(prefix="autotrim_final_oracle_pycache_") as pycache_dir:
+            oracle_env["PYTHONPYCACHEPREFIX"] = pycache_dir
+            ret = subprocess.run(
+                [sys.executable, entry_script],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=timeout_s,
+                cwd=os.path.dirname(entry_script),
+                env=oracle_env,
+            )
         out = (ret.stdout or b"").decode("utf-8", errors="replace")
         err = (ret.stderr or b"").decode("utf-8", errors="replace")
         snippet = (out + "\n" + err).strip()
@@ -566,7 +575,7 @@ def run_trim_passes(
         run_function_dead_code_elimination(library_paths, logger)
         stage_timings.stop(stage_timer)
 
-        logger.info("==== Final Oracle (post-DCE, regenerate .pyc) ====")
+        logger.info("==== Final Oracle (post-DCE, source-only validation) ====")
         stage_timer = stage_timings.start("pass1.FinalOracle")
         final_ok, final_detail = run_entry_script_oracle(entry_script)
         oracle_stats_total["external_wait_seconds"] += float(final_detail.get("external_wait_seconds", 0.0) or 0.0)
@@ -605,7 +614,7 @@ def run_trim_passes(
                 final_attempt_meta["failure_reason"] = final_detail.get("reason_snippet", "final oracle failed")
                 final_attempt_meta["failure_class"] = "final_oracle_failed"
         else:
-            logger.info("[Final Oracle] correctness verified, .pyc regenerated")
+            logger.info("[Final Oracle] correctness verified from source")
         if post_hdd_snapshot_dir:
             try:
                 _cleanup_snapshot(post_hdd_snapshot_dir)

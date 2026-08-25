@@ -126,7 +126,10 @@ def _headers_with_default_user_agent(headers):
         for key in headers:
             if str(key).lower() == "user-agent":
                 return headers
-        updated = dict(headers)
+        if hasattr(headers, "copy"):
+            updated = headers.copy()
+        else:
+            return headers
         updated["User-Agent"] = user_agent
         return updated
     except Exception:

@@ -1,6 +1,12 @@
+import ast
 from pathlib import Path
 
-from core.hdd import HDDController
+from core.hdd import (
+    HDDController,
+    _build_unified_def_use,
+    _collect_mapping_like_class_scopes,
+    _is_mapping_protocol_class_method,
+)
 
 
 def _write(path: Path, source: str):
@@ -397,5 +403,70 @@ class FileLike:
     text = mod.read_text(encoding="utf-8")
     assert "def read" in text
     assert "def write" in text
+    assert "def drop_me" not in text
+    assert ctrl._stmt_type_stats["#4"]["removed"] == 1
+
+
+def test_mutable_mapping_copy_is_recognized_as_protocol_method():
+    source = """
+from collections.abc import MutableMapping
+
+
+class CaseInsensitiveDict(MutableMapping):
+    def copy(self):
+        return type(self)()
+""".lstrip()
+    tree = ast.parse(source)
+    mapping_scopes = _collect_mapping_like_class_scopes(tree)
+    def_names, _use_stmts, _stmt_location, _all_stmts, _class_body_sids = _build_unified_def_use(tree)
+    copy_stmt = next(stmt for stmt in ast.walk(tree) if isinstance(stmt, ast.FunctionDef) and stmt.name == "copy")
+    copy_symbol = next(iter(def_names[id(copy_stmt)]))
+
+    assert "CaseInsensitiveDict" in mapping_scopes
+    assert _is_mapping_protocol_class_method(copy_symbol, copy_stmt, mapping_scopes)
+
+
+def test_mapping_protocol_methods_are_not_hdd_candidates(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(
+        mod,
+        """
+class CaseInsensitiveDict(dict):
+    def __getitem__(self, key):
+        return None
+
+    def __setitem__(self, key, value):
+        pass
+
+    def __delitem__(self, key):
+        pass
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+    def copy(self):
+        return type(self)()
+
+    def drop_me(self):
+        return "drop"
+""".lstrip(),
+    )
+    ctrl = _make_controller(tmp_path, pkg)
+    ctrl._allow_class_def_dd = lambda filepath: False
+    ctrl._allow_class_body_method_dd = lambda filepath: True
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+
+    text = mod.read_text(encoding="utf-8")
+    assert "def copy" in text
     assert "def drop_me" not in text
     assert ctrl._stmt_type_stats["#4"]["removed"] == 1

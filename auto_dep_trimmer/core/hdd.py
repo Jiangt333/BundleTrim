@@ -10,6 +10,7 @@ import subprocess
 import sys
 import logging
 import time
+import tempfile
 
 from support.stage_marker import append_stage_marker_to_file, strip_markers, reapply_markers
 from core.symbol_graph import (
@@ -157,6 +158,28 @@ def _is_protocol_class_method(symbol, stmt):
 
 _ENUM_BASE_NAMES = {"Enum", "IntEnum", "Flag", "IntFlag", "StrEnum"}
 
+_MAPPING_BASE_NAMES = {
+    "Mapping",
+    "MutableMapping",
+    "dict",
+    "OrderedDict",
+    "DictMixin",
+    "UserDict",
+}
+
+_MAPPING_PROTOCOL_METHOD_NAMES = {
+    "clear",
+    "copy",
+    "get",
+    "items",
+    "keys",
+    "pop",
+    "popitem",
+    "setdefault",
+    "update",
+    "values",
+}
+
 
 def _base_name(node):
     if isinstance(node, ast.Name):
@@ -186,6 +209,33 @@ def _collect_enum_class_scopes(tree):
 
     walk_body(tree.body)
     return enum_scopes
+
+
+def _collect_mapping_like_class_scopes(tree):
+    mapping_scopes = set()
+
+    def walk_body(body, scope_parts=()):
+        for stmt in body:
+            if isinstance(stmt, ast.ClassDef):
+                class_scope = _scope_label(scope_parts + (stmt.name,))
+                base_names = {_base_name(base) for base in stmt.bases}
+                if base_names & _MAPPING_BASE_NAMES:
+                    mapping_scopes.add(class_scope)
+                walk_body(stmt.body, scope_parts + (stmt.name,))
+            else:
+                for child_list in _get_import_executing_child_lists(stmt):
+                    walk_body(child_list, scope_parts)
+
+    walk_body(tree.body)
+    return mapping_scopes
+
+
+def _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes):
+    return (
+        _symbol_scope(symbol) in mapping_class_scopes
+        and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and _symbol_name(symbol) in _MAPPING_PROTOCOL_METHOD_NAMES
+    )
 
 
 def _is_enum_class_member(symbol, enum_class_scopes):
@@ -1859,15 +1909,21 @@ class HDDController:
             # but fail on another, causing misleading "success" that later
             # triggers full rollback.
             env.setdefault("PYTHONHASHSEED", "0")
-            ret = subprocess.run(
-                [sys.executable, self.target_script],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-                timeout=self.oracle_timeout_seconds,
-                cwd=script_dir,
-                env=env,
-            )
+            # HDD edits source files many times per second. Disable bytecode
+            # writes and isolate the pycache path so each oracle run executes
+            # the current source instead of accepting stale timestamp-valid pyc.
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            with tempfile.TemporaryDirectory(prefix="autotrim_oracle_pycache_") as pycache_dir:
+                env["PYTHONPYCACHEPREFIX"] = pycache_dir
+                ret = subprocess.run(
+                    [sys.executable, self.target_script],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=self.oracle_timeout_seconds,
+                    cwd=script_dir,
+                    env=env,
+                )
             out = (ret.stdout or b"").decode("utf-8", errors="replace")
             err = (ret.stderr or b"").decode("utf-8", errors="replace")
             snippet = (out + "\n" + err).strip()
@@ -2543,6 +2599,7 @@ class HDDController:
         try:
             def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
             enum_class_scopes = _collect_enum_class_scopes(tree)
+            mapping_class_scopes = _collect_mapping_like_class_scopes(tree)
         except Exception as e:
             self.logger.warning(f"[DA-HDD-FAST] def-use build failed: {e}")
             return
@@ -2579,6 +2636,7 @@ class HDDController:
                 _is_package_init_star_import(filepath, name, stmt)
                 or _is_class_body_special_dunder(symbol)
                 or _is_protocol_class_method(symbol, stmt)
+                or _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes)
                 or _is_enum_protected_candidate(symbol, stmt, enum_class_scopes)
             ):
                 continue
@@ -2802,6 +2860,7 @@ class HDDController:
             try:
                 def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
                 enum_class_scopes = _collect_enum_class_scopes(tree)
+                mapping_class_scopes = _collect_mapping_like_class_scopes(tree)
             except Exception as e:
                 self.logger.warning(
                     f"  [DA-HDD] _build_unified_def_use failed in round {round_num}: {e}"
@@ -2827,6 +2886,7 @@ class HDDController:
                         _is_package_init_star_import(filepath, name, stmt)
                         or _is_class_body_special_dunder(symbol)
                         or _is_protocol_class_method(symbol, stmt)
+                        or _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes)
                         or _is_enum_protected_candidate(symbol, stmt, enum_class_scopes)
                     ):
                         continue
