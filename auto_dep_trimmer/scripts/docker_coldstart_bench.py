@@ -17,6 +17,7 @@ Docker 镜像方式部署的 Lambda 函数冷启动测量
 
 import argparse
 import base64
+import csv
 import json
 import os
 import re
@@ -34,6 +35,31 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 BENCHMARK_ROOT = os.path.join(REPO_ROOT, "auto_dep_trimmer_benchmark")
 DEFAULT_REGION = "us-east-1"
 DEFAULT_LOG_DIR = os.path.join(REPO_ROOT, "auto_dep_trimmer", "test_log")
+HTTP_REPLAY_FIXTURES = {
+    "lxml": ["/var/task/http_replay/fixtures/lxml_github_spyrospav.json"],
+    "skimage-hopper": ["/var/task/http_replay/fixtures/skimage_hopper_png.json"],
+    "skimage-all": [
+        "/var/task/http_replay/fixtures/skimage_hopper_png.json",
+        "/var/task/http_replay/fixtures/skimage_chelsea_png.json",
+    ],
+    "image-resize-s3": ["/var/task/http_replay/fixtures/image_resize_s3_happyFace.json"],
+}
+
+RAW_CSV_FIELDS = [
+    "iteration",
+    "init_ms",
+    "duration_ms",
+    "billed_duration_ms",
+    "e2e_ms",
+    "memory_mb",
+    "app_init_ms",
+    "app_handler_ms",
+    "app_import_ms",
+    "http_replay_hits",
+    "is_cold_start",
+    "function_name",
+    "source_log",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -82,24 +108,27 @@ def resolve_function_name(app_or_fn: str, suffix: str, latest: bool = False,
 
 def resolve_app_dir_for_payload(app_or_fn: str):
     """尝试从函数名或应用名定位 benchmark 目录中的 data.json。"""
-    candidates = [app_or_fn]
+    candidates = []
 
-    for marker in ("-trimmed-", "-baseline-"):
+    for marker in ("-no-libfilter-fix-", "-no-libfilter-", "-trimmed-", "-baseline-"):
         if marker in app_or_fn:
             candidates.append(app_or_fn.split(marker, 1)[0])
 
-    for suffix in ("-trimmed", "-baseline"):
+    for suffix in ("-no-libfilter-fix", "-no-libfilter", "-trimmed", "-baseline"):
         if app_or_fn.endswith(suffix):
             candidates.append(app_or_fn[:-len(suffix)])
+
+    candidates.append(app_or_fn)
 
     seen = set()
     for candidate in candidates:
         if candidate in seen:
             continue
         seen.add(candidate)
-        app_dir = os.path.join(BENCHMARK_ROOT, candidate.replace("-", "_"))
-        if os.path.isfile(os.path.join(app_dir, "data.json")):
-            return app_dir
+        for dirname in (candidate, candidate.replace("-", "_")):
+            app_dir = os.path.join(BENCHMARK_ROOT, dirname)
+            if os.path.isfile(os.path.join(app_dir, "data.json")):
+                return app_dir
 
     return None
 
@@ -118,6 +147,42 @@ def load_test_event(app_or_fn: str) -> dict:
             return event
     print("[WARN] 未找到 data.json，使用空 payload")
     return {}
+
+
+def http_replay_env_for_profile(profile: str | None) -> dict[str, str]:
+    if not profile:
+        return {}
+    if profile not in HTTP_REPLAY_FIXTURES:
+        raise ValueError(f"unsupported HTTP replay profile: {profile}")
+    fixture_paths = HTTP_REPLAY_FIXTURES[profile]
+    return {
+        "PYTHONPATH": "/var/task/site-packages:/var/task",
+        "AUTO_TRIMMER_HTTP_REPLAY": "1",
+        "AUTO_TRIMMER_HTTP_REPLAY_STRICT": "1",
+        "AUTO_TRIMMER_HTTP_REPLAY_PROFILE": profile,
+        "AUTO_TRIMMER_HTTP_REPLAY_FIXTURE": fixture_paths[0],
+        "AUTO_TRIMMER_HTTP_REPLAY_FIXTURES": os.pathsep.join(fixture_paths),
+    }
+
+
+def configure_http_replay_env(client, function_name: str, profile: str | None) -> None:
+    replay_env = http_replay_env_for_profile(profile)
+    if not replay_env:
+        return
+    current = client.get_function_configuration(FunctionName=function_name)
+    env = dict((current.get("Environment") or {}).get("Variables") or {})
+    changed = False
+    for key, value in replay_env.items():
+        if env.get(key) != value:
+            env[key] = value
+            changed = True
+    if not changed:
+        print(f"[INFO] HTTP replay 环境变量已存在: {profile}")
+        return
+    print(f"[INFO] 配置 HTTP replay 环境变量: {profile}")
+    client.update_function_configuration(FunctionName=function_name, Environment={"Variables": env})
+    waiter = client.get_waiter("function_updated_v2")
+    waiter.wait(FunctionName=function_name)
 
 
 def parse_log_result(log_result_b64: str) -> dict:
@@ -158,9 +223,12 @@ def parse_log_result(log_result_b64: str) -> dict:
 
 def force_cold_start(client, function_name: str, iteration: int) -> None:
     """通过更新配置强制冷启动"""
+    current = client.get_function_configuration(FunctionName=function_name)
+    env = dict((current.get("Environment") or {}).get("Variables") or {})
+    env["COLD_TOKEN"] = str(time.time_ns())
     client.update_function_configuration(
         FunctionName=function_name,
-        Environment={"Variables": {"COLD_TOKEN": str(time.time_ns())}},
+        Environment={"Variables": env},
     )
     waiter = client.get_waiter("function_updated_v2")
     waiter.wait(FunctionName=function_name)
@@ -186,6 +254,11 @@ def invoke_and_collect(client, function_name: str, payload: dict) -> dict | None
     metrics = {}
     if log_result:
         metrics = parse_log_result(log_result)
+        try:
+            log_str = base64.b64decode(log_result).decode("utf-8")
+            metrics["http_replay_hits"] = log_str.count("[AUTO_TRIM][HTTP_REPLAY_HIT]")
+        except Exception:
+            metrics["http_replay_hits"] = None
 
     # 解析返回 payload
     try:
@@ -213,17 +286,24 @@ def invoke_and_collect(client, function_name: str, payload: dict) -> dict | None
 
 def run_benchmark(client, function_name: str, payload: dict,
                   iterations: int, warm: bool) -> list[dict]:
-    """执行 N 次冷启动或温启动测量"""
+    """执行测量，直到收集到 N 个有效样本。"""
     results = []
+    attempts = 0
 
-    for i in range(1, iterations + 1):
-        print(f"\r[INFO] 第 {i}/{iterations} 次{'温' if warm else '冷'}启动测试...", end="", flush=True)
+    while len(results) < iterations:
+        attempts += 1
+        print(
+            f"\r[INFO] 第 {len(results) + 1}/{iterations} 个有效样本 "
+            f"(attempt {attempts}) {'温' if warm else '冷'}启动测试...",
+            end="",
+            flush=True,
+        )
 
         if warm:
             time.sleep(5)
         else:
             try:
-                force_cold_start(client, function_name, i)
+                force_cold_start(client, function_name, attempts)
             except Exception as e:
                 print(f"\n[WARN] 强制冷启动失败: {e}")
                 continue
@@ -234,7 +314,7 @@ def run_benchmark(client, function_name: str, payload: dict,
 
         # 验证冷/温状态
         if not warm and not metrics.get("is_cold_start", False):
-            print(f"\n[WARN] 第 {i} 次未检测到冷启动，丢弃")
+            print(f"\n[WARN] attempt {attempts} 未检测到冷启动，丢弃")
             continue
 
         results.append(metrics)
@@ -280,6 +360,47 @@ def compute_stats(values: list[float]) -> dict:
     }
 
 
+def _fmt_metric(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return f"{float(value):.3f}"
+    return str(value)
+
+
+def raw_csv_row(result: dict, iteration: int, function_name: str, source_log: str) -> dict[str, str]:
+    app_import_ms = None
+    if result.get("app_import_time_s") is not None:
+        app_import_ms = float(result["app_import_time_s"]) * 1000
+    return {
+        "iteration": str(iteration),
+        "init_ms": _fmt_metric(result.get("init_duration_ms")),
+        "duration_ms": _fmt_metric(result.get("duration_ms")),
+        "billed_duration_ms": _fmt_metric(result.get("billed_duration_ms")),
+        "e2e_ms": _fmt_metric(result.get("e2e_latency_ms")),
+        "memory_mb": _fmt_metric(result.get("max_memory_mb")),
+        "app_init_ms": _fmt_metric(result.get("app_init_ms")),
+        "app_handler_ms": _fmt_metric(result.get("app_handler_ms")),
+        "app_import_ms": _fmt_metric(app_import_ms),
+        "http_replay_hits": _fmt_metric(result.get("http_replay_hits")),
+        "is_cold_start": _fmt_metric(result.get("is_cold_start")),
+        "function_name": function_name,
+        "source_log": source_log,
+    }
+
+
+def write_raw_csv(results: list[dict], function_name: str, log_path: str) -> str:
+    csv_path = os.path.splitext(log_path)[0] + ".csv"
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=RAW_CSV_FIELDS)
+        writer.writeheader()
+        for idx, result in enumerate(results, 1):
+            writer.writerow(raw_csv_row(result, idx, function_name, log_path))
+    return csv_path
+
+
 def save_results(results: list[dict], function_name: str, output_dir: str,
                  warm: bool, iterations: int) -> str:
     """将结果写入日志文件"""
@@ -298,10 +419,13 @@ def save_results(results: list[dict], function_name: str, output_dir: str,
         # 提取各项指标列表
         init_durations = [r["init_duration_ms"] for r in results if r.get("init_duration_ms") is not None]
         durations = [r["duration_ms"] for r in results if "duration_ms" in r]
+        billed_durations = [r["billed_duration_ms"] for r in results if r.get("billed_duration_ms") is not None]
         e2e_latencies = [r["e2e_latency_ms"] for r in results if "e2e_latency_ms" in r]
         mem_used = [r["max_memory_mb"] for r in results if "max_memory_mb" in r]
         app_init = [r["app_init_ms"] for r in results if r.get("app_init_ms") is not None]
+        app_handler = [r["app_handler_ms"] for r in results if r.get("app_handler_ms") is not None]
         app_import = [r["app_import_time_s"] * 1000 for r in results if r.get("app_import_time_s") is not None]
+        replay_hits = [r["http_replay_hits"] for r in results if r.get("http_replay_hits") is not None]
 
         f.write("=" * 30 + " STATISTICAL SUMMARY " + "=" * 30 + "\n")
 
@@ -322,28 +446,49 @@ def save_results(results: list[dict], function_name: str, output_dir: str,
 
         write_stats("Init Duration (ms) [AWS measured]", init_durations)
         write_stats("Handler Duration (ms) [AWS measured]", durations)
+        write_stats("Billed Duration (ms) [AWS measured]", billed_durations)
         write_stats("E2E Latency (ms) [client measured]", e2e_latencies)
         write_stats("Max Memory Used (MB)", mem_used)
-        write_stats("App Init/Import Time (ms) [app self-reported]", app_init or app_import)
+        write_stats("App Init Time (ms) [app self-reported]", app_init)
+        write_stats("App Handler Time (ms) [app self-reported]", app_handler)
+        write_stats("App Import Time (ms) [app self-reported]", app_import)
+        if replay_hits:
+            f.write("\nHTTP Replay Hits:\n")
+            f.write(f"  Total:  {sum(replay_hits):.0f}\n")
+            f.write(f"  Mean:   {sum(replay_hits) / len(replay_hits):.3f}\n")
 
         f.write("\n" + "=" * 30 + " DETAILED INVOCATION LOG " + "=" * 30 + "\n")
         for idx, r in enumerate(results, 1):
             init = r.get("init_duration_ms")
             dur = r.get("duration_ms")
+            billed = r.get("billed_duration_ms")
             e2e = r.get("e2e_latency_ms")
             mem = r.get("max_memory_mb")
             app_i = r.get("app_init_ms")
+            app_h = r.get("app_handler_ms")
+            app_import = r.get("app_import_time_s")
+            is_cold = r.get("is_cold_start")
             parts = [
                 f"Iter {idx:03d}:",
                 f"Init={init:8.2f}ms" if init is not None else "Init=     N/A  ",
                 f"Duration={dur:8.2f}ms" if dur is not None else "Duration=     N/A  ",
+                f"Billed={billed:8.2f}ms" if billed is not None else "Billed=     N/A  ",
                 f"E2E={e2e:8.2f}ms" if e2e is not None else "E2E=     N/A  ",
                 f"Mem={mem:.0f}MB" if mem is not None else "Mem=N/A",
+                f"Cold={is_cold}" if is_cold is not None else "Cold=N/A",
             ]
+            if r.get("http_replay_hits") is not None:
+                parts.append(f"ReplayHits={r['http_replay_hits']}")
             if app_i is not None:
                 parts.append(f"AppInit={app_i:.2f}ms")
+            if app_h is not None:
+                parts.append(f"AppHandler={app_h:.2f}ms")
+            if app_import is not None:
+                parts.append(f"AppImport={app_import * 1000:.2f}ms")
             f.write(" | ".join(parts) + "\n")
 
+    csv_path = write_raw_csv(results, function_name, log_path)
+    print(f"[INFO] Raw CSV saved: {csv_path}")
     return log_path
 
 
@@ -371,6 +516,8 @@ def main():
                         help="手动指定 data.json 路径（用于无法自动匹配的函数名）")
     parser.add_argument("--output-dir", default=DEFAULT_LOG_DIR,
                         help=f"结果输出目录 (default: {DEFAULT_LOG_DIR})")
+    parser.add_argument("--http-replay-profile", choices=sorted(HTTP_REPLAY_FIXTURES), default=None,
+                        help="为冷启动测量启用指定 HTTP replay profile")
 
     args = parser.parse_args()
 
@@ -395,6 +542,7 @@ def main():
 
     # 创建 Lambda client
     client = boto3.client("lambda", region_name=args.region)
+    configure_http_replay_env(client, function_name, args.http_replay_profile)
 
     # 执行测量
     print(f"[INFO] 开始测量: {args.iterations} 次{'温' if args.warm else '冷'}启动")
@@ -412,25 +560,38 @@ def main():
     # 打印摘要
     init_durations = [r["init_duration_ms"] for r in results if r.get("init_duration_ms") is not None]
     durations = [r["duration_ms"] for r in results if "duration_ms" in r]
+    billed_durations = [r["billed_duration_ms"] for r in results if r.get("billed_duration_ms") is not None]
     e2e_latencies = [r["e2e_latency_ms"] for r in results if "e2e_latency_ms" in r]
     app_init = [r["app_init_ms"] for r in results if r.get("app_init_ms") is not None]
+    app_handler = [r["app_handler_ms"] for r in results if r.get("app_handler_ms") is not None]
     app_import = [r["app_import_time_s"] * 1000 for r in results if r.get("app_import_time_s") is not None]
-    app_init_or_import = app_init or app_import
+    replay_hits = [r["http_replay_hits"] for r in results if r.get("http_replay_hits") is not None]
 
     print(f"\n{'=' * 60}")
     print(f" 测量完成! 有效样本: {len(results)}")
     if init_durations:
         s = compute_stats(init_durations)
-        print(f" Init Duration:  mean={s['mean']:.2f}ms  std={s['std']:.2f}ms  p50={s['p50']:.2f}ms")
-    if app_init_or_import:
-        s = compute_stats(app_init_or_import)
-        print(f" App Init/Import: mean={s['mean']:.2f}ms  std={s['std']:.2f}ms  p50={s['p50']:.2f}ms")
+        print(f" Init Duration:  mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
     if durations:
         s = compute_stats(durations)
-        print(f" Handler Duration: mean={s['mean']:.2f}ms  std={s['std']:.2f}ms")
+        print(f" Handler Duration: mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
+    if billed_durations:
+        s = compute_stats(billed_durations)
+        print(f" Billed Duration:  mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
     if e2e_latencies:
         s = compute_stats(e2e_latencies)
-        print(f" E2E Latency:    mean={s['mean']:.2f}ms  std={s['std']:.2f}ms")
+        print(f" E2E Latency:    mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
+    if app_init:
+        s = compute_stats(app_init)
+        print(f" App Init:       mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
+    if app_handler:
+        s = compute_stats(app_handler)
+        print(f" App Handler:    mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
+    if app_import:
+        s = compute_stats(app_import)
+        print(f" App Import:     mean={s['mean']:.2f}ms  p50={s['p50']:.2f}ms  p90={s['p90']:.2f}ms  p95={s['p95']:.2f}ms  std={s['std']:.2f}ms")
+    if replay_hits:
+        print(f" HTTP Replay:    total_hits={sum(replay_hits):.0f}  mean_hits={sum(replay_hits) / len(replay_hits):.2f}")
     print(f" 结果保存: {log_path}")
     print(f"{'=' * 60}")
 
