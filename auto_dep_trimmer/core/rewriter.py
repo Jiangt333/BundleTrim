@@ -133,10 +133,8 @@ class _PreSlimModuleRewriter:
             return False
         return self.symbol_graph.is_live_symbol(self.module_info.module_name, name, scope)
 
-    def _blocks_stub_kind(self, kind):
-        if kind in {"class", "method"}:
-            return True
-        return False
+    def _conservative_blocks_stub(self, kind):
+        return self.strategy == "conservative" and kind in {"class", "method"}
 
     def _can_stub_function(self, node, name=None, kind="function", scope=""):
         func_name = name or getattr(node, "name", "")
@@ -148,7 +146,7 @@ class _PreSlimModuleRewriter:
             return False
         if _function_body_covered(node, self.covered_lines):
             return False
-        if self._blocks_stub_kind(kind):
+        if self._conservative_blocks_stub(kind):
             return False
         return True
 
@@ -185,7 +183,7 @@ class _PreSlimModuleRewriter:
                 class_live = self._is_live(node.name, "")
                 class_safe_to_stub = (
                     not class_live
-                    and not self._blocks_stub_kind("class")
+                    and not self._conservative_blocks_stub("class")
                     and not getattr(node, "decorator_list", None)
                     and not _has_class_metaclass(node)
                     and _class_body_only_defs(node)

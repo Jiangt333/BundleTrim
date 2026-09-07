@@ -115,7 +115,7 @@ def _compute_coverage_hint(
     }
 
 
-def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
+def run_entry_script_oracle(entry_script: str, source_only: bool = False) -> Tuple[bool, Dict[str, Any]]:
     """Run the auto-trim entry script as oracle for validation passes."""
     timeout_s = int(
         (os.environ.get("AUTO_TRIMMER_AST_REWRITER_ORACLE_TIMEOUT_SECONDS") or "180").strip()
@@ -124,13 +124,22 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
     if timeout_s <= 0:
         timeout_s = 180
     try:
-        oracle_env = os.environ.copy()
-        # Final validation must execute the just-written source. During trim we
-        # may rewrite files multiple times within the same timestamp second,
-        # which can otherwise let Python accept stale pyc bytecode.
-        oracle_env["PYTHONDONTWRITEBYTECODE"] = "1"
-        with tempfile.TemporaryDirectory(prefix="autotrim_final_oracle_pycache_") as pycache_dir:
-            oracle_env["PYTHONPYCACHEPREFIX"] = pycache_dir
+        env = None
+        if source_only:
+            env = os.environ.copy()
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            with tempfile.TemporaryDirectory(prefix="autotrim_final_oracle_pycache_") as pycache_dir:
+                env["PYTHONPYCACHEPREFIX"] = pycache_dir
+                ret = subprocess.run(
+                    [sys.executable, entry_script],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=timeout_s,
+                    cwd=os.path.dirname(entry_script),
+                    env=env,
+                )
+        else:
             ret = subprocess.run(
                 [sys.executable, entry_script],
                 stdout=subprocess.PIPE,
@@ -138,7 +147,6 @@ def run_entry_script_oracle(entry_script: str) -> Tuple[bool, Dict[str, Any]]:
                 check=False,
                 timeout=timeout_s,
                 cwd=os.path.dirname(entry_script),
-                env=oracle_env,
             )
         out = (ret.stdout or b"").decode("utf-8", errors="replace")
         err = (ret.stderr or b"").decode("utf-8", errors="replace")
@@ -575,9 +583,9 @@ def run_trim_passes(
         run_function_dead_code_elimination(library_paths, logger)
         stage_timings.stop(stage_timer)
 
-        logger.info("==== Final Oracle (post-DCE, source-only validation) ====")
+        logger.info("==== Final Oracle (post-DCE, source-only validation then regenerate .pyc) ====")
         stage_timer = stage_timings.start("pass1.FinalOracle")
-        final_ok, final_detail = run_entry_script_oracle(entry_script)
+        final_ok, final_detail = run_entry_script_oracle(entry_script, source_only=True)
         oracle_stats_total["external_wait_seconds"] += float(final_detail.get("external_wait_seconds", 0.0) or 0.0)
         if not final_ok:
             logger.warning(
@@ -593,14 +601,28 @@ def run_trim_passes(
                     restored = False
             if restored:
                 logger.warning("[DCE] rolled back DCE changes to post-HDD state; validating restored state.")
-                restore_ok, restore_detail = run_entry_script_oracle(entry_script)
+                restore_ok, restore_detail = run_entry_script_oracle(entry_script, source_only=True)
                 oracle_stats_total["external_wait_seconds"] += float(
                     restore_detail.get("external_wait_seconds", 0.0) or 0.0
                 )
                 if restore_ok:
-                    logger.info("[DCE] post-HDD rollback verified; keeping HDD result and skipping DCE changes.")
-                    final_attempt_meta["dce_rolled_back"] = True
-                    success = True
+                    logger.info("[DCE] post-HDD rollback source-only verified; regenerating .pyc.")
+                    restore_pyc_ok, restore_pyc_detail = run_entry_script_oracle(entry_script, source_only=False)
+                    oracle_stats_total["external_wait_seconds"] += float(
+                        restore_pyc_detail.get("external_wait_seconds", 0.0) or 0.0
+                    )
+                    if restore_pyc_ok:
+                        logger.info("[DCE] post-HDD rollback verified; keeping HDD result and skipping DCE changes.")
+                        final_attempt_meta["dce_rolled_back"] = True
+                        success = True
+                    else:
+                        logger.warning(
+                            "[DCE] post-HDD rollback .pyc regeneration failed: %s",
+                            restore_pyc_detail.get("reason_snippet", "")[:500],
+                        )
+                        success = False
+                        final_attempt_meta["failure_reason"] = restore_pyc_detail.get("reason_snippet", "post-HDD rollback pyc regeneration failed")
+                        final_attempt_meta["failure_class"] = "post_hdd_rollback_pyc_regeneration_failed"
                 else:
                     logger.warning(
                         "[DCE] post-HDD rollback did not restore correctness: %s",
@@ -614,7 +636,19 @@ def run_trim_passes(
                 final_attempt_meta["failure_reason"] = final_detail.get("reason_snippet", "final oracle failed")
                 final_attempt_meta["failure_class"] = "final_oracle_failed"
         else:
-            logger.info("[Final Oracle] correctness verified from source")
+            logger.info("[Final Oracle] source-only correctness verified; regenerating .pyc")
+            pyc_ok, pyc_detail = run_entry_script_oracle(entry_script, source_only=False)
+            oracle_stats_total["external_wait_seconds"] += float(pyc_detail.get("external_wait_seconds", 0.0) or 0.0)
+            if pyc_ok:
+                logger.info("[Final Oracle] .pyc regenerated")
+            else:
+                logger.warning(
+                    "[Final Oracle] .pyc regeneration run failed after source-only validation: %s",
+                    pyc_detail.get("reason_snippet", "")[:500],
+                )
+                success = False
+                final_attempt_meta["failure_reason"] = pyc_detail.get("reason_snippet", "pyc regeneration failed")
+                final_attempt_meta["failure_class"] = "pyc_regeneration_failed"
         if post_hdd_snapshot_dir:
             try:
                 _cleanup_snapshot(post_hdd_snapshot_dir)

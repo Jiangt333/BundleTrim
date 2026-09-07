@@ -118,154 +118,6 @@ def _raw_names_for_syntax(values):
     return {_symbol_name(value) for value in (values or set())}
 
 
-def _is_special_dunder_name(name):
-    return isinstance(name, str) and name.startswith("__") and name.endswith("__")
-
-
-def _is_class_body_special_dunder(symbol):
-    return bool(_symbol_scope(symbol)) and _is_special_dunder_name(_symbol_name(symbol))
-
-
-_PROTOCOL_CLASS_METHOD_NAMES = {
-    "close",
-    "closed",
-    "fileno",
-    "flush",
-    "isatty",
-    "open",
-    "read",
-    "readable",
-    "readinto",
-    "readline",
-    "readlines",
-    "seek",
-    "seekable",
-    "tell",
-    "truncate",
-    "writable",
-    "write",
-    "writelines",
-}
-
-
-def _is_protocol_class_method(symbol, stmt):
-    return (
-        bool(_symbol_scope(symbol))
-        and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and _symbol_name(symbol) in _PROTOCOL_CLASS_METHOD_NAMES
-    )
-
-
-_ENUM_BASE_NAMES = {"Enum", "IntEnum", "Flag", "IntFlag", "StrEnum"}
-
-_MAPPING_BASE_NAMES = {
-    "Mapping",
-    "MutableMapping",
-    "dict",
-    "OrderedDict",
-    "DictMixin",
-    "UserDict",
-}
-
-_MAPPING_PROTOCOL_METHOD_NAMES = {
-    "clear",
-    "copy",
-    "get",
-    "items",
-    "keys",
-    "pop",
-    "popitem",
-    "setdefault",
-    "update",
-    "values",
-}
-
-
-def _base_name(node):
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    if isinstance(node, ast.Subscript):
-        return _base_name(node.value)
-    if isinstance(node, ast.Call):
-        return _base_name(node.func)
-    return None
-
-
-def _collect_enum_class_scopes(tree):
-    enum_scopes = set()
-
-    def walk_body(body, scope_parts=()):
-        for stmt in body:
-            if isinstance(stmt, ast.ClassDef):
-                class_scope = _scope_label(scope_parts + (stmt.name,))
-                if any(_base_name(base) in _ENUM_BASE_NAMES for base in stmt.bases):
-                    enum_scopes.add(class_scope)
-                walk_body(stmt.body, scope_parts + (stmt.name,))
-            else:
-                for child_list in _get_import_executing_child_lists(stmt):
-                    walk_body(child_list, scope_parts)
-
-    walk_body(tree.body)
-    return enum_scopes
-
-
-def _collect_mapping_like_class_scopes(tree):
-    mapping_scopes = set()
-
-    def walk_body(body, scope_parts=()):
-        for stmt in body:
-            if isinstance(stmt, ast.ClassDef):
-                class_scope = _scope_label(scope_parts + (stmt.name,))
-                base_names = {_base_name(base) for base in stmt.bases}
-                if base_names & _MAPPING_BASE_NAMES:
-                    mapping_scopes.add(class_scope)
-                walk_body(stmt.body, scope_parts + (stmt.name,))
-            else:
-                for child_list in _get_import_executing_child_lists(stmt):
-                    walk_body(child_list, scope_parts)
-
-    walk_body(tree.body)
-    return mapping_scopes
-
-
-def _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes):
-    return (
-        _symbol_scope(symbol) in mapping_class_scopes
-        and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and _symbol_name(symbol) in _MAPPING_PROTOCOL_METHOD_NAMES
-    )
-
-
-def _is_enum_class_member(symbol, enum_class_scopes):
-    scope = _symbol_scope(symbol)
-    return bool(scope) and scope in enum_class_scopes
-
-
-def _is_enum_class_definition(symbol, enum_class_scopes):
-    return _symbol_display(symbol) in enum_class_scopes
-
-
-def _is_enum_protected_candidate(symbol, stmt, enum_class_scopes):
-    if _is_enum_class_definition(symbol, enum_class_scopes):
-        return True
-    if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
-        return _is_enum_class_member(symbol, enum_class_scopes)
-    return False
-
-
-def _is_package_init_star_import(filepath, name, stmt):
-    return (
-        name == "*"
-        and isinstance(stmt, ast.ImportFrom)
-        and os.path.basename(filepath) == "__init__.py"
-    )
-
-
-def _bundle_contains_enum_class(bundle_names, enum_class_scopes):
-    return any(_is_enum_class_definition(symbol, enum_class_scopes) for symbol in bundle_names or set())
-
 
 def _scope_label(scope_parts):
     return ".".join(scope_parts) if scope_parts else ""
@@ -2598,8 +2450,6 @@ class HDDController:
         # Build def-use once (shared across all retries)
         try:
             def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
-            enum_class_scopes = _collect_enum_class_scopes(tree)
-            mapping_class_scopes = _collect_mapping_like_class_scopes(tree)
         except Exception as e:
             self.logger.warning(f"[DA-HDD-FAST] def-use build failed: {e}")
             return
@@ -2632,14 +2482,6 @@ class HDDController:
             stmt = all_stmts.get(defining_sid)
             if stmt is None or _is_placeholder_stmt(stmt):
                 continue
-            if (
-                _is_package_init_star_import(filepath, name, stmt)
-                or _is_class_body_special_dunder(symbol)
-                or _is_protocol_class_method(symbol, stmt)
-                or _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes)
-                or _is_enum_protected_candidate(symbol, stmt, enum_class_scopes)
-            ):
-                continue
             if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
                 continue
 
@@ -2665,8 +2507,6 @@ class HDDController:
             else:
                 bundle_stmts, bundle_names = _compute_name_bundle(symbol, def_names, use_stmts)
 
-            if _bundle_contains_enum_class(bundle_names, enum_class_scopes):
-                continue
             if len(bundle_stmts) > self.MAX_BUNDLE_SIZE:
                 continue
             if (
@@ -2859,8 +2699,6 @@ class HDDController:
             made_progress = False
             try:
                 def_names, use_stmts, stmt_location, all_stmts, class_body_sids = _build_unified_def_use(tree)
-                enum_class_scopes = _collect_enum_class_scopes(tree)
-                mapping_class_scopes = _collect_mapping_like_class_scopes(tree)
             except Exception as e:
                 self.logger.warning(
                     f"  [DA-HDD] _build_unified_def_use failed in round {round_num}: {e}"
@@ -2881,14 +2719,6 @@ class HDDController:
                 for symbol in sorted(names_defined, key=_symbol_sort_key):
                     name = _symbol_name(symbol)
                     if name == "__all__":
-                        continue
-                    if (
-                        _is_package_init_star_import(filepath, name, stmt)
-                        or _is_class_body_special_dunder(symbol)
-                        or _is_protocol_class_method(symbol, stmt)
-                        or _is_mapping_protocol_class_method(symbol, stmt, mapping_class_scopes)
-                        or _is_enum_protected_candidate(symbol, stmt, enum_class_scopes)
-                    ):
                         continue
                     if isinstance(stmt, ast.ClassDef) and not self._allow_class_def_dd(filepath):
                         continue
@@ -2912,14 +2742,12 @@ class HDDController:
                             b_s, b_n = _compute_name_bundle(_scoped_name("", exp_name), def_names, use_stmts)
                             merged_stmts |= b_s
                             merged_names |= b_n
-                        if not _bundle_contains_enum_class(merged_names, enum_class_scopes):
-                            candidates.append((symbol, name, sid, merged_stmts, merged_names, stmt))
+                        candidates.append((symbol, name, sid, merged_stmts, merged_names, stmt))
                     else:
                         bundle_stmts, bundle_names = _compute_name_bundle(
                             symbol, def_names, use_stmts
                         )
-                        if not _bundle_contains_enum_class(bundle_names, enum_class_scopes):
-                            candidates.append((symbol, name, sid, bundle_stmts, bundle_names, stmt))
+                        candidates.append((symbol, name, sid, bundle_stmts, bundle_names, stmt))
 
             # Sort by bundle size ascending
             candidates.sort(key=lambda x: len(x[3]))
