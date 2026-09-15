@@ -16,7 +16,7 @@ import sys
 import time
 from typing import Any, Dict, List, Tuple
 
-from core.risk_analyzer import analyze_risk
+from core.risk_analyzer import RiskProfile, analyze_risk
 from core.oracle_external import adjusted_seconds, parse_external_wait_seconds
 
 
@@ -235,14 +235,12 @@ def run_trim_passes(
     from core.hdd import HDDController
     from core.dead_code_elim import run_function_dead_code_elimination
     from core.startup_protection import is_startup_critical_file
-    from core.library_filter import apply_support_only_high_risk_filter
 
-    all_library_paths = list(library_paths)
     stage_timings = _StageTimings(logger)
     stage_timer = stage_timings.start("InitialLibraryBackup")
     # 备份原始库
-    _cleanup_original_backups(all_library_paths)
-    _backup_original_libraries(all_library_paths)
+    _cleanup_original_backups(library_paths)
+    _backup_original_libraries(library_paths)
     stage_timings.stop(stage_timer)
 
     last_covered: Dict[str, Any] = {}
@@ -319,10 +317,23 @@ def run_trim_passes(
     logger.info("[SymbolGraph(完整)] 阶段结束")
     stage_timings.stop(stage_timer)
 
+    disable_risk = os.environ.get("AUTO_TRIMMER_DISABLE_RISK_ANALYSIS", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
     logger.info("==== RiskAnalyzer ====")
-    logger.info("[RiskAnalyzer] 阶段开始")
     stage_timer = stage_timings.start("pass1.RiskAnalyzer")
-    risk_profile = analyze_risk(library_paths, entry_script, symbol_graph, logger)
+    if disable_risk:
+        risk_profile = RiskProfile(
+            mode="aggressive",
+            global_score=0,
+            allow_aggressive=True,
+            reasons=["disabled_by_experiment"],
+            modules={},
+        )
+        logger.info("[RiskAnalyzer] disabled by AUTO_TRIMMER_DISABLE_RISK_ANALYSIS")
+    else:
+        logger.info("[RiskAnalyzer] 阶段开始")
+        risk_profile = analyze_risk(library_paths, entry_script, symbol_graph, logger)
     try:
         risk_path = os.path.join(os.path.dirname(entry_script), "risk_profile.json")
         with open(risk_path, "w", encoding="utf-8") as f:
@@ -331,31 +342,6 @@ def run_trim_passes(
     except Exception as e:
         logger.warning("[RiskAnalyzer] failed to write profile: %s", e)
     logger.info("[RiskAnalyzer] 阶段结束")
-    stage_timings.stop(stage_timer)
-
-    logger.info("==== LibraryFilter ====")
-    logger.info("[LibraryFilter] 阶段开始")
-    stage_timer = stage_timings.start("pass1.LibraryFilter")
-    library_paths, library_filter_profile = apply_support_only_high_risk_filter(
-        library_paths,
-        target_usage,
-        lambda_script,
-        logger,
-    )
-    if not library_paths:
-        logger.error("[LibraryFilter] all trim roots were filtered out; aborting to avoid empty trim target.")
-        stage_timings.stop(stage_timer)
-        _cleanup_original_backups(all_library_paths)
-        return False, {
-            "pass_covered": last_covered,
-            "coverage_hint": {},
-            "oracle_stats": dict(oracle_stats_total),
-            "failure_reason": "library filter removed all trim roots",
-            "failure_class": "library_filter_empty",
-            "library_filter_profile": library_filter_profile,
-            "stage_timings": stage_timings.to_jsonable(),
-        }
-    logger.info("[LibraryFilter] 阶段结束")
     stage_timings.stop(stage_timer)
 
     strategy_profile: Dict[str, Any] = {
@@ -523,8 +509,11 @@ def run_trim_passes(
         return bool(success), attempt_meta
 
     attempt_order = [initial_strategy]
-    if initial_strategy == "aggressive":
+    allow_aggressive_fallback = not disable_risk
+    if initial_strategy == "aggressive" and allow_aggressive_fallback:
         attempt_order.append("conservative")
+    if initial_strategy == "aggressive" and not allow_aggressive_fallback:
+        logger.info("[Strategy] aggressive fallback disabled for no-risk experiment")
 
     success = False
     final_attempt_meta: Dict[str, Any] = {}
@@ -615,7 +604,7 @@ def run_trim_passes(
 
     if not success:
         _restore_original_libraries(library_paths)
-        _cleanup_original_backups(all_library_paths)
+        _cleanup_original_backups(library_paths)
         strategy_profiles.append(strategy_profile)
         _write_strategy_profile()
         logger.error("Trimming failed or broke the script. Check logs.")
@@ -644,7 +633,7 @@ def run_trim_passes(
     last_hint = _compute_coverage_hint(covered_lines_map, library_paths)
 
     stage_timer = stage_timings.start("FinalBackupCleanup")
-    _cleanup_original_backups(all_library_paths)
+    _cleanup_original_backups(library_paths)
     stage_timings.stop(stage_timer)
     stage_timings.log_summary()
     _external_wait = float(oracle_stats_total.get("external_wait_seconds", 0.0) or 0.0)

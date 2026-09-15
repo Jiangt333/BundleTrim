@@ -1,10 +1,11 @@
 import logging
+from io import StringIO
 from types import SimpleNamespace
 
 from pipeline import trim
 
 
-def test_risk_analyzer_runs_before_library_filter(monkeypatch, tmp_path):
+def test_pipeline_passes_all_library_paths_to_hdd(monkeypatch, tmp_path):
     app = tmp_path / "app"
     app.mkdir()
     lambda_script = app / "lambda.py"
@@ -12,66 +13,63 @@ def test_risk_analyzer_runs_before_library_filter(monkeypatch, tmp_path):
     lambda_script.write_text("def handler(event, context):\n    return 'ok'\n", encoding="utf-8")
     entry_script.write_text("print('ok')\n", encoding="utf-8")
 
-    safe_lib = tmp_path / "site-packages" / "safe_lib"
-    risky_lib = tmp_path / "site-packages" / "risky_lib"
-    safe_lib.mkdir(parents=True)
-    risky_lib.mkdir(parents=True)
-    (safe_lib / "__init__.py").write_text("x = 1\n", encoding="utf-8")
-    (risky_lib / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+    first_lib = tmp_path / "site-packages" / "first_lib"
+    second_lib = tmp_path / "site-packages" / "second_lib"
+    first_lib.mkdir(parents=True)
+    second_lib.mkdir(parents=True)
+    (first_lib / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+    (second_lib / "__init__.py").write_text("x = 2\n", encoding="utf-8")
+    library_paths = [str(first_lib), str(second_lib)]
 
-    order = []
-    risk_seen_paths = []
-    filter_seen_paths = []
-    hdd_seen_paths = []
+    seen = {"tracer": [], "usage": [], "graph": [], "hdd": []}
 
+    monkeypatch.delenv("AUTO_TRIMMER_DISABLE_RISK_ANALYSIS", raising=False)
+    monkeypatch.setenv("AUTO_TRIMMER_STRATEGY", "conservative")
     monkeypatch.setattr("support.library_backup.cleanup_original_backups", lambda paths: None)
     monkeypatch.setattr("support.library_backup.backup_original_libraries", lambda paths: None)
     monkeypatch.setattr("support.library_backup.restore_original_libraries", lambda paths: None)
 
     class FakeTracer:
         def __init__(self, entry, libs):
+            seen["tracer"] = list(libs)
             self.external_wait_seconds = 0.0
 
         def run_trace(self):
             return {}
 
     monkeypatch.setattr("core.tracer.Tracer", FakeTracer)
-    monkeypatch.setattr("core.usage.analyze_target_usage", lambda lambda_path, libs: {"safe_lib": True})
+
+    def fake_usage(lambda_path, libs):
+        seen["usage"] = list(libs)
+        return {}
+
+    monkeypatch.setattr("core.usage.analyze_target_usage", fake_usage)
 
     class FakeSymbolGraph:
         def __init__(self, libs, covered, usage):
-            order.append("symbol_graph")
-            self.libs = list(libs)
+            seen["graph"] = list(libs)
             self.live_graph_symbols = set()
             self.module_infos = {}
+            self.path_to_module = {}
 
         def module_live_graph_symbols(self, module_name):
             return set()
 
     monkeypatch.setattr("core.symbol_graph.LibrarySymbolGraph", FakeSymbolGraph)
-
-    def fake_analyze_risk(libs, entry, graph, logger):
-        order.append("risk")
-        risk_seen_paths.extend(libs)
-        return SimpleNamespace(
+    monkeypatch.setattr(
+        trim,
+        "analyze_risk",
+        lambda libs, entry, graph, logger: SimpleNamespace(
             allow_aggressive=False,
             to_jsonable=lambda: {"allow_aggressive": False},
-        )
-
-    monkeypatch.setattr(trim, "analyze_risk", fake_analyze_risk)
-
-    def fake_filter(libs, usage, lambda_path, logger):
-        order.append("filter")
-        filter_seen_paths.extend(libs)
-        return [str(safe_lib)], {"excluded": [str(risky_lib)]}
-
-    monkeypatch.setattr("core.library_filter.apply_support_only_high_risk_filter", fake_filter)
+        ),
+    )
     monkeypatch.setattr("core.dead_code_elim.run_function_dead_code_elimination", lambda libs, logger: None)
     monkeypatch.setattr(trim, "run_entry_script_oracle", lambda entry: (True, {"external_wait_seconds": 0.0}))
 
     class FakeHDD:
         def __init__(self, entry, libs, **kwargs):
-            hdd_seen_paths.extend(libs)
+            seen["hdd"] = list(libs)
 
         def prune(self, covered):
             return True
@@ -102,15 +100,30 @@ def test_risk_analyzer_runs_before_library_filter(monkeypatch, tmp_path):
 
     monkeypatch.setattr("core.hdd.HDDController", FakeHDD)
 
-    ok, _ = trim.run_trim_passes(
-        str(lambda_script),
-        str(entry_script),
-        [str(safe_lib), str(risky_lib)],
-        logging.getLogger("test-risk-before-filter"),
-    )
+    logger = logging.getLogger("test-pipeline-all-library-paths")
+    logger.setLevel(logging.INFO)
+    log_stream = StringIO()
+    log_handler = logging.StreamHandler(log_stream)
+    logger.addHandler(log_handler)
+    try:
+        ok, artifacts = trim.run_trim_passes(
+            str(lambda_script),
+            str(entry_script),
+            library_paths,
+            logger,
+        )
+    finally:
+        logger.removeHandler(log_handler)
 
     assert ok is True
-    assert order.index("risk") < order.index("filter")
-    assert risk_seen_paths == [str(safe_lib), str(risky_lib)]
-    assert filter_seen_paths == [str(safe_lib), str(risky_lib)]
-    assert hdd_seen_paths == [str(safe_lib)]
+    for stage in ("tracer", "usage", "graph", "hdd"):
+        assert seen[stage] == library_paths
+    assert not any(key.endswith("_profile") for key in artifacts)
+    assert not any(
+        record["stage"].rsplit(".", 1)[-1].lower() == "filter"
+        for record in artifacts["stage_timings"]["stages"]
+    )
+    assert not any(
+        path.name.endswith("_profile.json") and "filter" in path.name
+        for path in app.iterdir()
+    )
