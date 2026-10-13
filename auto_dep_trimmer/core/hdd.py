@@ -1115,7 +1115,14 @@ class HDDController:
         bundle_names,
         all_stmts,
     ):
-        """Drop blockers that the same HDD bundle will repair, such as static __all__ strings."""
+        """Drop graph blockers whose symbols are removed by this Bundle.
+
+        The candidate is a primary symbol, but its file-local Bundle is the
+        atomic deletion unit.  A dependent symbol that belongs to the same
+        Bundle is removed in the same trial and therefore cannot block that
+        trial.  Symbols outside the Bundle, including cross-file dependents,
+        remain valid blockers.
+        """
         module = self._resolve_current_module_name(filepath)
         if not module or not blockers:
             return set(blockers or set()), blocker_origins or {}
@@ -1125,21 +1132,10 @@ class HDDController:
         for blocker in blockers:
             dep_mod, dep_scope, dep_name = self._parse_dep_blocker_full(blocker)
             origins = set((blocker_origins or {}).get(blocker, set()))
+            blocker_symbol = _scoped_name(dep_scope or "", dep_name) if dep_name else None
             self_resolvable = (
                 dep_mod == module
-                and (dep_scope or "") == ""
-                and dep_name == "__all__"
-                and origins
-                and all(
-                    origin_module == module
-                    and _scoped_name(origin_scope or "", origin_name) in bundle_symbols
-                    and self._bundle_filters_all_export(
-                        bundle_stmts,
-                        all_stmts,
-                        _scoped_name(origin_scope or "", origin_name),
-                    )
-                    for origin_module, origin_scope, origin_name in origins
-                )
+                and blocker_symbol in bundle_symbols
             )
             if self_resolvable:
                 continue
