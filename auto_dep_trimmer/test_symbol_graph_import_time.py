@@ -591,6 +591,72 @@ __all__.append(name)
     assert origins == {"<dep>:pkg.__all__": {("pkg", "", "MemorizedResult")}}
 
 
+def test_failure_attribution_filters_all_local_bundle_blocker_kinds(tmp_path):
+    from core.hdd import HDDController
+
+    pkg = tmp_path / "pkg"
+    filepath = pkg / "__init__.py"
+    _write(filepath, "def primary():\n    return helper()\n\ndef helper():\n    return 1\n")
+    _write(tmp_path / "entry.py", "def handler(event, context):\n    return 'ok'\n")
+
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=None)
+    bundle_names = {("", "primary"), ("", "helper"), ("", "local")}
+    blockers = {
+        "<dep>:pkg.helper",
+        "<dep>:consumer.external",
+        "<direct>:pkg.local",
+        "<direct>:consumer.external",
+        "<oracle-import>:pkg|provider|Value|helper|",
+        "<oracle-module>:pkg|provider|local|",
+        "<oracle-attr>:pkg||provider|value|primary",
+        "<oracle-attr>:consumer||provider|value|external",
+        "<oracle-name>:pkg||missing|local",
+        "<oracle-name>:consumer||missing|external",
+        "<cycle>:pkg",
+    }
+    origins = {blocker: {("pkg", "", "primary")} for blocker in blockers}
+
+    filtered, filtered_origins = hdd._filter_self_resolvable_bundle_blockers(
+        str(filepath), blockers, origins, set(), bundle_names, {}
+    )
+
+    assert filtered == {
+        "<dep>:consumer.external",
+        "<direct>:consumer.external",
+        "<oracle-attr>:consumer||provider|value|external",
+        "<oracle-name>:consumer||missing|external",
+        "<cycle>:pkg",
+    }
+    assert set(filtered_origins) == filtered
+
+
+def test_failure_attribution_builder_filters_bundle_internal_dep_and_origins(tmp_path):
+    from core.hdd import HDDController
+
+    pkg = tmp_path / "pkg"
+    filepath = pkg / "__init__.py"
+    _write(filepath, "def primary():\n    return helper()\n\ndef helper():\n    return 1\n")
+    _write(tmp_path / "entry.py", "def handler(event, context):\n    return 'ok'\n")
+
+    hdd = HDDController(str(tmp_path / "entry.py"), [str(pkg)], symbol_graph=None)
+    hdd._find_unified_blocker_nodes = lambda *_args, **_kwargs: {
+        ("pkg", "", "helper"),
+        ("consumer", "", "external"),
+    }
+
+    blockers, origins = hdd._build_blockers_for_names(
+        {("", "primary")},
+        str(filepath),
+        "",
+        primary_name=("", "primary"),
+        bundle_names={("", "primary"), ("", "helper")},
+        return_origins=True,
+    )
+
+    assert blockers == {"<dep>:consumer.external"}
+    assert origins == {"<dep>:consumer.external": {("pkg", "", "primary")}}
+
+
 def test_scoped_defined_cache_distinguishes_class_members(tmp_path):
     from core.hdd import HDDController
 

@@ -1115,29 +1115,49 @@ class HDDController:
         bundle_names,
         all_stmts,
     ):
-        """Drop graph blockers whose symbols are removed by this Bundle.
+        """Drop blockers whose dependent symbol is removed by this Bundle.
 
         The candidate is a primary symbol, but its file-local Bundle is the
         atomic deletion unit.  A dependent symbol that belongs to the same
         Bundle is removed in the same trial and therefore cannot block that
-        trial.  Symbols outside the Bundle, including cross-file dependents,
-        remain valid blockers.
+        trial.  This applies to static symbol blockers and to Oracle blockers
+        whose consumer is a local symbol.  Symbols outside the Bundle,
+        including cross-file dependents, remain valid blockers.
         """
         module = self._resolve_current_module_name(filepath)
         if not module or not blockers:
             return set(blockers or set()), blocker_origins or {}
         bundle_symbols = {_coerce_scoped_name(symbol) for symbol in (bundle_names or set())}
+
+        def blocker_symbol(blocker):
+            parsed = parse_blocker_id(blocker)
+            kind = parsed.get("kind")
+            if kind in {"dep", "direct"}:
+                blocker_module = parsed.get("module")
+                blocker_scope = parsed.get("scope") or ""
+                blocker_name = parsed.get("name")
+                if blocker_module != module or not blocker_name:
+                    return None
+                return _scoped_name(blocker_scope, blocker_name)
+            if kind == "oracle_import":
+                if parsed.get("consumer_module") != module or not parsed.get("local_name"):
+                    return None
+                return _scoped_name(parsed.get("local_scope") or "", parsed["local_name"])
+            if kind == "oracle_module":
+                if parsed.get("consumer_module") != module or not parsed.get("source_name"):
+                    return None
+                return _scoped_name(parsed.get("local_scope") or "", parsed["source_name"])
+            if kind in {"oracle_attr", "oracle_name"}:
+                if parsed.get("consumer_module") != module or not parsed.get("consumer_symbol"):
+                    return None
+                return _scoped_name(parsed.get("consumer_scope") or "", parsed["consumer_symbol"])
+            return None
+
         filtered_blockers = set()
         filtered_origins = {}
         for blocker in blockers:
-            dep_mod, dep_scope, dep_name = self._parse_dep_blocker_full(blocker)
             origins = set((blocker_origins or {}).get(blocker, set()))
-            blocker_symbol = _scoped_name(dep_scope or "", dep_name) if dep_name else None
-            self_resolvable = (
-                dep_mod == module
-                and blocker_symbol in bundle_symbols
-            )
-            if self_resolvable:
+            if blocker_symbol(blocker) in bundle_symbols:
                 continue
             filtered_blockers.add(blocker)
             if origins:
@@ -1169,14 +1189,7 @@ class HDDController:
             "",
             primary_name=primary_symbol,
             return_origins=True,
-        )
-        blockers, blocker_origins = self._filter_self_resolvable_bundle_blockers(
-            filepath,
-            blockers,
-            blocker_origins,
-            bundle_stmts,
-            bundle_names,
-            all_stmts,
+            bundle_names=bundle_names,
         )
         if not blockers:
             return False
@@ -2314,6 +2327,7 @@ class HDDController:
             primary_name=symbol,
             direct_fallback_names=direct_fallback_names,
             return_origins=True,
+            bundle_names=bundle_names,
         )
         cache_key = _failure_cache_key(filepath, stmt, symbol)
         self._cache_failure_entry(
@@ -2624,6 +2638,7 @@ class HDDController:
                     primary_name=symbol,
                     direct_fallback_names=direct_fallback_names,
                     return_origins=True,
+                    bundle_names=bundle_names,
                 )
                 ck = _failure_cache_key(filepath, stmt, symbol)
                 self._cache_failure_entry(
@@ -2922,6 +2937,7 @@ class HDDController:
                         primary_name=symbol,
                         direct_fallback_names=direct_fallback_names,
                         return_origins=True,
+                        bundle_names=bundle_names,
                     )
                     cache_key = _failure_cache_key(filepath, stmt, symbol)
                     self._cache_failure_entry(
@@ -3528,6 +3544,7 @@ class HDDController:
         primary_name=None,
         direct_fallback_names=None,
         return_origins=False,
+        bundle_names=None,
     ):
         """Build blockers for one failed trial from all blamed scoped symbols."""
         module = self._resolve_current_module_name(filepath)
@@ -3619,6 +3636,16 @@ class HDDController:
             bid = make_cycle_blocker(module)
             blockers.add(bid)
             sources.add(("cycle", module or "unknown"))
+
+        if bundle_names is not None:
+            blockers, blocker_origins = self._filter_self_resolvable_bundle_blockers(
+                filepath,
+                blockers,
+                blocker_origins,
+                bundle_stmts=None,
+                bundle_names=bundle_names,
+                all_stmts=None,
+            )
 
         summary = ", ".join(
             f"[{tag}]{detail}" for tag, detail in sorted(sources)
