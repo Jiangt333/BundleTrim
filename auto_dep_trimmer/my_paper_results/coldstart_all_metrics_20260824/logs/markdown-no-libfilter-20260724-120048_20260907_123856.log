@@ -1,0 +1,180 @@
+============================== EXPERIMENT METADATA ==============================
+Function Name:   markdown-no-libfilter-20260724-120048
+Mode:            Cold Start
+Start Timestamp: 2026-09-07 12:38:56
+Requested:       100
+Valid Samples:   100
+
+============================== STATISTICAL SUMMARY ==============================
+
+Init Duration (ms) [AWS measured]:
+  Mean:   151.938
+  Std:    31.498
+  P50:    146.070
+  Median: 146.070
+  P90:    183.185
+  P95:    200.641
+  P99:    314.328
+  Min:    109.440
+  Max:    316.150
+
+Handler Duration (ms) [AWS measured]:
+  Mean:   26.030
+  Std:    2.989
+  P50:    26.895
+  Median: 26.895
+  P90:    28.211
+  P95:    30.327
+  P99:    33.477
+  Min:    20.210
+  Max:    37.140
+
+Billed Duration (ms) [AWS measured]:
+  Mean:   178.450
+  Std:    32.569
+  P50:    175.000
+  Median: 175.000
+  P90:    211.200
+  P95:    222.750
+  P99:    342.020
+  Min:    130.000
+  Max:    344.000
+
+E2E Latency (ms) [client measured]:
+  Mean:   706.486
+  Std:    77.338
+  P50:    684.158
+  Median: 684.158
+  P90:    816.228
+  P95:    850.631
+  P99:    932.938
+  Min:    595.732
+  Max:    1068.039
+
+Max Memory Used (MB):
+  Mean:   34.010
+  Std:    0.099
+  P50:    34.000
+  Median: 34.000
+  P90:    34.000
+  P95:    34.000
+  P99:    34.010
+  Min:    34.000
+  Max:    35.000
+
+App Import Time (ms) [app self-reported]:
+  Mean:   31.521
+  Std:    5.757
+  P50:    30.769
+  Median: 30.769
+  P90:    36.351
+  P95:    39.474
+  P99:    59.699
+  Min:    23.003
+  Max:    61.259
+
+HTTP Replay Hits:
+  Total:  0
+  Mean:   0.000
+
+============================== DETAILED INVOCATION LOG ==============================
+Iter 001: | Init=  142.33ms | Duration=   21.92ms | Billed=  165.00ms | E2E=  790.87ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.94ms
+Iter 002: | Init=  200.24ms | Duration=   21.45ms | Billed=  222.00ms | E2E=  719.20ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.01ms
+Iter 003: | Init=  124.34ms | Duration=   23.28ms | Billed=  148.00ms | E2E=  634.58ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.10ms
+Iter 004: | Init=  129.18ms | Duration=   23.96ms | Billed=  154.00ms | E2E=  660.87ms | Mem=35MB | Cold=True | ReplayHits=0 | AppImport=26.42ms
+Iter 005: | Init=  154.38ms | Duration=   28.34ms | Billed=  183.00ms | E2E=  690.78ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=35.66ms
+Iter 006: | Init=  123.32ms | Duration=   24.47ms | Billed=  148.00ms | E2E=  639.93ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.59ms
+Iter 007: | Init=  145.93ms | Duration=   33.44ms | Billed=  180.00ms | E2E=  682.48ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.50ms
+Iter 008: | Init=  161.59ms | Duration=   23.92ms | Billed=  186.00ms | E2E=  661.07ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.29ms
+Iter 009: | Init=  124.34ms | Duration=   21.25ms | Billed=  146.00ms | E2E=  671.19ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.07ms
+Iter 010: | Init=  132.74ms | Duration=   21.30ms | Billed=  155.00ms | E2E=  840.80ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=28.46ms
+Iter 011: | Init=  120.96ms | Duration=   23.12ms | Billed=  145.00ms | E2E=  643.48ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.26ms
+Iter 012: | Init=  142.88ms | Duration=   26.96ms | Billed=  170.00ms | E2E=  681.47ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.72ms
+Iter 013: | Init=  188.45ms | Duration=   27.69ms | Billed=  217.00ms | E2E=  696.74ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=38.75ms
+Iter 014: | Init=  151.78ms | Duration=   27.88ms | Billed=  180.00ms | E2E=  641.10ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.98ms
+Iter 015: | Init=  117.11ms | Duration=   22.41ms | Billed=  140.00ms | E2E=  639.88ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.53ms
+Iter 016: | Init=  124.93ms | Duration=   21.73ms | Billed=  147.00ms | E2E=  659.31ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.97ms
+Iter 017: | Init=  163.40ms | Duration=   27.95ms | Billed=  192.00ms | E2E=  842.30ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=40.00ms
+Iter 018: | Init=  135.78ms | Duration=   26.34ms | Billed=  163.00ms | E2E=  838.81ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.91ms
+Iter 019: | Init=  208.30ms | Duration=   28.11ms | Billed=  237.00ms | E2E=  748.41ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=35.75ms
+Iter 020: | Init=  152.90ms | Duration=   29.97ms | Billed=  183.00ms | E2E=  709.24ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.36ms
+Iter 021: | Init=  208.27ms | Duration=   32.18ms | Billed=  241.00ms | E2E=  706.96ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=39.45ms
+Iter 022: | Init=  115.89ms | Duration=   21.75ms | Billed=  138.00ms | E2E=  595.73ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=24.29ms
+Iter 023: | Init=  128.87ms | Duration=   20.92ms | Billed=  150.00ms | E2E=  632.02ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.88ms
+Iter 024: | Init=  164.12ms | Duration=   28.22ms | Billed=  193.00ms | E2E=  709.96ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.50ms
+Iter 025: | Init=  142.38ms | Duration=   26.82ms | Billed=  170.00ms | E2E=  701.40ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.84ms
+Iter 026: | Init=  189.45ms | Duration=   27.96ms | Billed=  218.00ms | E2E=  700.57ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=35.40ms
+Iter 027: | Init=  138.99ms | Duration=   27.08ms | Billed=  167.00ms | E2E=  703.26ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.60ms
+Iter 028: | Init=  129.68ms | Duration=   24.55ms | Billed=  155.00ms | E2E=  644.52ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.47ms
+Iter 029: | Init=  135.69ms | Duration=   28.20ms | Billed=  164.00ms | E2E=  611.36ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.37ms
+Iter 030: | Init=  154.33ms | Duration=   26.81ms | Billed=  182.00ms | E2E=  658.58ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.78ms
+Iter 031: | Init=  156.45ms | Duration=   28.06ms | Billed=  185.00ms | E2E=  703.93ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=36.32ms
+Iter 032: | Init=  143.14ms | Duration=   27.70ms | Billed=  171.00ms | E2E=  672.91ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.29ms
+Iter 033: | Init=  150.56ms | Duration=   26.92ms | Billed=  178.00ms | E2E=  682.44ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.70ms
+Iter 034: | Init=  314.31ms | Duration=   26.81ms | Billed=  342.00ms | E2E=  842.55ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=59.68ms
+Iter 035: | Init=  147.20ms | Duration=   28.46ms | Billed=  176.00ms | E2E=  712.79ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.28ms
+Iter 036: | Init=  121.24ms | Duration=   23.35ms | Billed=  145.00ms | E2E=  762.22ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.81ms
+Iter 037: | Init=  156.16ms | Duration=   27.00ms | Billed=  184.00ms | E2E=  663.79ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.05ms
+Iter 038: | Init=  148.61ms | Duration=   28.08ms | Billed=  177.00ms | E2E=  667.28ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.60ms
+Iter 039: | Init=  158.76ms | Duration=   27.88ms | Billed=  187.00ms | E2E=  693.83ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.44ms
+Iter 040: | Init=  186.29ms | Duration=   26.62ms | Billed=  213.00ms | E2E=  733.25ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=38.54ms
+Iter 041: | Init=  134.64ms | Duration=   26.88ms | Billed=  162.00ms | E2E=  813.72ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.17ms
+Iter 042: | Init=  122.89ms | Duration=   24.36ms | Billed=  148.00ms | E2E=  646.75ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.65ms
+Iter 043: | Init=  145.01ms | Duration=   26.90ms | Billed=  172.00ms | E2E=  672.15ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.40ms
+Iter 044: | Init=  154.00ms | Duration=   21.48ms | Billed=  176.00ms | E2E=  719.09ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.84ms
+Iter 045: | Init=  158.41ms | Duration=   26.36ms | Billed=  185.00ms | E2E=  682.96ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.29ms
+Iter 046: | Init=  171.77ms | Duration=   24.17ms | Billed=  196.00ms | E2E=  699.57ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.80ms
+Iter 047: | Init=  137.84ms | Duration=   27.52ms | Billed=  166.00ms | E2E=  667.60ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.23ms
+Iter 048: | Init=  135.09ms | Duration=   21.50ms | Billed=  157.00ms | E2E=  648.25ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.18ms
+Iter 049: | Init=  180.02ms | Duration=   27.48ms | Billed=  208.00ms | E2E=  701.59ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=36.67ms
+Iter 050: | Init=  158.29ms | Duration=   37.14ms | Billed=  196.00ms | E2E=  786.46ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.27ms
+Iter 051: | Init=  153.42ms | Duration=   22.35ms | Billed=  176.00ms | E2E=  641.97ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.92ms
+Iter 052: | Init=  173.73ms | Duration=   27.97ms | Billed=  202.00ms | E2E=  897.16ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.28ms
+Iter 053: | Init=  146.21ms | Duration=   26.92ms | Billed=  174.00ms | E2E=  638.10ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.97ms
+Iter 054: | Init=  155.35ms | Duration=   31.80ms | Billed=  188.00ms | E2E=  662.84ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.34ms
+Iter 055: | Init=  139.76ms | Duration=   23.22ms | Billed=  163.00ms | E2E=  649.51ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.54ms
+Iter 056: | Init=  145.21ms | Duration=   21.85ms | Billed=  168.00ms | E2E=  655.44ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.10ms
+Iter 057: | Init=  127.36ms | Duration=   28.21ms | Billed=  156.00ms | E2E=  599.53ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.93ms
+Iter 058: | Init=  126.03ms | Duration=   23.10ms | Billed=  150.00ms | E2E=  608.67ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.96ms
+Iter 059: | Init=  145.33ms | Duration=   27.28ms | Billed=  173.00ms | E2E=  669.21ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.32ms
+Iter 060: | Init=  154.37ms | Duration=   22.37ms | Billed=  177.00ms | E2E=  669.40ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.66ms
+Iter 061: | Init=  150.73ms | Duration=   30.25ms | Billed=  181.00ms | E2E=  637.97ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.86ms
+Iter 062: | Init=  132.68ms | Duration=   23.21ms | Billed=  156.00ms | E2E=  642.38ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.58ms
+Iter 063: | Init=  168.30ms | Duration=   23.98ms | Billed=  193.00ms | E2E=  710.75ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.76ms
+Iter 064: | Init=  132.28ms | Duration=   23.30ms | Billed=  156.00ms | E2E=  675.66ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.85ms
+Iter 065: | Init=  134.65ms | Duration=   23.31ms | Billed=  158.00ms | E2E=  786.43ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.63ms
+Iter 066: | Init=  138.56ms | Duration=   25.14ms | Billed=  164.00ms | E2E=  679.73ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=36.12ms
+Iter 067: | Init=  159.31ms | Duration=   23.58ms | Billed=  183.00ms | E2E=  668.01ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.92ms
+Iter 068: | Init=  153.67ms | Duration=   27.05ms | Billed=  181.00ms | E2E=  687.54ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.67ms
+Iter 069: | Init=  152.56ms | Duration=   26.76ms | Billed=  180.00ms | E2E=  704.47ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.94ms
+Iter 070: | Init=  159.65ms | Duration=   27.63ms | Billed=  188.00ms | E2E=  679.44ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.03ms
+Iter 071: | Init=  142.28ms | Duration=   27.35ms | Billed=  170.00ms | E2E=  655.94ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.82ms
+Iter 072: | Init=  118.55ms | Duration=   21.72ms | Billed=  141.00ms | E2E=  622.23ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.73ms
+Iter 073: | Init=  210.93ms | Duration=   27.25ms | Billed=  239.00ms | E2E=  740.09ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=44.70ms
+Iter 074: | Init=  182.84ms | Duration=   28.15ms | Billed=  211.00ms | E2E=  740.18ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=37.58ms
+Iter 075: | Init=  191.60ms | Duration=   22.05ms | Billed=  214.00ms | E2E=  708.04ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.53ms
+Iter 076: | Init=  166.00ms | Duration=   27.21ms | Billed=  194.00ms | E2E=  714.48ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=40.34ms
+Iter 077: | Init=  131.70ms | Duration=   28.15ms | Billed=  160.00ms | E2E=  931.57ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.18ms
+Iter 078: | Init=  132.18ms | Duration=   23.07ms | Billed=  156.00ms | E2E=  862.16ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=28.42ms
+Iter 079: | Init=  145.15ms | Duration=   28.00ms | Billed=  174.00ms | E2E=  684.60ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.13ms
+Iter 080: | Init=  116.80ms | Duration=   23.46ms | Billed=  141.00ms | E2E=  637.43ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.55ms
+Iter 081: | Init=  136.41ms | Duration=   26.51ms | Billed=  163.00ms | E2E=  755.66ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=28.62ms
+Iter 082: | Init=  148.11ms | Duration=   27.18ms | Billed=  176.00ms | E2E=  811.23ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.64ms
+Iter 083: | Init=  141.98ms | Duration=   26.77ms | Billed=  169.00ms | E2E=  850.02ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.87ms
+Iter 084: | Init=  316.15ms | Duration=   27.23ms | Billed=  344.00ms | E2E= 1068.04ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=61.26ms
+Iter 085: | Init=  130.02ms | Duration=   27.34ms | Billed=  158.00ms | E2E=  889.07ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=27.54ms
+Iter 086: | Init=  140.00ms | Duration=   27.40ms | Billed=  168.00ms | E2E=  702.27ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.60ms
+Iter 087: | Init=  120.70ms | Duration=   25.59ms | Billed=  147.00ms | E2E=  636.72ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=24.10ms
+Iter 088: | Init=  153.54ms | Duration=   27.99ms | Billed=  182.00ms | E2E=  720.20ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.72ms
+Iter 089: | Init=  168.52ms | Duration=   31.88ms | Billed=  201.00ms | E2E=  738.28ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.73ms
+Iter 090: | Init=  157.17ms | Duration=   27.87ms | Billed=  186.00ms | E2E=  713.30ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.09ms
+Iter 091: | Init=  140.80ms | Duration=   27.04ms | Billed=  168.00ms | E2E=  675.43ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.54ms
+Iter 092: | Init=  128.52ms | Duration=   21.14ms | Billed=  150.00ms | E2E=  675.52ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=25.30ms
+Iter 093: | Init=  152.04ms | Duration=   27.65ms | Billed=  180.00ms | E2E=  679.81ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=31.64ms
+Iter 094: | Init=  162.81ms | Duration=   26.89ms | Billed=  190.00ms | E2E=  709.51ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=33.55ms
+Iter 095: | Init=  109.44ms | Duration=   20.21ms | Billed=  130.00ms | E2E=  622.28ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=23.00ms
+Iter 096: | Init=  136.62ms | Duration=   27.64ms | Billed=  165.00ms | E2E=  683.71ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=29.32ms
+Iter 097: | Init=  162.89ms | Duration=   26.76ms | Billed=  190.00ms | E2E=  801.36ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=30.30ms
+Iter 098: | Init=  166.80ms | Duration=   27.91ms | Billed=  195.00ms | E2E=  744.06ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=32.89ms
+Iter 099: | Init=  170.04ms | Duration=   27.77ms | Billed=  198.00ms | E2E=  712.30ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=34.13ms
+Iter 100: | Init=  130.83ms | Duration=   23.85ms | Billed=  155.00ms | E2E=  668.85ms | Mem=34MB | Cold=True | ReplayHits=0 | AppImport=26.90ms

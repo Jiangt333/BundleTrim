@@ -1,0 +1,34 @@
+COMMAND: /usr/bin/python /home/jiangt/Agent-Slicer/auto_dep_trimmer/scripts/docker_coldstart_bench.py chdb-olap-trimmed-20260820-142419 -n 100 --region us-east-1 --output-dir /home/jiangt/Agent-Slicer/auto_dep_trimmer/my_paper_results/coldstart_all_metrics_20260824/logs
+
+SOURCE: /tmp/chdb-olap-rerun-round2/chdb-olap-trimmed-20260820-142419_20260830_185515.log
+NOTE: Replaced with the best-import round2 rerun on 2026-08-30; paper directory filenames preserved.
+
+STDOUT SUMMARY:
+layHits=0 | AppImport=702.45ms
+Iter 074: | Init= 1131.55ms | Duration=   83.59ms | Billed= 1216.00ms | E2E= 1657.61ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=722.62ms
+Iter 075: | Init= 1150.75ms | Duration=   84.96ms | Billed= 1236.00ms | E2E= 1694.02ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=718.81ms
+Iter 076: | Init= 1164.43ms | Duration=   85.80ms | Billed= 1251.00ms | E2E= 1656.20ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=724.96ms
+Iter 077: | Init= 1325.94ms | Duration=   86.47ms | Billed= 1413.00ms | E2E= 1852.08ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=842.83ms
+Iter 078: | Init=  816.25ms | Duration=   63.35ms | Billed=  880.00ms | E2E= 1320.17ms | Mem=290MB | Cold=True | ReplayHits=0 | AppImport=535.33ms
+Iter 079: | Init= 1238.05ms | Duration=   87.63ms | Billed= 1326.00ms | E2E= 1789.33ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=769.92ms
+Iter 080: | Init= 1089.82ms | Duration=   84.73ms | Billed= 1175.00ms | E2E= 1596.47ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=713.04ms
+Iter 081: | Init= 1070.81ms | Duration=   82.12ms | Billed= 1153.00ms | E2E= 1588.05ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=678.05ms
+Iter 082: | Init= 1276.10ms | Duration=   84.46ms | Billed= 1361.00ms | E2E= 1809.17ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=751.82ms
+Iter 083: | Init= 1394.05ms | Duration=   90.84ms | Billed= 1485.00ms | E2E= 1961.29ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=759.03ms
+Iter 084: | Init=  820.05ms | Duration=   62.77ms | Billed=  883.00ms | E2E= 1283.31ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=536.02ms
+Iter 085: | Init= 1337.59ms | Duration=   84.37ms | Billed= 1422.00ms | E2E= 1866.03ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=857.85ms
+Iter 086: | Init=  939.67ms | Duration=   66.35ms | Billed= 1007.00ms | E2E= 1422.34ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=572.53ms
+Iter 087: | Init= 1001.85ms | Duration=   81.67ms | Billed= 1084.00ms | E2E= 1536.42ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=674.10ms
+Iter 088: | Init= 1569.40ms | Duration=   89.16ms | Billed= 1659.00ms | E2E= 2172.35ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=839.77ms
+Iter 089: | Init= 1160.79ms | Duration=   87.10ms | Billed= 1248.00ms | E2E= 1692.08ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=733.58ms
+Iter 090: | Init= 1222.28ms | Duration=   84.99ms | Billed= 1308.00ms | E2E= 1748.21ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=704.45ms
+Iter 091: | Init=  973.60ms | Duration=   68.17ms | Billed= 1042.00ms | E2E= 1468.00ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=590.14ms
+Iter 092: | Init= 1154.29ms | Duration=   75.62ms | Billed= 1230.00ms | E2E= 1703.70ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=723.59ms
+Iter 093: | Init= 1206.75ms | Duration=   85.17ms | Billed= 1292.00ms | E2E= 1701.18ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=767.26ms
+Iter 094: | Init=  903.83ms | Duration=   65.72ms | Billed=  970.00ms | E2E= 1414.65ms | Mem=295MB | Cold=True | ReplayHits=0 | AppImport=575.32ms
+Iter 095: | Init= 1214.91ms | Duration=   85.19ms | Billed= 1301.00ms | E2E= 1784.82ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=722.52ms
+Iter 096: | Init= 1227.58ms | Duration=   86.76ms | Billed= 1315.00ms | E2E= 1769.22ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=776.68ms
+Iter 097: | Init= 1080.02ms | Duration=   86.07ms | Billed= 1167.00ms | E2E= 1622.91ms | Mem=296MB | Cold=True | ReplayHits=0 | AppImport=710.04ms
+Iter 098: | Init= 1047.91ms | Duration=   82.00ms | Billed= 1130.00ms | E2E= 1524.50ms | Mem=290MB | Cold=True | ReplayHits=0 | AppImport=688.55ms
+Iter 099: | Init= 1258.40ms | Duration=   86.44ms | Billed= 1345.00ms | E2E= 1836.47ms | Mem=294MB | Cold=True | ReplayHits=0 | AppImport=749.28ms
+Iter 100: | Init= 1250.73ms | Duration=   85.88ms | Billed= 1337.00ms | E2E= 1781.59ms | Mem=291MB | Cold=True | ReplayHits=0 | AppImport=750.52ms
