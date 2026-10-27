@@ -1,4 +1,7 @@
+import ast
 from pathlib import Path
+
+import pytest
 
 from core.hdd import HDDController
 
@@ -16,6 +19,79 @@ def _make_controller(tmp_path, pkg):
         library_paths=[str(pkg)],
         output_dir=str(tmp_path),
             )
+
+
+@pytest.mark.parametrize("has_downstream", [False, True])
+@pytest.mark.parametrize("has_safe_helpers", [False, True])
+def test_zero_blocker_only_retries_once_at_final_sweep(
+    tmp_path, has_downstream, has_safe_helpers
+):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    source = "def required():\n    return 'keep'\n"
+    if has_safe_helpers:
+        source += "\ndef drop_a():\n    return 'a'\n\ndef drop_b():\n    return 'b'\n"
+    _write(mod, source)
+    ctrl = _make_controller(tmp_path, pkg)
+    ctrl._zero_blocker_has_downstream = lambda _key, _entry: has_downstream
+    failed_trials = []
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        tree = ast.parse(mod.read_text(encoding="utf-8"))
+        names = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        if "required" not in names:
+            failed_trials.append(names)
+            return False
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file(str(mod))
+    assert len(failed_trials) == 1
+    assert "def required" in mod.read_text(encoding="utf-8")
+    assert "def drop_" not in mod.read_text(encoding="utf-8")
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 0
+
+    # Even a run with no successful deletion must perform the final retry.
+    assert ctrl._sweep_unblocked_failures() is True
+    names = ctrl._woke_names.pop(str(mod))
+    ctrl._dirty_files.clear()
+    ctrl._prune_file_retry_woke(str(mod), names)
+    assert len(failed_trials) == 2
+    assert ctrl._zero_retry_stats["zero_final_sweep_attempts"] == 1
+
+    # Reprocessing the file must preserve the recached failure and converge.
+    ctrl._prune_file(str(mod))
+    assert ctrl._sweep_unblocked_failures() is False
+    assert len(failed_trials) == 2
+    assert "def required" in mod.read_text(encoding="utf-8")
+
+
+def test_fast_retry_import_rescan_defers_cached_zero_blocker(tmp_path):
+    pkg = tmp_path / "pkg"
+    mod = pkg / "mod.py"
+    _write(mod, "import math\nimport os\n")
+    ctrl = _make_controller(tmp_path, pkg)
+    ctrl._zero_blocker_has_downstream = lambda _key, _entry: True
+    failed_trials = []
+
+    def oracle():
+        ctrl._oracle_stats["attempts"] += 1
+        source = mod.read_text(encoding="utf-8")
+        if "import math" not in source:
+            failed_trials.append(source)
+            return False
+        return True
+
+    ctrl._test = oracle
+    ctrl._prune_file_retry_woke(str(mod), {("", "math"), ("", "os")})
+
+    # Deleting os rescans imports, but must not immediately retry failed math.
+    assert len(failed_trials) == 1
+    assert "import math" in mod.read_text(encoding="utf-8")
+    assert "import os" not in mod.read_text(encoding="utf-8")
+    assert ctrl._zero_retry_stats["zero_deferred_until_sweep"] >= 1
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 0
 
 
 def test_low_risk_covered_candidates_batch_bisects_and_keeps_only_failing_function(tmp_path):

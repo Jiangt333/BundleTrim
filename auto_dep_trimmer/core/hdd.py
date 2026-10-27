@@ -990,8 +990,10 @@ class HDDController:
         self._zero_retry_stats = {
             "zero_downstream_true": 0,
             "zero_downstream_false": 0,
+            # Retain legacy counters for comparison with historical reports.
             "zero_downstream_retry_attempts": 0,
             "zero_isolated_skipped": 0,
+            "zero_deferred_until_sweep": 0,
             "zero_final_sweep_attempts": 0,
         }
         self._static_skip_stats = {
@@ -1337,11 +1339,13 @@ class HDDController:
         )
         self.logger.info(
             "[ZERO-RETRY-SUMMARY] downstream_true=%d downstream_false=%d "
-            "downstream_retries=%d isolated_skipped=%d final_sweep_attempts=%d",
+            "downstream_retries=%d isolated_skipped=%d deferred_until_sweep=%d "
+            "final_sweep_attempts=%d",
             zero_retry.get("zero_downstream_true", 0),
             zero_retry.get("zero_downstream_false", 0),
             zero_retry.get("zero_downstream_retry_attempts", 0),
             zero_retry.get("zero_isolated_skipped", 0),
+            zero_retry.get("zero_deferred_until_sweep", 0),
             zero_retry.get("zero_final_sweep_attempts", 0),
         )
         self.logger.info(
@@ -2515,6 +2519,14 @@ class HDDController:
                 defining_sid in class_body_sids
                 and not isinstance(stmt, (ast.Import, ast.ImportFrom))
                 and not self._allow_class_body_method_dd(filepath)
+            ):
+                continue
+            # Import rescans can rediscover previously failed candidates.
+            # Only explicit wake-up/sweep invalidation may release their cache.
+            cache_key = _failure_cache_key(filepath, stmt, symbol)
+            entry = self._failure_entries.get(cache_key)
+            if entry is not None and self._cached_failure_should_skip(
+                cache_key, entry, filepath, name, getattr(stmt, "lineno", "?"), 0
             ):
                 continue
             if self._predict_static_bundle_removal_failure(
@@ -3718,6 +3730,7 @@ class HDDController:
             entry["blocker_origins"] = normalized_origins
         self._failure_entries[cache_key] = entry
         if not entry_blockers:
+            # Downstream information is diagnostic only, not a retry condition.
             has_downstream = self._zero_blocker_has_downstream(cache_key, entry)
             entry["zero_has_downstream"] = has_downstream
             stats = getattr(self, "_zero_retry_stats", None)
@@ -3765,30 +3778,19 @@ class HDDController:
     def _cached_failure_should_skip(self, cache_key, entry, filepath, name, lineno, round_num):
         """Skip cached failures whose blockers are still alive.
 
-        Cached failures retry only when blockers disappear. Unattributed
-        blocker=0 failures retry during normal rounds only when they still have
-        a live downstream dependent; isolated zero blockers wait for final sweep.
+        Failures with known blockers retry when those blockers disappear.
+        All blocker=0 failures wait for their one final-sweep retry, regardless
+        of whether downstream dependents still exist.
         """
         blockers = entry.get("blockers", set())
         if not blockers:
-            has_downstream = self._zero_blocker_has_downstream(cache_key, entry)
-            entry["zero_has_downstream"] = has_downstream
             stats = getattr(self, "_zero_retry_stats", None)
             if stats is not None:
-                stats["zero_downstream_true" if has_downstream else "zero_downstream_false"] += 1
-            if has_downstream:
-                if stats is not None:
-                    stats["zero_downstream_retry_attempts"] += 1
-                self.logger.info(
-                    "    [CACHE-INVAL] '%s': zero blocker has downstream -> retry",
-                    name,
+                stats["zero_deferred_until_sweep"] = (
+                    stats.get("zero_deferred_until_sweep", 0) + 1
                 )
-                self._invalidate_entry(cache_key)
-                return False
-            if stats is not None:
-                stats["zero_isolated_skipped"] += 1
             self.logger.info(
-                "    [CACHE] Skipping isolated zero blocker '%s' in %s:%s until sweep",
+                "    [CACHE] Skipping zero blocker '%s' in %s:%s until final sweep",
                 name, self._rel_path(filepath), lineno,
             )
             return True
@@ -4818,9 +4820,10 @@ class HDDController:
     def _sweep_unblocked_failures(self):
         """Revisit completed files whose cached blockers have disappeared on disk.
 
-        Uses convergence-based stagnation tracking: requeue entries with dead
-        blockers only while global progress is being made. With deterministic
-        scheduling, one full sweep without progress is a fixed point.
+        Requeue entries with dead blockers while global progress is being made.
+        Every blocker=0 entry also gets one final-sweep retry, including when
+        normal pruning made no progress. Once those retries are exhausted,
+        one full sweep without progress is a fixed point.
         """
         # 1. Track global stagnation
         if self._progress_version > self._sweep_last_progress_version:
@@ -4829,7 +4832,13 @@ class HDDController:
         else:
             self._sweep_stagnation += 1
 
-        if self._sweep_stagnation >= 1:
+        stagnant = self._sweep_stagnation >= 1
+        swept_keys = getattr(self, "_zero_final_swept_keys", set())
+        pending_zero_retry = any(
+            not entry.get("blockers") and cache_key not in swept_keys
+            for cache_key, entry in self._failure_entries.items()
+        )
+        if stagnant and not pending_zero_retry:
             if self._failure_entries:
                 self.logger.info(
                     "  [CACHE-SWEEP] %d stagnant sweep → stop "
@@ -4852,9 +4861,8 @@ class HDDController:
             blockers = entry.get("blockers", set())
 
             if not blockers:
-                # blocker=0: isolated entries are skipped during normal rounds,
-                # but still get one risk-based final-sweep retry.
-                swept_keys = getattr(self, "_zero_final_swept_keys", set())
+                # All blocker=0 entries wait here, with or without downstream
+                # dependents. Each cache key receives only one sweep retry.
                 if cache_key in swept_keys:
                     skipped_alive += 1
                     self.logger.info(
@@ -4872,6 +4880,9 @@ class HDDController:
                     _cache_key_display(cache_key), self._rel_path(_cache_key_filepath(cache_key)),
                 )
             else:
+                if stagnant:
+                    skipped_alive += 1
+                    continue
                 # Check if blockers are still alive
                 if entry.get("blocker_origins"):
                     alive, reason = self._blockers_still_alive(

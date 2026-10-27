@@ -31,6 +31,8 @@ import os
 import sys
 import tempfile
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 from core.hdd import HDDController
@@ -768,7 +770,7 @@ def test_zero_blocker_downstream_query_filters_self_and_requires_live_node():
     assert ("pkg.other", "", "C") in checked
 
 
-def test_zero_blocker_with_downstream_retries_in_normal_round():
+def test_zero_blocker_with_downstream_skips_until_sweep():
     ctrl = _make_controller()
     mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
     _write(mod_path, "A = 1\n")
@@ -781,9 +783,10 @@ def test_zero_blocker_with_downstream_retries_in_normal_round():
     should_skip = ctrl._cached_failure_should_skip(
         cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, 1
     )
-    assert should_skip is False
-    assert cache_key not in ctrl._failure_entries
-    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 1
+    assert should_skip is True
+    assert cache_key in ctrl._failure_entries
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 0
+    assert ctrl._zero_retry_stats["zero_deferred_until_sweep"] == 1
 
 
 def test_isolated_zero_blocker_skips_until_sweep():
@@ -801,35 +804,39 @@ def test_isolated_zero_blocker_skips_until_sweep():
     )
     assert should_skip is True
     assert cache_key in ctrl._failure_entries
-    assert ctrl._zero_retry_stats["zero_isolated_skipped"] == 1
+    assert ctrl._zero_retry_stats["zero_deferred_until_sweep"] == 1
 
 
-def test_zero_blocker_lazy_refresh_allows_later_downstream_retry():
-    ctrl = _make_controller()
-    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
-    _write(mod_path, "A = 1\n")
-    cache_key = (mod_path, "", "A")
-    answers = iter([False, True])
-    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: next(answers)
-
-    ctrl._cache_failure_entry(cache_key, set(), mod_path)
-    assert ctrl._failure_entries[cache_key]["zero_has_downstream"] is False
-
-    should_skip = ctrl._cached_failure_should_skip(
-        cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, 1
-    )
-
-    assert should_skip is False
-    assert cache_key not in ctrl._failure_entries
-    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 1
-
-
-def test_zero_blocker_final_sweep_requeues_same_key_once():
+def test_zero_blocker_normal_rounds_do_not_recheck_downstream():
     ctrl = _make_controller()
     mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
     _write(mod_path, "A = 1\n")
     cache_key = (mod_path, "", "A")
     ctrl._zero_blocker_has_downstream = lambda _ck, _entry: False
+
+    ctrl._cache_failure_entry(cache_key, set(), mod_path)
+    assert ctrl._failure_entries[cache_key]["zero_has_downstream"] is False
+
+    def unexpected_downstream_query(_ck, _entry):
+        raise AssertionError("Normal retry scheduling must not query downstream users")
+
+    ctrl._zero_blocker_has_downstream = unexpected_downstream_query
+    for round_num in range(1, 4):
+        assert ctrl._cached_failure_should_skip(
+            cache_key, ctrl._failure_entries[cache_key], mod_path, "A", 1, round_num
+        ) is True
+    assert cache_key in ctrl._failure_entries
+    assert ctrl._zero_retry_stats["zero_downstream_retry_attempts"] == 0
+    assert ctrl._zero_retry_stats["zero_deferred_until_sweep"] == 3
+
+
+@pytest.mark.parametrize("has_downstream", [False, True])
+def test_zero_blocker_final_sweep_requeues_same_key_once(has_downstream):
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\n")
+    cache_key = (mod_path, "", "A")
+    ctrl._zero_blocker_has_downstream = lambda _ck, _entry: has_downstream
 
     ctrl._cache_failure_entry(cache_key, set(), mod_path)
     ctrl._progress_version = 1
@@ -849,6 +856,23 @@ def test_zero_blocker_final_sweep_requeues_same_key_once():
     assert mod_path not in ctrl._dirty_files
     assert mod_path not in ctrl._woke_names
     assert ctrl._zero_retry_stats["zero_final_sweep_attempts"] == 1
+
+
+def test_stagnant_sweep_only_requeues_unswept_zero_blockers():
+    ctrl = _make_controller()
+    mod_path = os.path.join(ctrl._tmpdir, "pkg", "mod.py")
+    _write(mod_path, "A = 1\nB = 2\n")
+    zero_key = (mod_path, "", "A")
+    known_key = (mod_path, "", "B")
+    ctrl._cache_failure_entry(zero_key, set(), mod_path)
+    ctrl._cache_failure_entry(known_key, {"<dep>:pkg.consumer.B"}, mod_path)
+
+    # No accepted deletion: still give A its one sweep retry, while preserving
+    # the existing stagnation behavior for candidates with known blockers.
+    assert ctrl._progress_version == 0
+    assert ctrl._sweep_unblocked_failures() is True
+    assert ctrl._woke_names[mod_path] == {("", "A")}
+    assert known_key in ctrl._failure_entries
 
 
 if __name__ == "__main__":
@@ -921,9 +945,11 @@ def test_deterministic_sweep_order_and_single_stagnant_stop():
     assert ctrl._sweep_unblocked_failures() is True
     assert list(ctrl._woke_names) == [a_path, z_path]
 
-    # No verified deletion happened after the prior sweep. A deterministic
-    # rerun would see identical state, so it must stop without requeueing.
-    stalled_key = (a_path, "stalled")
+    # A has already received its sweep retry. If it fails again without any
+    # verified deletion, stop instead of requeueing the same candidate.
+    ctrl._dirty_files.clear()
+    ctrl._woke_names.clear()
+    stalled_key = (a_path, "a")
     ctrl._failure_entries[stalled_key] = {
         "blockers": set(), "filepath": a_path,
     }
